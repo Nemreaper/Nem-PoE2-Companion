@@ -1,0 +1,1208 @@
+//! Pure offline official `pathofexile.com/trade2` URL builder and verified
+//! PoE 2 `1.0` stat/category catalog (`O1`, 100% GGG ToS safe: zero HTTP calls,
+//! zero scraping, zero `POESESSID`, pure local URL string construction).
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{GearSlot, GearSlotPriority, LevelBracket, PlayerStatus};
+
+/// Default active PoE 2 `1.0` Trade2 league (verified 2026-12-27).
+pub const DEFAULT_TRADE2_LEAGUE: &str = "Conquerors of Wraeclast";
+
+/// Verified active PoE 2 `1.0` Trade2 leagues (`/api/trade2/data/leagues`).
+pub const VERIFIED_TRADE2_LEAGUES: [&str; 4] = [
+    "Conquerors of Wraeclast",
+    "HC Conquerors of Wraeclast",
+    "Standard",
+    "Hardcore",
+];
+
+/// Strict URL prefix enforced by both the URL builder and browser launcher seam.
+pub const TRADE2_SEARCH_URL_PREFIX: &str = "https://www.pathofexile.com/trade2/search/poe2/";
+
+/// Maximum priority stat filters emitted in one Trade2 `count` stat group.
+pub const MAX_TRADE2_STATS_PER_QUERY: usize = 5;
+
+/// Verified Trade2 seller status options (`/api/trade2/data/filters`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trade2Status {
+    /// `"available"` — Instant Buyout and In Person.
+    #[default]
+    Available,
+    /// `"securable"` — Instant Buyout only.
+    Securable,
+    /// `"onlineleague"` — In Person (Online in League).
+    OnlineLeague,
+    /// `"online"` — In Person (Online).
+    Online,
+    /// `"any"` — Any.
+    Any,
+}
+
+impl Trade2Status {
+    pub const ALL: [Trade2Status; 5] = [
+        Trade2Status::Available,
+        Trade2Status::Securable,
+        Trade2Status::OnlineLeague,
+        Trade2Status::Online,
+        Trade2Status::Any,
+    ];
+
+    pub fn as_query_option(self) -> &'static str {
+        match self {
+            Trade2Status::Available => "available",
+            Trade2Status::Securable => "securable",
+            Trade2Status::OnlineLeague => "onlineleague",
+            Trade2Status::Online => "online",
+            Trade2Status::Any => "any",
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Trade2Status::Available => "Instant Buyout & In Person",
+            Trade2Status::Securable => "Instant Buyout Only",
+            Trade2Status::OnlineLeague => "Online in League",
+            Trade2Status::Online => "Online",
+            Trade2Status::Any => "Any",
+        }
+    }
+}
+
+/// Verified Trade2 buyout price currency options (`/api/trade2/data/filters`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trade2Currency {
+    /// Omit `option` (Exalted Orb Equivalent).
+    ExaltedEquivalent,
+    #[default]
+    Exalted,
+    Chaos,
+    Divine,
+    Alch,
+    Regal,
+    Vaal,
+}
+
+impl Trade2Currency {
+    pub const ALL: [Trade2Currency; 7] = [
+        Trade2Currency::ExaltedEquivalent,
+        Trade2Currency::Exalted,
+        Trade2Currency::Chaos,
+        Trade2Currency::Divine,
+        Trade2Currency::Alch,
+        Trade2Currency::Regal,
+        Trade2Currency::Vaal,
+    ];
+
+    pub fn as_query_option(self) -> Option<&'static str> {
+        match self {
+            Trade2Currency::ExaltedEquivalent => None,
+            Trade2Currency::Exalted => Some("exalted"),
+            Trade2Currency::Chaos => Some("chaos"),
+            Trade2Currency::Divine => Some("divine"),
+            Trade2Currency::Alch => Some("alch"),
+            Trade2Currency::Regal => Some("regal"),
+            Trade2Currency::Vaal => Some("vaal"),
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Trade2Currency::ExaltedEquivalent => "Exalted Equiv.",
+            Trade2Currency::Exalted => "Exalted Orb",
+            Trade2Currency::Chaos => "Chaos Orb",
+            Trade2Currency::Divine => "Divine Orb",
+            Trade2Currency::Alch => "Orb of Alchemy",
+            Trade2Currency::Regal => "Regal Orb",
+            Trade2Currency::Vaal => "Vaal Orb",
+        }
+    }
+}
+
+/// User-configurable official Trade2 search preferences persisted in `state.json`
+/// (`STATE_SCHEMA_VERSION = 1` backward-compatible via `#[serde(default)]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trade2Settings {
+    pub league: String,
+    pub status: Trade2Status,
+    pub max_buyout_amount: Option<u32>,
+    pub max_buyout_currency: Trade2Currency,
+    pub cap_req_level: bool,
+}
+
+impl Default for Trade2Settings {
+    fn default() -> Self {
+        Self {
+            league: DEFAULT_TRADE2_LEAGUE.to_string(),
+            status: Trade2Status::Available,
+            max_buyout_amount: None,
+            max_buyout_currency: Trade2Currency::Exalted,
+            cap_req_level: true,
+        }
+    }
+}
+
+impl Trade2Settings {
+    /// Returns the trimmed active league string, falling back to
+    /// [`DEFAULT_TRADE2_LEAGUE`] when blank.
+    pub fn effective_league(&self) -> &str {
+        let trimmed = self.league.trim();
+        if trimmed.is_empty() {
+            DEFAULT_TRADE2_LEAGUE
+        } else {
+            trimmed
+        }
+    }
+}
+
+/// One build stat priority mapped to a verified official Trade2 stat ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MappedTrade2Stat {
+    pub source_label: String,
+    pub stat_id: &'static str,
+}
+
+/// Complete deterministic output of a 1-click Trade2 URL build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trade2SearchPlan {
+    pub url: String,
+    pub payload_json: String,
+    pub category_option: Option<&'static str>,
+    pub req_level_max: Option<u8>,
+    pub mapped_stats: Vec<MappedTrade2Stat>,
+    pub unmapped_stats: Vec<String>,
+}
+
+/// Pure zero-dependency RFC 3986 percent-encoder (`A-Z`, `a-z`, `0-9`, `-`, `_`, `.`, `~`
+/// unencoded; all other UTF-8 bytes encoded as uppercase `%XX`; spaces as `%20`, never `+`).
+pub fn rfc3986_percent_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len() + input.len() / 2);
+    for &b in input.as_bytes() {
+        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+        if unreserved {
+            out.push(char::from(b));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[(b >> 4) as usize]));
+            out.push(char::from(HEX[(b & 0x0F) as usize]));
+        }
+    }
+    out
+}
+
+/// Strips balanced parentheticals from a base hint cleanly (UTF-8 safe).
+fn strip_balanced_parentheticals(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut depth = 0usize;
+    for ch in raw.chars() {
+        match ch {
+            '(' => depth = depth.saturating_add(1),
+            ')' => {
+                depth = depth.saturating_sub(1);
+            }
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+const WEAPON_SUBTYPE_KEYWORDS: &[(&str, &str)] = &[
+    ("two-handed sword", "weapon.twosword"),
+    ("two-handed mace", "weapon.twomace"),
+    ("two-handed axe", "weapon.twoaxe"),
+    ("quarterstaff", "weapon.warstaff"),
+    ("greatsword", "weapon.twosword"),
+    ("greatclub", "weapon.twomace"),
+    ("crossbow", "weapon.crossbow"),
+    ("greataxe", "weapon.twoaxe"),
+    ("shortbow", "weapon.bow"),
+    ("stiletto", "weapon.dagger"),
+    ("talisman", "weapon.talisman"),
+    ("warstaff", "weapon.warstaff"),
+    ("longbow", "weapon.bow"),
+    ("piercer", "weapon.dagger"),
+    ("breaker", "weapon.dagger"),
+    ("sceptre", "weapon.sceptre"),
+    ("dagger", "weapon.dagger"),
+    ("hammer", "weapon.onemace"),
+    ("knife", "weapon.dagger"),
+    ("shank", "weapon.dagger"),
+    ("skean", "weapon.dagger"),
+    ("spear", "weapon.spear"),
+    ("flail", "weapon.flail"),
+    ("staff", "weapon.staff"),
+    ("sword", "weapon.onesword"),
+    ("claw", "weapon.claw"),
+    ("kris", "weapon.dagger"),
+    ("shiv", "weapon.dagger"),
+    ("wand", "weapon.wand"),
+    ("maul", "weapon.twomace"),
+    ("mace", "weapon.onemace"),
+    ("club", "weapon.onemace"),
+    ("bow", "weapon.bow"),
+    ("axe", "weapon.oneaxe"),
+];
+
+const OFFHAND_SUBTYPE_KEYWORDS: &[(&str, &str)] = &[
+    ("crest shield", "armour.crestshield"),
+    ("tower shield", "armour.towershield"),
+    ("buckler", "armour.buckler"),
+    ("quiver", "armour.quiver"),
+    ("shield", "armour.shield"),
+    ("focus", "armour.focus"),
+    ("targe", "armour.targe"),
+    ("foci", "armour.focus"),
+];
+
+fn match_longest_keyword(haystack: &str, table: &[(&str, &'static str)]) -> Option<&'static str> {
+    let mut best: Option<(usize, &'static str)> = None;
+    for &(kw, slug) in table {
+        if haystack.contains(kw) {
+            let len = kw.len();
+            if best.is_none_or(|(best_len, _)| len > best_len) {
+                best = Some((len, slug));
+            }
+        }
+    }
+    best.map(|(_, slug)| slug)
+}
+
+/// Resolves a verified Trade2 `type_filters.filters.category.option` slug for
+/// `slot` and optional `recommended_base` hint.
+///
+/// Returns `None` only for unrecognized `Offhand` bases (so callers omit
+/// `category` cleanly instead of emitting an invalid slug).
+pub fn resolve_trade2_category(
+    slot: GearSlot,
+    recommended_base: Option<&str>,
+) -> Option<&'static str> {
+    match slot {
+        GearSlot::Helmet => Some("armour.helmet"),
+        GearSlot::BodyArmour => Some("armour.chest"),
+        GearSlot::Gloves => Some("armour.gloves"),
+        GearSlot::Boots => Some("armour.boots"),
+        GearSlot::Amulet => Some("accessory.amulet"),
+        GearSlot::Rings => Some("accessory.ring"),
+        GearSlot::Belt => Some("accessory.belt"),
+        GearSlot::Weapon => {
+            let cleaned = recommended_base
+                .map(strip_balanced_parentheticals)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            Some(match_longest_keyword(&cleaned, WEAPON_SUBTYPE_KEYWORDS).unwrap_or("weapon"))
+        }
+        GearSlot::Offhand => {
+            let cleaned = recommended_base
+                .map(strip_balanced_parentheticals)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if let Some(offhand_slug) = match_longest_keyword(&cleaned, OFFHAND_SUBTYPE_KEYWORDS) {
+                return Some(offhand_slug);
+            }
+            match_longest_keyword(&cleaned, WEAPON_SUBTYPE_KEYWORDS)
+        }
+    }
+}
+
+fn strip_ascii_prefix_ci<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut in_chars = input.chars();
+    for p_ch in prefix.chars() {
+        let ch = in_chars.next()?;
+        if !ch.eq_ignore_ascii_case(&p_ch) {
+            return None;
+        }
+    }
+    Some(in_chars.as_str())
+}
+
+fn strip_ascii_suffix_ci<'a>(input: &'a str, suffix: &str) -> Option<&'a str> {
+    let mut in_chars = input.chars();
+    for s_ch in suffix.chars().rev() {
+        let ch = in_chars.next_back()?;
+        if !ch.eq_ignore_ascii_case(&s_ch) {
+            return None;
+        }
+    }
+    Some(in_chars.as_str())
+}
+
+fn parse_number_token(chars: &[char], start: usize) -> Option<usize> {
+    let mut i = start;
+    let mut saw_digit = false;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        saw_digit = true;
+        i += 1;
+    }
+    if !saw_digit {
+        return None;
+    }
+    if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+        i += 1;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    Some(i)
+}
+
+/// Replaces parenthesized numeric ranges `(A-B)` / `+(A-B)` and standalone
+/// signed/unsigned numbers (`+100`, `+-1%`, `-2`, `30%`, `14`) with `#` / `+#`
+/// using strictly char-indexed iteration (100% UTF-8 safe).
+fn replace_numeric_tokens_with_hash(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let len = chars.len();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+
+    while i < len {
+        let prev_is_word = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+
+        // 1. Optional sign(s) followed by parenthesized numeric range: `+(A-B)` or `(A-B)`.
+        if !prev_is_word {
+            let mut j = i;
+            let mut had_sign = false;
+            while j < len && matches!(chars[j], '+' | '-') {
+                had_sign = true;
+                j += 1;
+            }
+            if j < len && chars[j] == '(' {
+                let k = j + 1;
+                if let Some(after_a) = parse_number_token(&chars, k)
+                    && after_a < len
+                    && matches!(chars[after_a], '-' | '\u{2013}')
+                    && let Some(after_b) = parse_number_token(&chars, after_a + 1)
+                    && after_b < len
+                    && chars[after_b] == ')'
+                {
+                    if had_sign {
+                        out.push('+');
+                    }
+                    out.push('#');
+                    i = after_b + 1;
+                    continue;
+                }
+            }
+
+            // 2. Optional sign(s) followed by numeric value: `+100`, `+-1%`, `-2`, `30%`, `14.5`.
+            let mut s = i;
+            let mut saw_sign = false;
+            while s < len && matches!(chars[s], '+' | '-') {
+                saw_sign = true;
+                s += 1;
+            }
+            if let Some(after_num) = parse_number_token(&chars, s) {
+                let next_is_word = after_num < len
+                    && (chars[after_num].is_alphabetic() || chars[after_num] == '_');
+                if !next_is_word {
+                    if saw_sign {
+                        out.push('+');
+                    }
+                    out.push('#');
+                    i = after_num;
+                    continue;
+                }
+            }
+        }
+
+        out.push(chars[i]);
+        i += 1;
+    }
+
+    out
+}
+
+/// Shared stat phrase normalizer used by both `trade_search` and `gear_paste`.
+///
+/// Returns `(normalized_lowercase_key, prefer_local)`. Strictly UTF-8 safe.
+pub fn normalize_stat_phrase(raw: &str) -> (String, bool) {
+    let mut s = raw.trim();
+
+    // Strip repeated leading `[Required]` / `[Optional]` tags.
+    loop {
+        if let Some(rest) = strip_ascii_prefix_ci(s, "[Required]") {
+            s = rest.trim_start();
+            continue;
+        }
+        if let Some(rest) = strip_ascii_prefix_ci(s, "[Optional]") {
+            s = rest.trim_start();
+            continue;
+        }
+        break;
+    }
+
+    // Strip leading `Pseudo ` prefix if present.
+    if let Some(rest) = strip_ascii_prefix_ci(s, "Pseudo ") {
+        s = rest.trim_start();
+    }
+
+    // Detect and strip trailing ` (local)`.
+    let mut prefer_local = false;
+    if let Some(rest) = strip_ascii_suffix_ci(s, " (local)") {
+        prefer_local = true;
+        s = rest.trim_end();
+    } else if let Some(rest) = strip_ascii_suffix_ci(s, "(local)") {
+        prefer_local = true;
+        s = rest.trim_end();
+    }
+
+    let replaced = replace_numeric_tokens_with_hash(s);
+
+    // Lowercase ASCII and collapse repeated whitespace.
+    let mut normalized = String::with_capacity(replaced.len());
+    let mut prev_space = false;
+    for ch in replaced.chars() {
+        if ch.is_whitespace() {
+            if !normalized.is_empty() && !prev_space {
+                normalized.push(' ');
+                prev_space = true;
+            }
+        } else {
+            normalized.push(ch.to_ascii_lowercase());
+            prev_space = false;
+        }
+    }
+    let normalized = normalized.trim_end().to_string();
+    (normalized, prefer_local)
+}
+
+/// Complete 95-entry live-verified PoE 2 `1.0` Trade2 stat ID catalog
+/// (`/api/trade2/data/stats`, verified 2026-12-27).
+pub const VERIFIED_TRADE2_STAT_TABLE: &[(&str, bool, &str)] = &[
+    // Core (6)
+    ("# to maximum life", false, "pseudo.pseudo_total_life"),
+    ("+# total maximum life", false, "pseudo.pseudo_total_life"),
+    (
+        "#% increased maximum life",
+        false,
+        "explicit.stat_983749596",
+    ),
+    ("# to maximum mana", false, "pseudo.pseudo_total_mana"),
+    ("# to spirit", false, "explicit.stat_3981240776"),
+    ("#% increased spirit", true, "explicit.stat_3984865854"),
+    (
+        "#% increased movement speed",
+        false,
+        "pseudo.pseudo_increased_movement_speed",
+    ),
+    // Resistances (8)
+    (
+        "+#% total resistance",
+        false,
+        "pseudo.pseudo_total_resistance",
+    ),
+    (
+        "+#% total elemental resistance",
+        false,
+        "pseudo.pseudo_total_elemental_resistance",
+    ),
+    (
+        "+#% total to all elemental resistances",
+        false,
+        "pseudo.pseudo_total_all_elemental_resistances",
+    ),
+    (
+        "#% to all elemental resistances",
+        false,
+        "explicit.stat_2901986750",
+    ),
+    (
+        "#% to fire resistance",
+        false,
+        "pseudo.pseudo_total_fire_resistance",
+    ),
+    (
+        "#% to cold resistance",
+        false,
+        "pseudo.pseudo_total_cold_resistance",
+    ),
+    (
+        "#% to lightning resistance",
+        false,
+        "pseudo.pseudo_total_lightning_resistance",
+    ),
+    (
+        "#% to chaos resistance",
+        false,
+        "pseudo.pseudo_total_chaos_resistance",
+    ),
+    // Attributes (5)
+    (
+        "+# total attributes",
+        false,
+        "pseudo.pseudo_total_attributes",
+    ),
+    ("# to all attributes", false, "explicit.stat_1379411836"),
+    ("# to strength", false, "pseudo.pseudo_total_strength"),
+    ("# to dexterity", false, "pseudo.pseudo_total_dexterity"),
+    (
+        "# to intelligence",
+        false,
+        "pseudo.pseudo_total_intelligence",
+    ),
+    // Gem Levels (3)
+    (
+        "# to level of all projectile skills",
+        false,
+        "explicit.stat_1202301673",
+    ),
+    (
+        "# to level of all melee skills",
+        false,
+        "explicit.stat_9187492",
+    ),
+    (
+        "# to level of all minion skills",
+        false,
+        "explicit.stat_2162097452",
+    ),
+    // Offense (23)
+    (
+        "#% increased physical damage",
+        true,
+        "explicit.stat_1509134228",
+    ),
+    (
+        "adds # to # physical damage",
+        true,
+        "explicit.stat_1940865751",
+    ),
+    ("adds # to # cold damage", true, "explicit.stat_1037193709"),
+    (
+        "adds # to # lightning damage",
+        true,
+        "explicit.stat_3336890334",
+    ),
+    (
+        "adds # to # physical damage to attacks",
+        false,
+        "explicit.stat_3032590688",
+    ),
+    (
+        "adds # to # cold damage to attacks",
+        false,
+        "explicit.stat_4067062424",
+    ),
+    (
+        "adds # to # fire damage to attacks",
+        false,
+        "explicit.stat_1573130764",
+    ),
+    (
+        "adds # to # lightning damage to attacks",
+        false,
+        "explicit.stat_1754445556",
+    ),
+    ("#% increased attack speed", true, "explicit.stat_210067635"),
+    (
+        "#% increased attack speed",
+        false,
+        "explicit.stat_681332047",
+    ),
+    (
+        "#% increased critical hit chance",
+        true,
+        "explicit.stat_2375316951",
+    ),
+    (
+        "#% increased critical hit chance",
+        false,
+        "explicit.stat_587431675",
+    ),
+    ("#% to critical hit chance", true, "explicit.stat_518292764"),
+    (
+        "#% increased critical hit chance for attacks",
+        false,
+        "explicit.stat_2194114101",
+    ),
+    (
+        "#% increased critical damage bonus",
+        false,
+        "explicit.stat_3556824919",
+    ),
+    (
+        "#% increased critical damage bonus for attack damage",
+        false,
+        "explicit.stat_3714003708",
+    ),
+    (
+        "#% increased damage with bow skills",
+        false,
+        "explicit.stat_1241625305",
+    ),
+    (
+        "#% increased elemental damage with attacks",
+        false,
+        "explicit.stat_387439868",
+    ),
+    ("# to accuracy rating", true, "explicit.stat_691932474"),
+    ("# to accuracy rating", false, "explicit.stat_803737631"),
+    (
+        "bow attacks fire # additional arrows",
+        false,
+        "explicit.stat_3885405204",
+    ),
+    (
+        "critical strikes have culling strike",
+        false,
+        "explicit.stat_2996445420",
+    ),
+    (
+        "gain # mana per enemy killed",
+        false,
+        "explicit.stat_1368271171",
+    ),
+    // Defences (17)
+    (
+        "#% increased evasion rating",
+        true,
+        "explicit.stat_124859000",
+    ),
+    (
+        "#% increased evasion rating",
+        false,
+        "explicit.stat_2106365538",
+    ),
+    ("# to evasion rating", true, "explicit.stat_53045048"),
+    ("# to evasion rating", false, "explicit.stat_2144192055"),
+    (
+        "# to maximum energy shield",
+        true,
+        "explicit.stat_4052037485",
+    ),
+    (
+        "# to maximum energy shield",
+        false,
+        "pseudo.pseudo_total_energy_shield",
+    ),
+    (
+        "#% increased energy shield",
+        true,
+        "explicit.stat_4015621042",
+    ),
+    (
+        "#% increased maximum energy shield",
+        false,
+        "explicit.stat_2482852589",
+    ),
+    (
+        "#% total increased maximum energy shield",
+        false,
+        "pseudo.pseudo_increased_energy_shield",
+    ),
+    (
+        "#% increased evasion and energy shield",
+        true,
+        "explicit.stat_1999113824",
+    ),
+    (
+        "#% increased armour and energy shield",
+        true,
+        "explicit.stat_3321629045",
+    ),
+    ("# to armour", false, "explicit.stat_809229260"),
+    (
+        "#% increased global armour, evasion and energy shield",
+        false,
+        "explicit.stat_1177404658",
+    ),
+    (
+        "#% increased block chance",
+        true,
+        "explicit.stat_2481353198",
+    ),
+    (
+        "gain deflection rating equal to #% of evasion rating",
+        false,
+        "explicit.stat_3033371881",
+    ),
+    (
+        "#% of elemental damage taken recouped as energy shield",
+        false,
+        "explicit.stat_2896115339",
+    ),
+    ("# to maximum darkness", false, "explicit.stat_1953405407"),
+    // Minions (17)
+    (
+        "allies in your presence deal #% increased damage",
+        false,
+        "explicit.stat_1798257884",
+    ),
+    (
+        "allies in your presence deal # to # added attack physical damage",
+        false,
+        "explicit.stat_1574590649",
+    ),
+    (
+        "allies in your presence deal # to # added attack lightning damage",
+        false,
+        "explicit.stat_2854751904",
+    ),
+    (
+        "allies in your presence deal # to # added attack cold damage",
+        false,
+        "explicit.stat_2347036682",
+    ),
+    (
+        "allies in your presence deal # to # added attack fire damage",
+        false,
+        "explicit.stat_849987426",
+    ),
+    (
+        "allies in your presence have #% increased attack speed",
+        false,
+        "explicit.stat_1998951374",
+    ),
+    (
+        "allies in your presence have #% increased critical damage bonus",
+        false,
+        "explicit.stat_3057012405",
+    ),
+    (
+        "allies in your presence gain #% of damage as extra chaos damage",
+        false,
+        "explicit.stat_4258251165",
+    ),
+    (
+        "#% increased presence area of effect",
+        false,
+        "explicit.stat_101878827",
+    ),
+    (
+        "minions deal #% increased damage",
+        false,
+        "explicit.stat_1589917703",
+    ),
+    (
+        "minions have #% increased attack and cast speed",
+        false,
+        "explicit.stat_3091578504",
+    ),
+    (
+        "minions have #% increased critical damage bonus",
+        false,
+        "explicit.stat_1854213750",
+    ),
+    (
+        "minions have #% increased critical hit chance",
+        false,
+        "explicit.stat_491450213",
+    ),
+    (
+        "minions have #% increased maximum life",
+        false,
+        "explicit.stat_770672621",
+    ),
+    (
+        "minions have #% to all elemental resistances",
+        false,
+        "explicit.stat_1423639565",
+    ),
+    (
+        "minions' strikes have melee splash",
+        false,
+        "explicit.stat_3249412463",
+    ),
+    (
+        "#% chance to gain archon of undeath when you create an offering",
+        false,
+        "explicit.stat_933355817",
+    ),
+    // Utility (5)
+    (
+        "#% increased rarity of items found",
+        false,
+        "explicit.stat_3917489142",
+    ),
+    (
+        "#% increased charm effect duration",
+        false,
+        "explicit.stat_1389754388",
+    ),
+    (
+        "#% increased chill duration on enemies",
+        false,
+        "explicit.stat_3485067555",
+    ),
+    (
+        "#% increased flask life recovery rate",
+        false,
+        "explicit.stat_51994685",
+    ),
+    ("immune to chill", false, "explicit.stat_3510243006"),
+    // Imported (11)
+    (
+        "#% increased spell damage",
+        false,
+        "explicit.stat_2974417149",
+    ),
+    ("#% increased cast speed", false, "explicit.stat_2891184298"),
+    (
+        "#% increased mana regeneration rate",
+        false,
+        "explicit.stat_789117908",
+    ),
+    ("adds # to # fire damage", true, "explicit.stat_709508406"),
+    (
+        "# to level of all spell skills",
+        false,
+        "explicit.stat_124131830",
+    ),
+    (
+        "# to level of all fire spell skills",
+        false,
+        "explicit.stat_591105508",
+    ),
+    (
+        "# to level of all cold spell skills",
+        false,
+        "explicit.stat_2254480358",
+    ),
+    (
+        "# to level of all lightning spell skills",
+        false,
+        "explicit.stat_1545858329",
+    ),
+    (
+        "# to level of all chaos spell skills",
+        false,
+        "explicit.stat_4226189338",
+    ),
+    (
+        "# to level of all physical spell skills",
+        false,
+        "explicit.stat_1600707273",
+    ),
+    (
+        "# to level of all attack skills",
+        false,
+        "explicit.stat_3035140377",
+    ),
+];
+
+fn lookup_exact(key: &str, prefer_local: bool) -> Option<&'static str> {
+    VERIFIED_TRADE2_STAT_TABLE
+        .iter()
+        .find(|&&(k, is_local, _)| k == key && is_local == prefer_local)
+        .map(|&(_, _, id)| id)
+}
+
+/// Maps a raw stat priority phrase to a live-verified Trade2 stat ID.
+pub fn resolve_trade2_stat_id(raw: &str) -> Option<&'static str> {
+    let (normalized, prefer_local) = normalize_stat_phrase(raw);
+    if normalized.is_empty() {
+        return None;
+    }
+
+    let alt_key = normalized.strip_prefix('+');
+    let plus_key = (!normalized.starts_with('+')).then(|| format!("+{normalized}"));
+
+    // 1. Exact `(key, prefer_local)`.
+    if let Some(id) = lookup_exact(&normalized, prefer_local) {
+        return Some(id);
+    }
+    if let Some(stripped) = alt_key
+        && let Some(id) = lookup_exact(stripped, prefer_local)
+    {
+        return Some(id);
+    }
+    if let Some(with_plus) = &plus_key
+        && let Some(id) = lookup_exact(with_plus, prefer_local)
+    {
+        return Some(id);
+    }
+
+    // 2. Fallback to opposite locality (`prefer_local == true` -> `false`, or single-entry local stat).
+    let fallback_local = !prefer_local;
+    if let Some(id) = lookup_exact(&normalized, fallback_local) {
+        return Some(id);
+    }
+    if let Some(stripped) = alt_key
+        && let Some(id) = lookup_exact(stripped, fallback_local)
+    {
+        return Some(id);
+    }
+    if let Some(with_plus) = &plus_key
+        && let Some(id) = lookup_exact(with_plus, fallback_local)
+    {
+        return Some(id);
+    }
+
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Internal JSON payload wire structs matching official GGG Trade2 schema
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct Trade2QueryPayload<'a> {
+    query: Trade2Query<'a>,
+    sort: Trade2Sort<'a>,
+}
+
+#[derive(Serialize)]
+struct Trade2Query<'a> {
+    status: OptionObj<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stats: Option<Vec<Trade2StatGroup<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filters: Option<Trade2Filters<'a>>,
+}
+
+#[derive(Serialize)]
+struct OptionObj<'a> {
+    option: &'a str,
+}
+
+#[derive(Serialize)]
+struct Trade2StatGroup<'a> {
+    #[serde(rename = "type")]
+    group_type: &'a str,
+    value: Trade2MinValue,
+    filters: Vec<Trade2StatFilter<'a>>,
+}
+
+#[derive(Serialize)]
+struct Trade2MinValue {
+    min: usize,
+}
+
+#[derive(Serialize)]
+struct Trade2StatFilter<'a> {
+    id: &'a str,
+}
+
+#[derive(Serialize)]
+struct Trade2Filters<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    type_filters: Option<TypeFiltersBlock<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    req_filters: Option<ReqFiltersBlock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trade_filters: Option<TradeFiltersBlock<'a>>,
+}
+
+#[derive(Serialize)]
+struct TypeFiltersBlock<'a> {
+    filters: TypeFiltersInner<'a>,
+}
+
+#[derive(Serialize)]
+struct TypeFiltersInner<'a> {
+    category: OptionObj<'a>,
+}
+
+#[derive(Serialize)]
+struct ReqFiltersBlock {
+    filters: ReqFiltersInner,
+}
+
+#[derive(Serialize)]
+struct ReqFiltersInner {
+    lvl: MaxLvlFilter,
+}
+
+#[derive(Serialize)]
+struct MaxLvlFilter {
+    max: u8,
+}
+
+#[derive(Serialize)]
+struct TradeFiltersBlock<'a> {
+    filters: TradeFiltersInner<'a>,
+}
+
+#[derive(Serialize)]
+struct TradeFiltersInner<'a> {
+    price: TradePriceFilter<'a>,
+}
+
+#[derive(Serialize)]
+struct TradePriceFilter<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    option: Option<&'a str>,
+    max: u32,
+}
+
+#[derive(Serialize)]
+struct Trade2Sort<'a> {
+    price: &'a str,
+}
+
+fn build_price_filter(settings: &Trade2Settings) -> Option<TradeFiltersBlock<'static>> {
+    let amount = settings.max_buyout_amount.filter(|&n| n > 0)?;
+    Some(TradeFiltersBlock {
+        filters: TradeFiltersInner {
+            price: TradePriceFilter {
+                option: settings.max_buyout_currency.as_query_option(),
+                max: amount,
+            },
+        },
+    })
+}
+
+fn resolve_req_level_max(
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+) -> Option<u8> {
+    if !settings.cap_req_level {
+        return None;
+    }
+    if status.level > 1 || status.character_name.is_some() {
+        Some(status.level.clamp(1, 100))
+    } else if bracket.max_level < 90 {
+        Some(bracket.max_level.max(1))
+    } else {
+        None
+    }
+}
+
+fn assemble_trade2_url(settings: &Trade2Settings, payload_json: &str) -> String {
+    let encoded_league = rfc3986_percent_encode(settings.effective_league());
+    let encoded_query = rfc3986_percent_encode(payload_json);
+    format!("{TRADE2_SEARCH_URL_PREFIX}{encoded_league}?q={encoded_query}")
+}
+
+/// Builds a deterministic official Trade2 search URL for one gear slot
+/// priority card in the active bracket.
+pub fn build_trade2_slot_search(
+    priority: &GearSlotPriority,
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+) -> Trade2SearchPlan {
+    let category_option =
+        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
+    let req_level_max = resolve_req_level_max(bracket, status, settings);
+
+    let mut mapped_stats = Vec::new();
+    let mut unmapped_stats = Vec::new();
+    let mut seen_ids: HashSet<&'static str> = HashSet::new();
+
+    for raw_stat in &priority.ranked_stats {
+        match resolve_trade2_stat_id(raw_stat) {
+            Some(stat_id) => {
+                if seen_ids.insert(stat_id) && mapped_stats.len() < MAX_TRADE2_STATS_PER_QUERY {
+                    mapped_stats.push(MappedTrade2Stat {
+                        source_label: raw_stat.clone(),
+                        stat_id,
+                    });
+                }
+            }
+            None => {
+                unmapped_stats.push(raw_stat.clone());
+            }
+        }
+    }
+
+    let stats = if mapped_stats.is_empty() {
+        None
+    } else {
+        let min = if mapped_stats.len() >= 3 { 2 } else { 1 };
+        Some(vec![Trade2StatGroup {
+            group_type: "count",
+            value: Trade2MinValue { min },
+            filters: mapped_stats
+                .iter()
+                .map(|m| Trade2StatFilter { id: m.stat_id })
+                .collect(),
+        }])
+    };
+
+    let type_filters = category_option.map(|option| TypeFiltersBlock {
+        filters: TypeFiltersInner {
+            category: OptionObj { option },
+        },
+    });
+    let req_filters = req_level_max.map(|max| ReqFiltersBlock {
+        filters: ReqFiltersInner {
+            lvl: MaxLvlFilter { max },
+        },
+    });
+    let trade_filters = build_price_filter(settings);
+
+    let filters = if type_filters.is_some() || req_filters.is_some() || trade_filters.is_some() {
+        Some(Trade2Filters {
+            type_filters,
+            req_filters,
+            trade_filters,
+        })
+    } else {
+        None
+    };
+
+    let payload = Trade2QueryPayload {
+        query: Trade2Query {
+            status: OptionObj {
+                option: settings.status.as_query_option(),
+            },
+            name: None,
+            stats,
+            filters,
+        },
+        sort: Trade2Sort { price: "asc" },
+    };
+
+    let payload_json =
+        serde_json::to_string(&payload).expect("Trade2QueryPayload serialization is infallible");
+    let url = assemble_trade2_url(settings, &payload_json);
+
+    Trade2SearchPlan {
+        url,
+        payload_json,
+        category_option,
+        req_level_max,
+        mapped_stats,
+        unmapped_stats,
+    }
+}
+
+/// Builds a deterministic official Trade2 search URL for an exact leveling
+/// unique name (omitting `stats`, `type_filters`, and `req_filters`).
+pub fn build_trade2_unique_search(
+    unique_name: &str,
+    settings: &Trade2Settings,
+) -> Trade2SearchPlan {
+    let trimmed_name = unique_name.trim();
+    let trade_filters = build_price_filter(settings);
+    let filters = trade_filters.map(|tf| Trade2Filters {
+        type_filters: None,
+        req_filters: None,
+        trade_filters: Some(tf),
+    });
+
+    let payload = Trade2QueryPayload {
+        query: Trade2Query {
+            status: OptionObj {
+                option: settings.status.as_query_option(),
+            },
+            name: (!trimmed_name.is_empty()).then_some(trimmed_name),
+            stats: None,
+            filters,
+        },
+        sort: Trade2Sort { price: "asc" },
+    };
+
+    let payload_json =
+        serde_json::to_string(&payload).expect("Trade2QueryPayload serialization is infallible");
+    let url = assemble_trade2_url(settings, &payload_json);
+
+    Trade2SearchPlan {
+        url,
+        payload_json,
+        category_option: None,
+        req_level_max: None,
+        mapped_stats: Vec::new(),
+        unmapped_stats: Vec::new(),
+    }
+}

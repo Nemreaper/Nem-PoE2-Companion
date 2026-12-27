@@ -1,0 +1,36 @@
+[package]
+name = "nem-poe2-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "NemPoE2Companion"
+path = "src/main.rs"
+
+[dependencies]
+arboard.workspace = true
+chrono.workspace = true
+eframe.workspace = true
+flate2.workspace = true
+nem-poe2-core.workspace = true
+nem-poe2-filter.workspace = true
+nem-poe2-lan.workspace = true
+rfd.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+url.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[lints]
+workspace = true

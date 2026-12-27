@@ -1,0 +1,49 @@
+{
+  "name": "Earthquake Titan Starter",
+  "author": "GGG Build Planner Sample",
+  "link": "https://www.pathofexile.com/developer/docs/reference",
+  "description": "Official PoE 2 1.0 Build Planner JSON schema sample for Warrior1 (Titan).",
+  "ascendancy": "Warrior1",
+  "passives": [
+    "strength89",
+    "strength90",
+    {
+      "id": "titan_crushing_impacts",
+      "level_interval": [1, 65],
+      "weapon_set": 0,
+      "additional_text": "Prioritize Heavy Stun buildup before Cruel."
+    }
+  ],
+  "skills": [
+    {
+      "id": "Metadata/Items/Gems/SkillGemEarthquake",
+      "level_interval": [1, 65],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemFastForward",
+          "level_interval": [1, 65],
+          "additional_text": "Shortens aftershock delay."
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemBrutality",
+          "level_interval": [1, 65]
+        }
+      ],
+      "additional_text": "Main slam setup."
+    }
+  ],
+  "inventory_slots": [
+    {
+      "inventory_id": "Weapon1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [1, 65],
+      "additional_text": "High physical damage Two-Hand Mace with +Melee Skills."
+    },
+    {
+      "inventory_id": "Helm1",
+      "level_interval": [1, 65],
+      "additional_text": "Armour, Maximum Life, Fire/Cold Resistance."
+    }
+  ]
+}

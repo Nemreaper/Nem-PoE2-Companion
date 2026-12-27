@@ -1,0 +1,7 @@
+app/target/
+/dist/
+*.exe
+*.bak
+*.tmp.*
+.DS_Store
+Thumbs.db

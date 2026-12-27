@@ -1,0 +1,2068 @@
+{
+  "id": "eclipse_blade_assassin",
+  "name": "Eclipse Blade of Night Assassin",
+  "author": "milkybk_",
+  "source": "BundledPreset",
+  "default_player_slot": "David",
+  "accepted_class_names": [
+    "Shadow",
+    "Assassin"
+  ],
+  "character_name": null,
+  "source_url": "https://maxroll.gg/poe2/build-guides/eclipse-blade-of-night-assassin",
+  "ascendancy": "Assassin",
+  "brackets": [
+    {
+      "id": "eclipse_blade_assassin_b1",
+      "min_level": 1,
+      "max_level": 13,
+      "act_hint": "Early Game · Act 1",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Brutality I",
+            "Vampirism"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Brutality I",
+            "Crescendo I"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal"
+          ]
+        },
+        {
+          "primary_gem": "Viper Strike",
+          "support_gems": [
+            "Escalating Poison",
+            "Swift Affliction I"
+          ]
+        },
+        {
+          "primary_gem": "Ethereal Knives",
+          "support_gems": [
+            "Retreat I",
+            "Brutality I"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Jagged Edge"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Jagged Edge",
+          "support_gems": [
+            "Prolonged Duration I"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p1",
+          "label": "Nimble Hands",
+          "passive_ids": [
+            49220
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p2",
+          "label": "Weak Points",
+          "passive_ids": [
+            36479
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        36778,
+        36479,
+        12925,
+        61196,
+        56045,
+        38676,
+        27910,
+        53938,
+        36931,
+        24647,
+        30634
+      ],
+      "vendor_regex": "dagger|phys|attack speed|crit|movespeed",
+      "weapon_bases": [
+        "Mail Breaker (Dex/Int Base)",
+        "Phantom Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "# to maximum Life",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Mail Breaker (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "# to Maximum Darkness"
+          ],
+          "recommended_base": "Phantom Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Narrow Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Smuggler Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills"
+          ],
+          "recommended_base": "Swift Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Lightning Resistance",
+            "Look for Rings with Physical or Elemental Damage added to Attacks"
+          ],
+          "recommended_base": "Ruby Ring / Sapphire Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Plate Belt"
+        }
+      ],
+      "notes": "Early Game Act 1 opener links."
+    },
+    {
+      "id": "eclipse_blade_assassin_b2",
+      "min_level": 14,
+      "max_level": 29,
+      "act_hint": "Early Game · Act 2",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Momentum",
+            "Brutality II",
+            "Vampirism"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Crescendo I",
+            "Concentrated Area",
+            "Brutality II"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        },
+        {
+          "primary_gem": "Viper Strike",
+          "support_gems": [
+            "Escalating Poison",
+            "Swift Affliction I",
+            "Deadly Poison I"
+          ]
+        },
+        {
+          "primary_gem": "Ethereal Knives",
+          "support_gems": [
+            "Retreat I",
+            "Brutality I"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Jagged Edge"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Jagged Edge",
+          "support_gems": [
+            "Prolonged Duration I"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p3",
+          "label": "Killer Instinct",
+          "passive_ids": [
+            56453
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p4",
+          "label": "Tenfold Attacks",
+          "passive_ids": [
+            25971
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        36778,
+        36479,
+        12925,
+        61196,
+        56045,
+        38676,
+        27910,
+        53938,
+        36931,
+        24647,
+        30634,
+        63064,
+        11604,
+        17088,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        7054,
+        47009,
+        37250,
+        1420,
+        29408,
+        31888,
+        34300,
+        16387,
+        51741,
+        57230,
+        52695,
+        60138,
+        10414,
+        19530
+      ],
+      "vendor_regex": "dagger|phys|crit|melee|movespeed",
+      "weapon_bases": [
+        "Mail Breaker (Dex/Int Base)",
+        "Phantom Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "# to maximum Life",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Mail Breaker (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "# to Maximum Darkness"
+          ],
+          "recommended_base": "Phantom Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Narrow Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Smuggler Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills"
+          ],
+          "recommended_base": "Swift Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Lightning Resistance",
+            "Look for Rings with Physical or Elemental Damage added to Attacks"
+          ],
+          "recommended_base": "Ruby Ring / Sapphire Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Plate Belt"
+        }
+      ],
+      "notes": "Early Game Act 2 links."
+    },
+    {
+      "id": "eclipse_blade_assassin_b3",
+      "min_level": 30,
+      "max_level": 51,
+      "act_hint": "Early Game · Acts 3-4",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Momentum",
+            "Brutality II",
+            "Close Combat I"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Concentrated Area",
+            "Brutality II",
+            "Crescendo II"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        },
+        {
+          "primary_gem": "Viper Strike",
+          "support_gems": [
+            "Escalating Poison",
+            "Deadly Poison I",
+            "Swift Affliction II"
+          ]
+        },
+        {
+          "primary_gem": "Ethereal Knives",
+          "support_gems": [
+            "Retreat II",
+            "Brutality II"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Grim Bargain"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Grim Bargain"
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p5",
+          "label": "Staggering Palm",
+          "passive_ids": [
+            39881
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p6",
+          "label": "Deceptive Coin",
+          "passive_ids": [
+            19206
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        36778,
+        36479,
+        12925,
+        61196,
+        56045,
+        38676,
+        27910,
+        53938,
+        36931,
+        24647,
+        30634,
+        63064,
+        11604,
+        17088,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        10414,
+        19530,
+        7054,
+        47009,
+        37250,
+        1420,
+        29408,
+        31888,
+        34300,
+        16387,
+        51741,
+        57230,
+        52695,
+        60138,
+        24958,
+        41877,
+        33463,
+        31286,
+        1599,
+        35173,
+        39881,
+        46442,
+        52533,
+        7207,
+        19206,
+        57821,
+        31765,
+        31840,
+        14715,
+        63084,
+        5207,
+        49159,
+        12799,
+        60184,
+        2802,
+        162,
+        47569,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
+        49996
+      ],
+      "vendor_regex": "dagger|phys|crit|evasion|life",
+      "weapon_bases": [
+        "Mail Breaker (Dex/Int Base)",
+        "Phantom Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "# to maximum Life",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Mail Breaker (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "# to Maximum Darkness"
+          ],
+          "recommended_base": "Phantom Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Narrow Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Smuggler Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills"
+          ],
+          "recommended_base": "Swift Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Lightning Resistance",
+            "Look for Rings with Physical or Elemental Damage added to Attacks"
+          ],
+          "recommended_base": "Ruby Ring / Sapphire Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Plate Belt"
+        }
+      ],
+      "notes": "Mid-campaign links before Lv 52 transition."
+    },
+    {
+      "id": "eclipse_blade_assassin_b4",
+      "min_level": 52,
+      "max_level": 74,
+      "act_hint": "Early Game · Acts 5-6",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Momentum",
+            "Brutality II",
+            "Close Combat I",
+            "Heavy Swing"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Concentrated Area",
+            "Brutality II",
+            "Crescendo II",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I",
+            "Efficiency II"
+          ]
+        },
+        {
+          "primary_gem": "Viper Strike",
+          "support_gems": [
+            "Escalating Poison",
+            "Swift Affliction II",
+            "Deadly Poison II"
+          ]
+        },
+        {
+          "primary_gem": "Ethereal Knives",
+          "support_gems": [
+            "Retreat II",
+            "Brutality II"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        },
+        {
+          "primary_gem": "Nightmare",
+          "support_gems": [
+            "Impale",
+            "Brutality II",
+            "Prolonged Duration II"
+          ]
+        },
+        {
+          "primary_gem": "Eclipse",
+          "support_gems": [
+            "Rapid Casting II",
+            "Glorious Carnage"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Grim Bargain",
+        "Jagged Edge"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Grim Bargain"
+        },
+        {
+          "name": "Jagged Edge"
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p7",
+          "label": "Material Solidification",
+          "passive_ids": [
+            27513
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p8",
+          "label": "Honed Blade",
+          "passive_ids": [
+            53150
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        36778,
+        36479,
+        12925,
+        61196,
+        56045,
+        38676,
+        27910,
+        53938,
+        36931,
+        24647,
+        30634,
+        63064,
+        11604,
+        17088,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        10414,
+        19530,
+        7054,
+        47009,
+        37250,
+        1420,
+        29408,
+        31888,
+        34300,
+        16387,
+        51741,
+        57230,
+        52695,
+        60138,
+        24958,
+        41877,
+        33463,
+        31286,
+        1599,
+        35173,
+        39881,
+        46442,
+        52533,
+        7207,
+        19206,
+        57821,
+        31765,
+        31840,
+        14715,
+        63084,
+        5207,
+        49159,
+        12799,
+        60184,
+        2802,
+        162,
+        47569,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
+        49996,
+        32183,
+        12253,
+        41017,
+        7294,
+        39307,
+        37026,
+        27513,
+        45012,
+        64462,
+        53150,
+        65437,
+        48198,
+        16705,
+        42379,
+        3463,
+        4328,
+        44628,
+        20820,
+        40166,
+        32399,
+        22613,
+        52971
+      ],
+      "vendor_regex": "dagger|phys|crit|melee|life",
+      "weapon_bases": [
+        "Mail Breaker (Dex/Int Base)",
+        "Phantom Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "# to maximum Life",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Mail Breaker (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "# to Maximum Darkness"
+          ],
+          "recommended_base": "Phantom Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Narrow Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Smuggler Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills"
+          ],
+          "recommended_base": "Swift Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Lightning Resistance",
+            "Look for Rings with Physical or Elemental Damage added to Attacks"
+          ],
+          "recommended_base": "Ruby Ring / Sapphire Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Plate Belt"
+        }
+      ],
+      "notes": "Full Early Game tree (90 nodes) from Lv 52 into early maps."
+    },
+    {
+      "id": "eclipse_blade_assassin_b5",
+      "min_level": 75,
+      "max_level": 84,
+      "act_hint": "Midgame (Waystones)",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Armour Explosion",
+            "Brutality II",
+            "Close Combat II",
+            "Heavy Swing",
+            "Momentum"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Ancestral Crescendo",
+            "Close Combat II",
+            "Heft",
+            "Concentrated Area",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Second Wind III",
+            "Deatheater",
+            "Efficiency II"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Conceal",
+            "Deatheater",
+            "Second Wind III",
+            "Brutality II"
+          ]
+        },
+        {
+          "primary_gem": "Nightmare",
+          "support_gems": [
+            "Impale",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Eclipse",
+          "support_gems": [
+            "Glorious Carnage",
+            "Rapid Casting II",
+            "Mobility"
+          ]
+        },
+        {
+          "primary_gem": "Into The Shadows",
+          "support_gems": [
+            "Conceal",
+            "Deatheater",
+            "Resilient Shades II"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Jagged Edge",
+        "Wind Dancer",
+        "Mana Remnants"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Jagged Edge",
+          "support_gems": [
+            "Prolonged Duration II",
+            "Cannibalism II"
+          ]
+        },
+        {
+          "name": "Wind Dancer",
+          "support_gems": [
+            "Maim",
+            "Pin",
+            "Impale"
+          ]
+        },
+        {
+          "name": "Mana Remnants",
+          "support_gems": [
+            "Remnant Potency",
+            "Harmonic Remnants II",
+            "Abundant Remnants II"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p9",
+          "label": "Careful Planning",
+          "passive_ids": [
+            34233
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p10",
+          "label": "Mindful Awareness",
+          "passive_ids": [
+            62984
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        14725,
+        34233,
+        21336,
+        62984,
+        15975,
+        48198,
+        65437,
+        63064,
+        30634,
+        24647,
+        56045,
+        11604,
+        29408,
+        31888,
+        34300,
+        32671,
+        17088,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        16387,
+        16705,
+        34621,
+        535,
+        20677,
+        4346,
+        4519,
+        13724,
+        42379,
+        3463,
+        4328,
+        44628,
+        20820,
+        40166,
+        32399,
+        22613,
+        52971,
+        51741,
+        57821,
+        60184,
+        2802,
+        162,
+        47569,
+        31765,
+        31840,
+        34814,
+        63084,
+        5207,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
+        57230,
+        52695,
+        60138,
+        38676,
+        27910,
+        53938,
+        36931,
+        24958,
+        41877,
+        33463,
+        46442,
+        52533,
+        7207,
+        19206,
+        49996,
+        32183,
+        12253,
+        41017,
+        7294,
+        39307,
+        37026,
+        27513,
+        45012,
+        64462,
+        53150,
+        1801,
+        60,
+        58426,
+        19338,
+        58397,
+        2334,
+        3209,
+        59720,
+        35696,
+        2408,
+        56761,
+        8560,
+        31273,
+        17372,
+        35985,
+        7604,
+        7054,
+        47009,
+        37250,
+        1420,
+        31286,
+        1599,
+        35173,
+        39881,
+        41811,
+        26034,
+        42805,
+        56838,
+        34324,
+        43404,
+        1053,
+        10414,
+        19530,
+        30998,
+        63282,
+        25344,
+        11312
+      ],
+      "vendor_regex": "plate piercer|spectral kris|phys|crit|deflect",
+      "weapon_bases": [
+        "Plate Piercer (Dex/Int Base)",
+        "Spectral Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "#% increased Evasion Rating (local)",
+        "# to Evasion Rating (local)",
+        "#% increased Movement Speed"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Plate Piercer (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Spectral Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% increased Critical Hit Chance",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Trapper Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "# to Evasion Rating (local)",
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "Gain Deflection Rating equal to #% of Evasion Rating"
+          ],
+          "recommended_base": "Swiftstalker Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "# to Dexterity"
+          ],
+          "recommended_base": "Barbed Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "#% increased Evasion and Energy Shield (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "Gain Deflection Rating equal to #% of Evasion Rating"
+          ],
+          "recommended_base": "Quickslip Shoes (Dex/Int Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "#% increased Evasion Rating",
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Hit Chance",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Solar Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "#% to Chaos Resistance"
+          ],
+          "recommended_base": "Prismatic Ring / Amethyst Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "+(80-100) to maximum Life",
+            "(30-50)% increased Flask Life Recovery rate",
+            "(30-40)% more maximum Physical Attack Damage",
+            "30% less minimum Physical Attack Damage"
+          ],
+          "recommended_base": "Ornate Belt",
+          "leveling_unique": "Ryslatha's Coil"
+        }
+      ],
+      "notes": "Full Midgame tree (123 nodes)."
+    },
+    {
+      "id": "eclipse_blade_assassin_b6",
+      "min_level": 85,
+      "max_level": 94,
+      "act_hint": "Endgame (Belmund's)",
+      "skill_links": [
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Rapid Attacks II",
+            "Brutality II",
+            "Ancestral Crescendo",
+            "Close Combat II",
+            "Excision"
+          ]
+        },
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Armour Explosion",
+            "Brutality II",
+            "Close Combat II",
+            "Magnified Area II",
+            "Ancestral Call II"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Deatheater",
+            "Second Wind III",
+            "Cooldown Recovery II",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Resilient Shades II",
+            "Conceal",
+            "Deatheater",
+            "Cooldown Recovery II",
+            "Second Wind III"
+          ]
+        },
+        {
+          "primary_gem": "Into The Shadows",
+          "support_gems": [
+            "Cooldown Recovery II",
+            "Conceal",
+            "Prolonged Duration II",
+            "Resilient Shades II",
+            "Deatheater"
+          ]
+        },
+        {
+          "primary_gem": "Eclipse",
+          "support_gems": [
+            "Glorious Carnage",
+            "Rapid Casting II",
+            "Reprieve",
+            "Mobility"
+          ]
+        },
+        {
+          "primary_gem": "Batwing Brume",
+          "support_gems": []
+        }
+      ],
+      "spirit_gems": [
+        "Wind Dancer",
+        "Jagged Edge",
+        "Grim Bargain",
+        "Mana Remnants"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Wind Dancer",
+          "support_gems": [
+            "Pin",
+            "Impale"
+          ]
+        },
+        {
+          "name": "Jagged Edge",
+          "support_gems": [
+            "Prolonged Duration II",
+            "Uhtred's Omen"
+          ]
+        },
+        {
+          "name": "Grim Bargain"
+        },
+        {
+          "name": "Mana Remnants",
+          "support_gems": [
+            "Harmonic Remnants II",
+            "Abundant Remnants II",
+            "Remnant Potency"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p11",
+          "label": "Lasting Anguish",
+          "passive_ids": [
+            63365
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p12",
+          "label": "Shuriken ",
+          "passive_ids": [
+            37742
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        14725,
+        34233,
+        32545,
+        61196,
+        56045,
+        24647,
+        43691,
+        31288,
+        12398,
+        63365,
+        30634,
+        63064,
+        11604,
+        17088,
+        7054,
+        47009,
+        37250,
+        1420,
+        16387,
+        24958,
+        41877,
+        33463,
+        46442,
+        52533,
+        7207,
+        19206,
+        49996,
+        32183,
+        12253,
+        41017,
+        1801,
+        60,
+        58426,
+        19338,
+        58397,
+        2334,
+        3209,
+        59720,
+        7294,
+        39307,
+        37026,
+        27513,
+        45012,
+        8246,
+        37742,
+        64462,
+        53150,
+        35696,
+        2408,
+        56761,
+        8560,
+        31273,
+        17372,
+        35985,
+        7604,
+        16705,
+        34621,
+        535,
+        20677,
+        4346,
+        4519,
+        13724,
+        25809,
+        42379,
+        3463,
+        4328,
+        44628,
+        20820,
+        40166,
+        32399,
+        22613,
+        52971,
+        51741,
+        57821,
+        31765,
+        59538,
+        47976,
+        32443,
+        16109,
+        17246,
+        58389,
+        36352,
+        18357,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
+        31840,
+        14715,
+        63084,
+        5207,
+        60184,
+        2802,
+        162,
+        47569,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        29408,
+        31888,
+        34300,
+        32671,
+        13419,
+        14958,
+        17548,
+        43404,
+        1053,
+        10414,
+        19530,
+        25344,
+        11312,
+        40007,
+        63282,
+        26034,
+        42805,
+        56838,
+        34324,
+        38676,
+        27910,
+        53938,
+        36931
+      ],
+      "vendor_regex": "plate piercer|energy shield|crit|rarity|deflect",
+      "weapon_bases": [
+        "Plate Piercer (Dex/Int Base)",
+        "Belmund's Bane"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "(200-300)% increased Physical Damage (local)",
+        "# to maximum Energy Shield (local)",
+        "# to Evasion Rating (local)"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "# to Accuracy Rating (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)",
+            "Ambushing Hits inflict Corrupted Blood equal to #% of Damage"
+          ],
+          "recommended_base": "Plate Piercer (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "(200-300)% increased Physical Damage (local)",
+            "+(5-7.5)% to Critical Hit Chance (local)",
+            "Hits with this Weapon Impale 5 times (local)",
+            "Extracting Impales causes you to recover 1% of Extracted damage as life over 4 seconds",
+            "Targets you have Extracted Impale from cannot ever recover life"
+          ],
+          "leveling_unique": "Belmund's Bane"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Energy Shield (local)",
+            "#% increased Energy Shield (local)",
+            "#% increased Rarity of Items found",
+            "#% increased Critical Hit Chance",
+            "#% to Fire Resistance",
+            "#% to Chaos Resistance"
+          ],
+          "recommended_base": "Ancestral Tiara (Int Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "# to Evasion Rating (local)",
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "Gain Deflection Rating equal to #% of Evasion Rating"
+          ],
+          "recommended_base": "Swiftstalker Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Hit Chance",
+            "#% increased Attack Speed"
+          ],
+          "recommended_base": "Polished Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "#% increased Evasion and Energy Shield (local)",
+            "# to maximum Life",
+            "#% increased Rarity of Items found",
+            "#% to Lightning Resistance",
+            "Gain Deflection Rating equal to #% of Evasion Rating"
+          ],
+          "recommended_base": "Daggerfoot Shoes (Dex/Int Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "#% increased Evasion Rating",
+            "# to Spirit",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus",
+            "#% increased Global Armour, Evasion and Energy Shield"
+          ],
+          "recommended_base": "Stellar Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% increased Rarity of Items found",
+            "# to Strength",
+            "#% to Cold Resistance",
+            "#% to Chaos Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Prismatic Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "+(80-100) to maximum Life",
+            "(30-50)% increased Flask Life Recovery rate",
+            "(30-40)% more maximum Physical Attack Damage",
+            "30% less minimum Physical Attack Damage"
+          ],
+          "leveling_unique": "Ryslatha's Coil"
+        }
+      ],
+      "notes": "Full Endgame tree (130 nodes)."
+    },
+    {
+      "id": "eclipse_blade_assassin_b7",
+      "min_level": 95,
+      "max_level": 100,
+      "act_hint": "Aspirational (Mageblood)",
+      "skill_links": [
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Second Wind III",
+            "Resilient Shades II",
+            "Conceal",
+            "Deatheater",
+            "Cooldown Recovery II"
+          ]
+        },
+        {
+          "primary_gem": "Batwing Brume",
+          "support_gems": [
+            "Prolonged Duration II",
+            "Blazing Critical",
+            "Cooldown Recovery II",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Sandblast",
+          "support_gems": [
+            "Breachlord's Rift",
+            "Eroding Sands",
+            "Uruk's Smelting",
+            "Prolonged Duration II",
+            "Magnified Area II"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Embitter",
+            "Concentrated Area",
+            "Resilient Shades II",
+            "Close Combat II",
+            "Ancestral Crescendo"
+          ]
+        },
+        {
+          "primary_gem": "Eclipse",
+          "support_gems": [
+            "Glorious Carnage",
+            "Rapid Casting II",
+            "Reprieve",
+            "Mobility"
+          ]
+        },
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Vorana's Siege",
+            "Close Combat II",
+            "Embitter",
+            "Rakiata's Flow",
+            "Freeze"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Deatheater",
+            "Rapid Attacks II",
+            "Efficiency II",
+            "Innervate"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Herald of Ice",
+        "Jagged Edge",
+        "Grim Bargain",
+        "Mana Remnants"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Herald of Ice",
+          "support_gems": [
+            "Elemental Focus",
+            "Magnified Area II",
+            "Cold Mastery",
+            "Embitter"
+          ]
+        },
+        {
+          "name": "Jagged Edge",
+          "support_gems": [
+            "Prolonged Duration II"
+          ]
+        },
+        {
+          "name": "Grim Bargain"
+        },
+        {
+          "name": "Mana Remnants",
+          "support_gems": [
+            "Harmonic Remnants II",
+            "Abundant Remnants II",
+            "Remnant Potency"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p13",
+          "label": "Reaper's Touch",
+          "passive_ids": [
+            12799
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p14",
+          "label": "Soul Collector",
+          "passive_ids": [
+            29307
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        49159,
+        12799,
+        36460,
+        29307,
+        43404,
+        1053,
+        10414,
+        19530,
+        10364,
+        42857,
+        20024,
+        44223,
+        49220,
+        14725,
+        34233,
+        32545,
+        61196,
+        56045,
+        24647,
+        30634,
+        63064,
+        53149,
+        32683,
+        11604,
+        17088,
+        7054,
+        47009,
+        37250,
+        1420,
+        55829,
+        16387,
+        24958,
+        41877,
+        33463,
+        46442,
+        52533,
+        7207,
+        19206,
+        49996,
+        32183,
+        12253,
+        41017,
+        1801,
+        60,
+        58426,
+        19338,
+        58397,
+        2334,
+        3209,
+        59720,
+        7294,
+        39307,
+        37026,
+        27513,
+        45012,
+        64462,
+        53150,
+        52501,
+        60700,
+        44974,
+        16705,
+        34621,
+        535,
+        20677,
+        4346,
+        4519,
+        13724,
+        25809,
+        42379,
+        3463,
+        4328,
+        44628,
+        20820,
+        40166,
+        32399,
+        22613,
+        52971,
+        51741,
+        57821,
+        31765,
+        59538,
+        47976,
+        32443,
+        16109,
+        17246,
+        58389,
+        36352,
+        18357,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
+        29959,
+        6891,
+        56265,
+        31840,
+        14715,
+        63084,
+        5207,
+        26034,
+        42805,
+        56838,
+        34324,
+        25070,
+        11252,
+        39911,
+        60184,
+        50587,
+        162,
+        47569,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        29408,
+        31888,
+        34300,
+        32671,
+        38676,
+        27910,
+        53938,
+        36931,
+        13419,
+        14958,
+        17548
+      ],
+      "vendor_regex": "crescent dagger|crit|accuracy|evasion|deflect",
+      "weapon_bases": [
+        "Crescent Dagger (Dex/Int Base)",
+        "Belmund's Bane"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "(156-366)% increased Physical Damage (local)",
+        "# to Evasion Rating (local)",
+        "#% increased Movement Speed"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "# to Accuracy Rating (local)",
+            "#% increased Attack Speed (local)",
+            "Gain # Mana per enemy killed",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Crescent Dagger (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "(156-366)% increased Physical Damage (local)",
+            "+(3.9-9.15)% to Critical Hit Chance (local)",
+            "Hits with this Weapon Impale (4-6) times (local)",
+            "Extracting Impales causes you to recover 1% of Extracted damage as life over 4 seconds",
+            "Targets you have Extracted Impale from cannot ever recover life"
+          ],
+          "leveling_unique": "Belmund's Bane"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to Evasion Rating (local)",
+            "#% increased Evasion Rating (local)",
+            "# to Accuracy Rating",
+            "#% increased Critical Hit Chance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Freebooter Cap (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "# to Evasion Rating (local)",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "Gain Deflection Rating equal to #% of Evasion Rating"
+          ],
+          "recommended_base": "Slipstrike Vest (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "# to Evasion Rating (local)",
+            "Adds # to # Lightning damage to Attacks",
+            "# to maximum Life",
+            "#% increased Critical Hit Chance",
+            "#% increased Attack Speed",
+            "Critical Strikes have Culling Strike"
+          ],
+          "recommended_base": "Stalking Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to Evasion Rating (local)",
+            "#% increased Evasion Rating (local)",
+            "#% to Lightning Resistance",
+            "Gain Deflection Rating equal to #% of Evasion Rating",
+            "Immune to Chill"
+          ],
+          "recommended_base": "Drakeskin Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "#% increased Evasion Rating",
+            "# to maximum Life",
+            "# to Spirit",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Hit Chance",
+            "Allocates #"
+          ],
+          "recommended_base": "Gold Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "Adds # to # Cold damage to Attacks",
+            "#% increased Rarity of Items found",
+            "# to Dexterity",
+            "#% to all Elemental Resistances",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Topaz Ring / Prismatic Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "Legacy of <Mage's Legacy> (local)",
+            "All Mage's Legacies have (25-50)% increased effect per duplicate Mage's Legacy you have (local)"
+          ],
+          "recommended_base": "Utility Belt",
+          "leveling_unique": "Mageblood"
+        }
+      ],
+      "notes": "Full Aspirational tree (128 nodes) including Weapon2 swap Runic Shortsword."
+    }
+  ]
+}

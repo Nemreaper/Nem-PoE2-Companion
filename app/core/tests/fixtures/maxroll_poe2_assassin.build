@@ -1,0 +1,116 @@
+{
+  "name": "Eclipse Blade of Night Assassin (Maxroll 1.0)",
+  "author": "milkybk_",
+  "link": "https://maxroll.gg/poe2/planner/eclipse-blade-assassin-1-0",
+  "description": "PoE 2 1.0 Shadow Assassin <augmented>{crit dagger} leveling and early endgame build planner export.",
+  "ascendancy": "Shadow1",
+  "passives": [
+    "10101",
+    "10102",
+    {
+      "id": "10201",
+      "level_interval": [1, 20],
+      "weapon_set": 1,
+      "additional_text": "Grab early dagger attack speed & accuracy."
+    },
+    {
+      "id": "dexterity89",
+      "level_interval": [1, 20]
+    },
+    {
+      "id": "10301",
+      "level_interval": [21, 65],
+      "additional_text": "Transition into crit chance & crit damage cluster."
+    },
+    {
+      "id": "10401",
+      "level_interval": [21, 65]
+    },
+    {
+      "id": "10501",
+      "level_interval": [21, 65]
+    }
+  ],
+  "skills": [
+    {
+      "id": "Metadata/Items/Gems/SkillGemViperStrike",
+      "level_interval": [1, 20],
+      "additional_text": "Act 1 opener before Eclipse Blade unlocks.",
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemMartialTempo",
+          "level_interval": [1, 20]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemCloseCombat",
+          "level_interval": [1, 20]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemEclipseBladeOfNight",
+      "level_interval": [21, 65],
+      "additional_text": "Primary 4-support clearing and bossing setup.",
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemMartialTempo",
+          "level_interval": [21, 65]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemCloseCombat",
+          "level_interval": [21, 65]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemCriticalDamage",
+          "level_interval": [21, 65]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemHeft",
+          "level_interval": [21, 65]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemAssassinsMark",
+      "level_interval": [0, 100],
+      "support_skills": [
+        "Metadata/Items/Gems/SupportGemPersistence"
+      ]
+    }
+  ],
+  "inventory_slots": [
+    {
+      "inventory_id": "Weapon1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [1, 20],
+      "additional_text": "High physical DPS Dagger with Attack Speed."
+    },
+    {
+      "inventory_id": "Weapon1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [21, 65],
+      "additional_text": "Impaling Dagger with <augmented>{+Crit Chance} and Flat Phys."
+    },
+    {
+      "inventory_id": "Offhand1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [21, 65],
+      "unique_name": "Kalandra's Touch",
+      "additional_text": "Dual-wield Crit Dagger or Evasion/ES Buckler."
+    },
+    {
+      "inventory_id": "Boots1",
+      "level_interval": [0, 100],
+      "additional_text": "25-30% Movement Speed, Life, Elemental Resistances."
+    }
+  ],
+  "ggg_schema_version": "1.0",
+  "maxroll_planner_meta": {
+    "patch": "1.0.0",
+    "variant": "Co-Op Leveling",
+    "preserve_unknown_numeric_flag": 42
+  }
+}

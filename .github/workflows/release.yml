@@ -1,0 +1,382 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version label for test builds (e.g. v0.3.0)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    name: Resolve and validate version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+      numeric_version: ${{ steps.ver.outputs.numeric_version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - id: ver
+        name: Validate version against app/Cargo.toml
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          cargo_toml = tomllib.loads(Path("app/Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = str(cargo_toml["workspace"]["package"]["version"]).strip()
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cargo_ver):
+              sys.exit(f"Invalid [workspace.package].version in app/Cargo.toml: '{cargo_ver}'")
+
+          ref_type = os.environ.get("REF_TYPE", "").strip()
+          ref_name = os.environ.get("REF_NAME", "").strip()
+          input_ver = os.environ.get("INPUT_VERSION", "").strip()
+
+          if ref_type == "tag":
+              raw = ref_name
+              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", raw):
+                  sys.exit(f"Invalid release tag '{raw}': expected strict 'vX.Y.Z'")
+              expected_tag = f"v{cargo_ver}"
+              if raw != expected_tag:
+                  sys.exit(
+                      f"Release tag '{raw}' does not match app/Cargo.toml version '{expected_tag}'"
+                  )
+          elif input_ver:
+              raw = input_ver
+              if not re.fullmatch(
+                  r"v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?(\+[0-9A-Za-z._-]+)?", raw
+              ):
+                  sys.exit(f"Invalid workflow_dispatch version '{raw}'")
+          else:
+              raw = f"v{cargo_ver}"
+
+          clean = raw[1:] if raw.startswith("v") else raw
+          tag = f"v{clean}"
+          numeric = re.split(r"[-+]", clean, maxsplit=1)[0]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", numeric):
+              sys.exit(f"Invalid numeric version '{numeric}' derived from '{raw}'")
+
+          out_path = Path(os.environ["GITHUB_OUTPUT"])
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"tag={tag}\n")
+              fh.write(f"version={clean}\n")
+              fh.write(f"numeric_version={numeric}\n")
+          print(f"Resolved release metadata: tag={tag}, version={clean}, numeric_version={numeric}")
+          PY
+
+  build-windows:
+    name: Build Windows x64
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.96.0"
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app -> target
+
+      - name: Run tests
+        run: cargo test --manifest-path app/Cargo.toml --locked --workspace
+
+      - name: Build Windows x64 release binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $RepoRoot = (Resolve-Path ".").Path
+          $CargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $Flags = @(
+            "-C", "target-feature=+crt-static",
+            "-C", "link-arg=/PDBALTPATH:%_PDB%",
+            "--remap-path-prefix=$CargoHome=/cargo",
+            "--remap-path-prefix=$($env:USERPROFILE)=/home",
+            "--remap-path-prefix=$RepoRoot=/src"
+          )
+          $TomlArray = ($Flags | ForEach-Object { '"' + ($_ -replace '\\', '\\' -replace '"', '\"') + '"' }) -join ', '
+          cargo build --manifest-path app/Cargo.toml --locked --release --bin NemPoE2Companion --config "target.x86_64-pc-windows-msvc.rustflags=[$TomlArray]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify Windows binary static CRT and zero local path leaks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Exe = "app/target/release/NemPoE2Companion.exe"
+          if (-not (Test-Path $Exe)) {
+            Write-Host "::error::Missing release binary $Exe"
+            exit 1
+          }
+          $ExeBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $Exe).Path)
+          $ExeAscii = [System.Text.Encoding]::Latin1.GetString($ExeBytes)
+          $ExeUtf16 = [System.Text.Encoding]::Unicode.GetString($ExeBytes)
+          $RepoRoot = (Resolve-Path ".").Path
+          $CargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $Needles = @()
+          foreach ($Candidate in @($env:USERPROFILE, $CargoHome, $RepoRoot)) {
+            if (-not [string]::IsNullOrWhiteSpace($Candidate)) {
+              $Needles += $Candidate
+              $Needles += ($Candidate -replace '\\', '/')
+            }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:USERNAME)) {
+            $Needles += "Users\$($env:USERNAME)"
+            $Needles += "Users/$($env:USERNAME)"
+          }
+          $Needles = $Needles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+          foreach ($Needle in $Needles) {
+            $Pattern = [regex]::Escape($Needle)
+            $AsciiHits = [regex]::Matches($ExeAscii, $Pattern, 'IgnoreCase').Count
+            $Utf16Hits = [regex]::Matches($ExeUtf16, $Pattern, 'IgnoreCase').Count
+            if ($AsciiHits -gt 0 -or $Utf16Hits -gt 0) {
+              Write-Host "::error::Release binary $Exe leaked local path '$Needle' (ASCII=$AsciiHits, UTF-16LE=$Utf16Hits)."
+              exit 1
+            }
+          }
+          $VcRuntimeHits = [regex]::Matches($ExeAscii, [regex]::Escape('VCRUNTIME140.dll'), 'IgnoreCase').Count
+          if ($VcRuntimeHits -gt 0) {
+            Write-Host "::error::Release binary $Exe references dynamic VCRUNTIME140.dll ($VcRuntimeHits hits); expected static CRT."
+            exit 1
+          }
+          Write-Host "Verified static CRT and zero local path leaks in $Exe (checked $($Needles.Count) needles)."
+
+      - name: Package Windows x64 ZIP
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:TAG
+          $stage = "dist/windows-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Copy-Item "app/target/release/NemPoE2Companion.exe" "$stage/NemPoE2Companion.exe"
+          Copy-Item "LICENSE" "$stage/LICENSE"
+          Copy-Item -Recurse "licenses" "$stage/licenses"
+
+          foreach ($required in @(
+            "$stage/NemPoE2Companion.exe",
+            "$stage/LICENSE",
+            "$stage/licenses/THIRD-PARTY-LICENSES.txt"
+          )) {
+            if (-not (Test-Path $required)) {
+              throw "Missing required staged file: $required"
+            }
+          }
+
+          $zipPath = "dist/Nem-PoE2-Companion-$tag-windows-x64.zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -CompressionLevel Optimal
+          Write-Host "Built portable ZIP: $zipPath ($((Get-Item $zipPath).Length) bytes)"
+
+      - name: Build Windows installer (Inno Setup)
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          APP_VERSION: ${{ needs.meta.outputs.version }}
+          NUMERIC_VERSION: ${{ needs.meta.outputs.numeric_version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:TAG
+          $appVersion = $env:APP_VERSION
+          $appVerNumeric = "$($env:NUMERIC_VERSION).0"
+
+          function Find-Iscc {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            $candidates = @(
+              (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($candidate in $candidates) {
+              if ($candidate -and (Test-Path $candidate)) { return $candidate }
+            }
+            return $null
+          }
+
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            Write-Host "ISCC.exe not found; installing Inno Setup via Chocolatey..."
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              throw "choco install innosetup failed with exit code $LASTEXITCODE"
+            }
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) {
+            throw "ISCC.exe not found after lookup and Chocolatey install."
+          }
+
+          $absSourceDir = [System.IO.Path]::GetFullPath("dist/windows-stage")
+          $absOutputDir = [System.IO.Path]::GetFullPath("dist")
+          if (-not (Test-Path (Join-Path $absSourceDir "NemPoE2Companion.exe"))) {
+            throw "Missing staged binary at $absSourceDir\NemPoE2Companion.exe"
+          }
+
+          & $iscc `
+            "/DAppVersion=$appVersion" `
+            "/DAppVerNumeric=$appVerNumeric" `
+            "/DSourceDir=$absSourceDir" `
+            "/DOutputDir=$absOutputDir" `
+            "Installer/Nem-PoE2-Companion.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
+          $setupPath = "dist/Nem-PoE2-Companion-$tag-windows-x64-setup.exe"
+          if (-not (Test-Path $setupPath) -or ((Get-Item $setupPath).Length -le 0)) {
+            throw "Expected installer output missing or empty: $setupPath"
+          }
+          Write-Host "Built Windows installer: $setupPath ($((Get-Item $setupPath).Length) bytes)"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nem-poe2-companion-windows-x64
+          path: |
+            dist/Nem-PoE2-Companion-*-windows-x64.zip
+            dist/Nem-PoE2-Companion-*-windows-x64-setup.exe
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [meta, build-windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS.txt
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          ls -la dist/
+          WIN_ZIP="Nem-PoE2-Companion-${TAG}-windows-x64.zip"
+          WIN_EXE="Nem-PoE2-Companion-${TAG}-windows-x64-setup.exe"
+          for asset in "${WIN_ZIP}" "${WIN_EXE}"; do
+            if [[ ! -s "dist/${asset}" ]]; then
+              echo "Missing or empty release asset: dist/${asset}" >&2
+              exit 1
+            fi
+          done
+          (
+            cd dist
+            rm -f SHA256SUMS.txt
+            shopt -s nullglob
+            assets=( *.zip *.exe )
+            if [[ ${#assets[@]} -ne 2 ]]; then
+              echo "Expected 2 release assets (.zip/.exe) in dist/, found ${#assets[@]}" >&2
+              exit 1
+            fi
+            mapfile -t sorted_assets < <(printf '%s\n' "${assets[@]}" | LC_ALL=C sort)
+            sha256sum -- "${sorted_assets[@]}" > SHA256SUMS.txt
+            if [[ ! -s SHA256SUMS.txt ]]; then
+              echo "Generated SHA256SUMS.txt is missing or empty" >&2
+              exit 1
+            fi
+            SUM_RE='^[0-9a-f]{64}  [^/]+\.(zip|exe)$'
+            while IFS= read -r line; do
+              if [[ ! "${line}" =~ ${SUM_RE} ]]; then
+                echo "Unexpected SHA256SUMS.txt line format: '${line}'" >&2
+                exit 1
+              fi
+            done < SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          version = os.environ["VERSION"].strip()
+          lines = Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+          header_re = re.compile(
+              rf"^##\s+\[?v?{re.escape(version)}\]?(?:\s|$|[-:(])", re.IGNORECASE
+          )
+          start = None
+          for idx, line in enumerate(lines):
+              if header_re.match(line.strip()):
+                  start = idx
+                  break
+          if start is None:
+              sys.exit(f"CHANGELOG.md is missing a '## [{version}]' section.")
+          end = len(lines)
+          for idx in range(start + 1, len(lines)):
+              if re.match(r"^##\s+", lines[idx].strip()):
+                  end = idx
+                  break
+          notes = "\n".join(lines[start:end]).strip()
+          if not notes:
+              sys.exit(f"Extracted release notes for '{version}' are empty.")
+          Path("dist/release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          print(f"Extracted {len(notes.splitlines())} lines of release notes for v{version}.")
+          PY
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.zip dist/*.exe dist/SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+            gh release edit "${TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Nem PoE2 Companion ${TAG}" \
+              --notes-file dist/release-notes.md \
+              --draft=false \
+              --prerelease=false
+          else
+            gh release create "${TAG}" dist/*.zip dist/*.exe dist/SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Nem PoE2 Companion ${TAG}" \
+              --notes-file dist/release-notes.md
+          fi
