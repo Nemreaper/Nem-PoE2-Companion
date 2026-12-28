@@ -3,6 +3,7 @@
 pub mod app;
 pub mod gear_doll;
 pub mod modals;
+pub mod paper_doll_icons;
 pub mod self_update;
 pub mod self_update_config;
 pub mod tabs;

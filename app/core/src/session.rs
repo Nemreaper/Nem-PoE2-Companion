@@ -49,6 +49,63 @@ impl ManualPassiveOverrides {
     }
 }
 
+fn default_build_progress_level() -> u8 {
+    1
+}
+
+/// Per-build saved character & guide progression persisted under
+/// `STATE_SCHEMA_VERSION = 1` so switching builds immediately restores each
+/// character's level, live zone/Act, and selected bracket/tree step (`v0.3.3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuildProgress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_name: Option<String>,
+    #[serde(default = "default_build_progress_level")]
+    pub level: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub friendly_zone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_bracket_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_tree_step_idx: Option<usize>,
+}
+
+impl Default for BuildProgress {
+    fn default() -> Self {
+        Self {
+            character_name: None,
+            class_name: None,
+            level: 1,
+            zone_id: None,
+            friendly_zone: None,
+            area_level: None,
+            active_bracket_id: None,
+            selected_tree_step_idx: None,
+        }
+    }
+}
+
+impl BuildProgress {
+    /// Returns `true` when no non-default character or bracket progress is stored.
+    pub fn is_default(&self) -> bool {
+        self.level <= 1
+            && self.character_name.is_none()
+            && self.class_name.is_none()
+            && self.zone_id.is_none()
+            && self.friendly_zone.is_none()
+            && self.area_level.is_none()
+            && self.active_bracket_id.is_none()
+            && self.selected_tree_step_idx.is_none()
+    }
+}
+
 /// Active zone-entry reminder card surfaced by the session reducer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveZonePrompt {
@@ -214,6 +271,12 @@ pub enum SessionEvent {
     ClearAllEquippedGear,
     /// Switch active PoE 2 Weapon Set (`[I]` / `[II]`) on the active build (`v0.3.2`).
     SetActiveWeaponSet { weapon_set: WeaponSet },
+    /// Persist the selected bracket ID and passive tree step index for `build_id` (`v0.3.3`).
+    SetBuildSelection {
+        build_id: String,
+        bracket_id: Option<String>,
+        tree_step_idx: Option<usize>,
+    },
     /// Dismiss the active zone prompt card.
     DismissZonePrompt,
 }
@@ -293,6 +356,15 @@ pub struct CompanionSession {
     /// preset refreshes never silently re-add them (`v0.3.0` `O1`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub deleted_starter_build_ids: BTreeSet<String>,
+    /// Per-build saved character level, zone/Act, and selected bracket/step
+    /// (`v0.3.3`, backward-compatible under `STATE_SCHEMA_VERSION = 1`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub build_progress: BTreeMap<String, BuildProgress>,
+    /// Transient routing flag set on explicit user build selection (`handle_select_build`)
+    /// so subsequent `Client.txt` zone events route to the selected local build until a
+    /// live `LevelUp` arrives for a different local character (`v0.3.3 F3`).
+    #[serde(skip)]
+    zone_follows_active_build: bool,
 }
 
 impl CompanionSession {
@@ -335,6 +407,8 @@ impl CompanionSession {
             partner_name: None,
             v030_presets_migrated: true,
             deleted_starter_build_ids: BTreeSet::new(),
+            build_progress: BTreeMap::new(),
+            zone_follows_active_build: false,
         }
     }
 
@@ -537,6 +611,23 @@ impl CompanionSession {
         canonical_manual.retain(|_, ov| !ov.is_empty());
         self.manual_passive_overrides = canonical_manual;
 
+        // Remap build_progress (canonical takes precedence).
+        let old_progress = std::mem::take(&mut self.build_progress);
+        let mut canonical_prog: BTreeMap<String, BuildProgress> = BTreeMap::new();
+        let mut legacy_prog: Vec<(String, BuildProgress)> = Vec::new();
+        for (key, prog) in old_progress {
+            let canonical = canonicalize_legacy_build_id(&key);
+            if canonical == key {
+                canonical_prog.insert(key, prog);
+            } else {
+                legacy_prog.push((canonical.to_string(), prog));
+            }
+        }
+        for (canonical_key, prog) in legacy_prog {
+            canonical_prog.entry(canonical_key).or_insert(prog);
+        }
+        self.build_progress = canonical_prog;
+
         self.v030_presets_migrated = true;
         true
     }
@@ -722,6 +813,73 @@ impl CompanionSession {
         if let Some(active) = self.builds.iter().find(|b| b.id == self.active_build_id) {
             self.local_status.build_id = Some(active.id.clone());
             self.local_status.build_name = Some(active.name.clone());
+        }
+
+        // Prune stale bracket IDs from build_progress after preset bracket refreshes,
+        // and seed legacy v0.3.2 saves' active local_status into build_progress on first load.
+        let valid_bracket_ids: HashMap<String, HashSet<String>> = self
+            .builds
+            .iter()
+            .map(|b| {
+                (
+                    b.id.clone(),
+                    b.brackets.iter().map(|bk| bk.id.clone()).collect(),
+                )
+            })
+            .collect();
+        for (bid, prog) in &mut self.build_progress {
+            if let Some(saved_bk) = prog.active_bracket_id.as_deref()
+                && valid_bracket_ids
+                    .get(bid)
+                    .is_some_and(|set| !set.contains(saved_bk))
+            {
+                prog.active_bracket_id = None;
+                prog.selected_tree_step_idx = None;
+            }
+        }
+        // Seed legacy v0.3.2 saves' `local_status` into `build_progress` on first load (`F1`/`N1`).
+        // Seed `last_local_log_build_id` from `local_status` ONLY when `local_status.class_name`
+        // fits `last_local_log_build_id` AND does NOT fit `active_build_id`; otherwise seed
+        // `active_build_id` so a sibling LevelUp without build switch never wipes active progress.
+        if self.build_progress.is_empty() {
+            let status_class = self.local_status.class_name.as_deref();
+            let active_accepts = status_class
+                .is_some_and(|cls| self.active_build().is_some_and(|b| b.accepts_class(cls)));
+            let other_log_local = self
+                .last_local_log_build_id
+                .as_deref()
+                .filter(|&log_id| log_id != self.active_build_id)
+                .and_then(|log_id| {
+                    self.builds
+                        .iter()
+                        .find(|b| {
+                            b.id == log_id
+                                && b.default_player_slot == self.local_player_slot
+                                && status_class.is_some_and(|cls| b.accepts_class(cls))
+                                && !active_accepts
+                        })
+                        .map(|b| b.id.clone())
+                });
+            if let Some(log_bid) = other_log_local {
+                self.seed_build_progress_from_status(&log_bid);
+                if let Some((act_id, act_name, act_char)) = self
+                    .active_build()
+                    .map(|b| (b.id.clone(), b.name.clone(), b.character_name.clone()))
+                {
+                    self.restore_build_progress_into_local_status(
+                        &act_id,
+                        &act_name,
+                        act_char.as_deref(),
+                    );
+                }
+            } else if !self.active_build_id.is_empty() && self.active_build().is_some() {
+                self.sync_active_build_progress_from_status();
+            }
+        } else if !self.active_build_id.is_empty()
+            && !self.build_progress.contains_key(&self.active_build_id)
+            && self.active_build().is_some()
+        {
+            self.sync_active_build_progress_from_status();
         }
 
         // Preserve any existing `bonuses_by_build` across preset refreshes and
@@ -912,6 +1070,87 @@ impl CompanionSession {
     pub fn active_bracket_index(&self) -> Option<usize> {
         self.active_build()?
             .bracket_index_for_level(self.local_status.level)
+    }
+
+    fn seed_build_progress_from_status(&mut self, target_build_id: &str) {
+        if target_build_id.is_empty() || !self.builds.iter().any(|b| b.id == target_build_id) {
+            return;
+        }
+        let bid = target_build_id.to_string();
+        let entry = self.build_progress.entry(bid.clone()).or_default();
+        entry.character_name = self.local_status.character_name.clone();
+        entry.class_name = self.local_status.class_name.clone();
+        entry.level = self.local_status.level.max(1);
+        entry.zone_id = self.local_status.zone_id.clone();
+        entry.friendly_zone = self.local_status.friendly_zone.clone();
+        entry.area_level = self.local_status.area_level;
+        if entry.is_default() {
+            self.build_progress.remove(&bid);
+        }
+    }
+
+    /// Snapshots `self.local_status` into `self.build_progress[self.active_build_id]`,
+    /// preserving any saved `active_bracket_id` and `selected_tree_step_idx` (`v0.3.3`).
+    pub fn sync_active_build_progress_from_status(&mut self) {
+        let bid = self.active_build_id.clone();
+        self.seed_build_progress_from_status(&bid);
+    }
+
+    fn restore_build_progress_into_local_status(
+        &mut self,
+        pack_id: &str,
+        pack_name: &str,
+        pack_char: Option<&str>,
+    ) {
+        if let Some(prog) = self.build_progress.get(pack_id).cloned() {
+            self.local_status.character_name = prog
+                .character_name
+                .or_else(|| pack_char.map(str::to_string));
+            self.local_status.class_name = prog.class_name;
+            self.local_status.level = prog.level.max(1);
+            self.local_status.zone_id = prog.zone_id;
+            self.local_status.friendly_zone = prog.friendly_zone;
+            self.local_status.area_level = prog.area_level;
+        } else {
+            self.local_status.character_name = pack_char.map(str::to_string);
+            self.local_status.class_name = None;
+            self.local_status.level = 1;
+            self.local_status.zone_id = None;
+            self.local_status.friendly_zone = None;
+            self.local_status.area_level = None;
+        }
+        self.local_status.build_id = Some(pack_id.to_string());
+        self.local_status.build_name = Some(pack_name.to_string());
+    }
+
+    /// Returns the saved bracket index for the active build, preferring its
+    /// persisted `active_bracket_id` and falling back to its saved character level (`v0.3.3`).
+    pub fn saved_bracket_index_for_active_build(&self) -> Option<usize> {
+        let build = self.active_build()?;
+        if let Some(prog) = self.build_progress.get(&build.id)
+            && let Some(saved_id) = prog.active_bracket_id.as_deref()
+            && let Some(idx) = build.brackets.iter().position(|b| b.id == saved_id)
+        {
+            return Some(idx);
+        }
+        build.bracket_index_for_level(self.local_status.level)
+    }
+
+    /// Returns the saved passive tree step index for the active build, if persisted (`v0.3.3`).
+    pub fn saved_tree_step_index_for_active_build(&self) -> Option<usize> {
+        let build = self.active_build()?;
+        let step_len = if !build.tree_steps.is_empty() {
+            build.tree_steps.len()
+        } else {
+            build.brackets.len()
+        };
+        if step_len == 0 {
+            return None;
+        }
+        self.build_progress
+            .get(&build.id)
+            .and_then(|prog| prog.selected_tree_step_idx)
+            .map(|idx| idx.min(step_len - 1))
     }
 
     /// Returns the effective taken passive set for `build_id`:
@@ -1461,6 +1700,41 @@ impl CompanionSession {
                     SessionEffect::EquippedGearReevaluated { upgrade_count },
                 ]
             }
+            SessionEvent::SetBuildSelection {
+                build_id,
+                bracket_id,
+                tree_step_idx,
+            } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let entry = self.build_progress.entry(build_id.clone()).or_default();
+                let mut changed = false;
+                if entry.active_bracket_id != bracket_id {
+                    entry.active_bracket_id = bracket_id;
+                    changed = true;
+                }
+                if entry.selected_tree_step_idx != tree_step_idx {
+                    entry.selected_tree_step_idx = tree_step_idx;
+                    changed = true;
+                }
+                if build_id == self.active_build_id {
+                    entry.character_name = self.local_status.character_name.clone();
+                    entry.class_name = self.local_status.class_name.clone();
+                    entry.level = self.local_status.level.max(1);
+                    entry.zone_id = self.local_status.zone_id.clone();
+                    entry.friendly_zone = self.local_status.friendly_zone.clone();
+                    entry.area_level = self.local_status.area_level;
+                }
+                if entry.is_default() {
+                    self.build_progress.remove(&build_id);
+                }
+                if changed {
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
+            }
             SessionEvent::DismissZonePrompt => {
                 self.active_zone_prompt = None;
                 Vec::new()
@@ -1469,15 +1743,41 @@ impl CompanionSession {
     }
 
     fn handle_select_build(&mut self, build_id: &str) -> Vec<SessionEffect> {
-        let Some(pack) = self.builds.iter().find(|b| b.id == build_id) else {
+        let Some((pack_id, pack_name, pack_char, pack_slot)) =
+            self.builds.iter().find(|b| b.id == build_id).map(|p| {
+                (
+                    p.id.clone(),
+                    p.name.clone(),
+                    p.character_name.clone(),
+                    p.default_player_slot,
+                )
+            })
+        else {
             return Vec::new();
         };
-        self.active_build_id = pack.id.clone();
-        self.local_status.build_id = Some(pack.id.clone());
-        self.local_status.build_name = Some(pack.name.clone());
-        if let Some(char_name) = &pack.character_name {
-            self.local_status.character_name = Some(char_name.clone());
+
+        if self.active_build_id != pack_id {
+            // Save outgoing build's exact character/zone progress before switching (`v0.3.3`).
+            self.sync_active_build_progress_from_status();
+            self.active_build_id = pack_id.clone();
+            self.restore_build_progress_into_local_status(
+                &pack_id,
+                &pack_name,
+                pack_char.as_deref(),
+            );
+            self.active_zone_prompt = None;
+            self.zone_follows_active_build = pack_slot == self.local_player_slot;
+        } else {
+            self.local_status.build_id = Some(pack_id);
+            self.local_status.build_name = Some(pack_name);
+            if let Some(char_name) = pack_char {
+                self.local_status.character_name = Some(char_name);
+            }
+            if pack_slot == self.local_player_slot {
+                self.zone_follows_active_build = true;
+            }
         }
+
         let mut effects = vec![
             SessionEffect::PersistSnapshot,
             SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(self.local_status.clone())),
@@ -1526,22 +1826,35 @@ impl CompanionSession {
         self.active_weapon_set.remove(&removed.id);
         self.live_allocated_passives.remove(&removed.id);
         self.manual_passive_overrides.remove(&removed.id);
+        self.build_progress.remove(&removed.id);
         if self.last_local_log_build_id.as_deref() == Some(removed.id.as_str()) {
             self.last_local_log_build_id = None;
         }
 
         if self.active_build_id == removed.id {
-            if let Some(next_pack) = self.builds.first() {
-                self.active_build_id = next_pack.id.clone();
-                self.local_status.build_id = Some(next_pack.id.clone());
-                self.local_status.build_name = Some(next_pack.name.clone());
-                if let Some(char_name) = &next_pack.character_name {
-                    self.local_status.character_name = Some(char_name.clone());
-                }
+            if let Some((next_id, next_name, next_char)) = self
+                .builds
+                .first()
+                .map(|p| (p.id.clone(), p.name.clone(), p.character_name.clone()))
+            {
+                self.active_build_id = next_id.clone();
+                self.restore_build_progress_into_local_status(
+                    &next_id,
+                    &next_name,
+                    next_char.as_deref(),
+                );
+                self.active_zone_prompt = None;
             } else {
                 self.active_build_id.clear();
                 self.local_status.build_id = None;
                 self.local_status.build_name = None;
+                self.local_status.character_name = None;
+                self.local_status.class_name = None;
+                self.local_status.level = 1;
+                self.local_status.zone_id = None;
+                self.local_status.friendly_zone = None;
+                self.local_status.area_level = None;
+                self.active_zone_prompt = None;
             }
         }
 
@@ -1571,15 +1884,15 @@ impl CompanionSession {
         let active_valid = !self.active_build_id.is_empty()
             && self.builds.iter().any(|b| b.id == self.active_build_id);
         if !active_valid
-            && let Some(selected) = self
+            && let Some((sel_id, sel_name, sel_char)) = self
                 .builds
                 .iter()
                 .find(|b| b.id == "ice_shot_deadeye")
                 .or_else(|| self.builds.first())
+                .map(|p| (p.id.clone(), p.name.clone(), p.character_name.clone()))
         {
-            self.active_build_id = selected.id.clone();
-            self.local_status.build_id = Some(selected.id.clone());
-            self.local_status.build_name = Some(selected.name.clone());
+            self.active_build_id = sel_id.clone();
+            self.restore_build_progress_into_local_status(&sel_id, &sel_name, sel_char.as_deref());
             changed = true;
         }
 
@@ -1659,6 +1972,67 @@ impl CompanionSession {
         vec![SessionEffect::PersistSnapshot]
     }
 
+    fn log_zone_target_build_id(&mut self, incoming_area_level: Option<u8>) -> Option<String> {
+        let active_is_local = self
+            .active_build()
+            .is_some_and(|b| b.default_player_slot == self.local_player_slot);
+
+        // F3 / N3: After an explicit user build switch to a local build, incoming zone
+        // events route to the selected active build UNLESS `last_local_log_build_id`
+        // points to another local build whose known saved level (> 1) fits `area_level`
+        // strictly closer than the active build's known saved level (> 1). Ties and
+        // uninitialized (`level <= 1`) active builds keep routing to the active build.
+        if self.zone_follows_active_build && active_is_local && !self.active_build_id.is_empty() {
+            if let Some(area_lvl) = incoming_area_level
+                && let Some(last) = self.last_local_log_build_id.clone()
+                && last != self.active_build_id
+                && self
+                    .builds
+                    .iter()
+                    .any(|b| b.id == last && b.default_player_slot == self.local_player_slot)
+            {
+                let active_lvl = self.local_status.level;
+                let sibling_lvl = self.build_progress.get(&last).map(|p| p.level).unwrap_or(1);
+                if active_lvl > 1
+                    && sibling_lvl > 1
+                    && sibling_lvl.abs_diff(area_lvl) < active_lvl.abs_diff(area_lvl)
+                {
+                    self.zone_follows_active_build = false;
+                    return Some(last);
+                }
+            }
+            return Some(self.active_build_id.clone());
+        }
+
+        if let Some(last) = self.last_local_log_build_id.clone()
+            && self.builds.iter().any(|b| b.id == last)
+        {
+            // When `last_local_log_build_id` differs from the active local build and we
+            // have an area_level, check whether the active build's saved level fits this
+            // zone strictly better than the sibling build's saved level.
+            if last != self.active_build_id
+                && active_is_local
+                && let Some(area_lvl) = incoming_area_level
+            {
+                let active_lvl = self.local_status.level;
+                let sibling_lvl = self.build_progress.get(&last).map(|p| p.level).unwrap_or(1);
+                if active_lvl > 1
+                    && sibling_lvl > 1
+                    && active_lvl.abs_diff(area_lvl) < sibling_lvl.abs_diff(area_lvl)
+                {
+                    self.zone_follows_active_build = true;
+                    return Some(self.active_build_id.clone());
+                }
+            }
+            return Some(last);
+        }
+
+        if !self.active_build_id.is_empty() && self.active_build().is_some() {
+            return Some(self.active_build_id.clone());
+        }
+        None
+    }
+
     fn apply_log_event(&mut self, event: LogEvent, silent_seed: bool) -> Vec<SessionEffect> {
         let mut effects = Vec::new();
         match event {
@@ -1667,6 +2041,24 @@ impl CompanionSession {
                 zone_id,
                 ..
             } => {
+                let target_bid = self.log_zone_target_build_id(Some(area_level));
+                if let Some(other_id) = target_bid.as_deref()
+                    && other_id != self.active_build_id
+                {
+                    let prog = self.build_progress.entry(other_id.to_string()).or_default();
+                    let zone_changed = prog.zone_id.as_deref() != Some(zone_id.as_str());
+                    let changed = prog.area_level != Some(area_level) || zone_changed;
+                    prog.zone_id = Some(zone_id);
+                    prog.area_level = Some(area_level);
+                    if zone_changed {
+                        prog.friendly_zone = None;
+                    }
+                    if !silent_seed && changed {
+                        effects.push(SessionEffect::PersistSnapshot);
+                    }
+                    return effects;
+                }
+
                 let prev_area_level = self.local_status.area_level;
                 let prev_zone_id = self.local_status.zone_id.clone();
                 let zone_changed = prev_zone_id.as_deref() != Some(zone_id.as_str());
@@ -1679,6 +2071,7 @@ impl CompanionSession {
                     // friendly scene name.
                     self.local_status.friendly_zone = None;
                 }
+                self.sync_active_build_progress_from_status();
                 if !silent_seed {
                     if prev_area_level != Some(area_level) {
                         effects.push(SessionEffect::FilterAreaLevelChanged { area_level });
@@ -1697,6 +2090,22 @@ impl CompanionSession {
                 }
             }
             LogEvent::SceneEntered { zone_name } => {
+                let target_bid = self.log_zone_target_build_id(None);
+                if let Some(other_id) = target_bid.as_deref()
+                    && other_id != self.active_build_id
+                {
+                    let prog = self.build_progress.entry(other_id.to_string()).or_default();
+                    let changed = prog.friendly_zone.as_deref() != Some(zone_name.as_str());
+                    prog.friendly_zone = Some(zone_name.clone());
+                    if is_non_campaign_scene_name(&zone_name) {
+                        prog.zone_id = None;
+                    }
+                    if !silent_seed && changed {
+                        effects.push(SessionEffect::PersistSnapshot);
+                    }
+                    return effects;
+                }
+
                 let changed =
                     self.local_status.friendly_zone.as_deref() != Some(zone_name.as_str());
                 self.local_status.friendly_zone = Some(zone_name.clone());
@@ -1705,6 +2114,7 @@ impl CompanionSession {
                     // (hideout/refuge/atlas/map/trial) is entered (`F3`).
                     self.local_status.zone_id = None;
                 }
+                self.sync_active_build_progress_from_status();
                 if !silent_seed {
                     if let Some(row) = bonus_for_friendly_zone_name(&zone_name) {
                         self.maybe_prompt_bonus(row, &mut effects);
@@ -1907,7 +2317,9 @@ impl CompanionSession {
         };
 
         if applies_to_active {
-            self.last_local_log_build_id = Some(self.builds[active_idx].id.clone());
+            let active_id = self.builds[active_idx].id.clone();
+            self.last_local_log_build_id = Some(active_id.clone());
+            self.zone_follows_active_build = true;
             let prev_level = self.local_status.level;
             let prev_bracket =
                 self.builds[active_idx].bracket_index_for_level(self.local_status.level);
@@ -1915,14 +2327,25 @@ impl CompanionSession {
             self.local_status.class_name = Some(class_name.to_string());
             self.local_status.level = level;
 
+            let new_bracket = self.builds[active_idx].bracket_index_for_level(level);
+            let new_bracket_id = new_bracket
+                .and_then(|idx| self.builds[active_idx].brackets.get(idx))
+                .map(|b| b.id.clone());
+            self.sync_active_build_progress_from_status();
+            if let Some(prog) = self.build_progress.get_mut(&active_id)
+                && (new_bracket != prev_bracket || prog.active_bracket_id.is_none())
+            {
+                prog.active_bracket_id = new_bracket_id;
+                prog.selected_tree_step_idx = None;
+            }
+
             if !silent_seed {
-                let new_bracket = self.builds[active_idx].bracket_index_for_level(level);
                 if let (Some(prev), Some(next)) = (prev_bracket, new_bracket)
                     && next != prev
                     && let Some(bracket) = self.builds[active_idx].brackets.get(next)
                 {
                     effects.push(SessionEffect::BracketAdvanced {
-                        build_id: self.builds[active_idx].id.clone(),
+                        build_id: active_id,
                         bracket_index: next,
                         min_level: bracket.min_level,
                         max_level: bracket.max_level,
@@ -1965,6 +2388,43 @@ impl CompanionSession {
 
         if let Some((local_build_id, _)) = &other_local_match {
             self.last_local_log_build_id = Some(local_build_id.clone());
+            self.zone_follows_active_build = false;
+            // Record this sibling local build's latest level/bracket in its own
+            // `build_progress` entry without clobbering the currently viewed build (`v0.3.3`).
+            // F5: Preserve manual bracket/tree-step selection when the new level stays
+            // within the same bracket.
+            let prev_lvl = self
+                .build_progress
+                .get(local_build_id)
+                .map(|p| p.level)
+                .unwrap_or(1);
+            let (prev_bracket, new_bracket, next_bracket_id) = self
+                .builds
+                .iter()
+                .find(|b| b.id == *local_build_id)
+                .map(|b| {
+                    let pb = b.bracket_index_for_level(prev_lvl);
+                    let nb = b.bracket_index_for_level(level);
+                    let nid = nb
+                        .and_then(|idx| b.brackets.get(idx))
+                        .map(|bk| bk.id.clone());
+                    (pb, nb, nid)
+                })
+                .unwrap_or((None, None, None));
+            let prog = self
+                .build_progress
+                .entry(local_build_id.clone())
+                .or_default();
+            prog.character_name = Some(character_name.to_string());
+            prog.class_name = Some(class_name.to_string());
+            prog.level = level.max(1);
+            if new_bracket != prev_bracket || prog.active_bracket_id.is_none() {
+                prog.active_bracket_id = next_bracket_id;
+                prog.selected_tree_step_idx = None;
+            }
+            if !silent_seed {
+                effects.push(SessionEffect::PersistSnapshot);
+            }
         }
 
         if silent_seed {

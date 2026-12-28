@@ -1198,7 +1198,9 @@ fn resolve_req_level_max_opt(
     if !settings.cap_req_level {
         return None;
     }
-    if status.level > 1 || status.character_name.is_some() {
+    // F2: Do not treat `character_name.is_some()` as proof that default `level == 1`
+    // is an observed character level; fall back to the active bracket cap instead.
+    if status.level > 1 {
         Some(status.level.clamp(1, 100))
     } else if let Some(b) = bracket
         && b.max_level < 90

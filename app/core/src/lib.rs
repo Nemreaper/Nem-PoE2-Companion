@@ -66,8 +66,8 @@ pub use regex_builder::{
     unique_callout_to_token, validate_poe2_regex,
 };
 pub use session::{
-    ActiveZonePrompt, ClientLogWatermark, CompanionSession, GearPasteOutcome, LanDeltaPayload,
-    ManualPassiveOverrides, SessionEffect, SessionEvent, sanitize_display_name,
+    ActiveZonePrompt, BuildProgress, ClientLogWatermark, CompanionSession, GearPasteOutcome,
+    LanDeltaPayload, ManualPassiveOverrides, SessionEffect, SessionEvent, sanitize_display_name,
 };
 pub use storage::{
     STATE_FILENAME, STATE_SCHEMA_VERSION, StorageError, load_session,

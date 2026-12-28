@@ -87,6 +87,25 @@ pub fn render_full_shell(app: &mut CompanionApp, ui: &mut Ui) {
                     .show(ui, |ui| {
                         tree_canvas::render_passive_tree_tab(app, ui);
                     });
+            } else if app.active_tab == AppTab::GearAndTrade {
+                Frame::new()
+                    .fill(BG_VOID)
+                    .inner_margin(Margin {
+                        left: 16,
+                        right: 16,
+                        top: 8,
+                        bottom: 10,
+                    })
+                    .show(ui, |ui| {
+                        ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let content_w = (ui.available_width() - 2.0).floor().max(240.0);
+                                ui.set_max_width(content_w);
+                                ui.spacing_mut().item_spacing.y = 10.0;
+                                crate::gear_doll::render_gear_and_trade_tab(app, ui, &ctx);
+                            });
+                    });
             } else {
                 Frame::new()
                     .fill(BG_BASE)

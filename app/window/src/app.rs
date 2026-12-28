@@ -29,6 +29,7 @@ use nem_poe2_filter::{
 use nem_poe2_lan::{FilterSyncAck, LanCommand, LanConfig, LanEvent};
 use serde::{Deserialize, Serialize};
 
+use crate::paper_doll_icons::PaperDollIconCache;
 use crate::self_update::{
     RealExtractor, RealFileOps, RealLauncher, RetryPolicy, SelfUpdateConfig, SelfUpdateError,
     StagedUpdate, TargetPlatform, apply_staged_update_with,
@@ -328,6 +329,7 @@ pub struct CompanionApp {
     pub discovered_build_files: Vec<DiscoveredBuildFile>,
     pub cli_forced_size: Option<[f32; 2]>,
     pub selected_paper_doll_slot: EquippedSlot,
+    pub paper_doll_icons: PaperDollIconCache,
 
     pub filter_mode: FilterMode,
     pub filter_tier_choice: FilterTierChoice,
@@ -492,7 +494,10 @@ impl CompanionApp {
         let window_mode = WindowModeController::load_from_dir(&paths.data_dir);
         let updater = Updater::spawn(ctx.clone(), auto_check_updates);
 
-        let selected_bracket_idx = session.active_bracket_index().unwrap_or(0);
+        let selected_bracket_idx = session.saved_bracket_index_for_active_build().unwrap_or(0);
+        let selected_tree_step_idx = session
+            .saved_tree_step_index_for_active_build()
+            .unwrap_or(selected_bracket_idx);
         let filter_mode = Self::filter_mode_for_build(&session.active_build_id);
         let settings_client_log_input = paths
             .client_log_path
@@ -556,7 +561,7 @@ impl CompanionApp {
             updater,
             active_tab: AppTab::LevelingGuide,
             selected_bracket_idx,
-            selected_tree_step_idx: selected_bracket_idx,
+            selected_tree_step_idx,
             bonus_act_filter: None,
             tree_viewport: TreeViewport::default(),
             tree_needs_fit: true,
@@ -569,6 +574,7 @@ impl CompanionApp {
             discovered_build_files: Vec::new(),
             cli_forced_size: None,
             selected_paper_doll_slot: initial_paper_doll_slot,
+            paper_doll_icons: PaperDollIconCache::default(),
             filter_mode,
             filter_tier_choice: FilterTierChoice::Auto,
             filter_sound_mode: SoundMode::ChimesOnly,
@@ -806,8 +812,15 @@ impl CompanionApp {
         self.renaming_build_id = None;
         self.rename_build_input.clear();
         self.filter_mode = Self::filter_mode_for_build(&self.session.active_build_id);
-        self.selected_bracket_idx = self.session.active_bracket_index().unwrap_or(0);
-        self.selected_tree_step_idx = self.selected_bracket_idx;
+        self.selected_bracket_idx = self
+            .session
+            .saved_bracket_index_for_active_build()
+            .unwrap_or(0);
+        self.selected_tree_step_idx = self
+            .session
+            .saved_tree_step_index_for_active_build()
+            .unwrap_or(self.selected_bracket_idx);
+        self.bonus_act_filter = None;
         self.clamp_selected_indices();
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.tree_needs_fit = true;
@@ -828,8 +841,15 @@ impl CompanionApp {
         self.confirm_delete_build_id = None;
         self.renaming_build_id = None;
         self.filter_mode = Self::filter_mode_for_build(&self.session.active_build_id);
-        self.selected_bracket_idx = self.session.active_bracket_index().unwrap_or(0);
-        self.selected_tree_step_idx = self.selected_bracket_idx;
+        self.selected_bracket_idx = self
+            .session
+            .saved_bracket_index_for_active_build()
+            .unwrap_or(0);
+        self.selected_tree_step_idx = self
+            .session
+            .saved_tree_step_index_for_active_build()
+            .unwrap_or(self.selected_bracket_idx);
+        self.bonus_act_filter = None;
         self.clamp_selected_indices();
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.tree_needs_fit = true;
@@ -912,16 +932,44 @@ impl CompanionApp {
         false
     }
 
-    /// Selects a build pack and synchronizes filter mode, level chunk, tree step, and camera fit.
+    /// Persists the active build's currently selected bracket and passive-tree step (`v0.3.3`).
+    fn persist_active_build_selection(&mut self) {
+        let Some(build) = self.session.active_build() else {
+            return;
+        };
+        let build_id = build.id.clone();
+        let bracket_id = build
+            .brackets
+            .get(self.selected_bracket_idx)
+            .map(|b| b.id.clone());
+        let tree_step_idx = Some(self.selected_tree_step_idx);
+        self.dispatch_session_event(SessionEvent::SetBuildSelection {
+            build_id,
+            bracket_id,
+            tree_step_idx,
+        });
+    }
+
+    /// Selects a build pack and immediately restores its persisted character level,
+    /// zone/Act, bracket, tree step, weapon set, and UI state (`v0.3.3`).
     pub fn select_build_and_sync(&mut self, build_id: String) {
+        if self.session.active_build_id != build_id {
+            self.persist_active_build_selection();
+        }
         self.dispatch_session_event(SessionEvent::SelectBuild {
             build_id: build_id.clone(),
         });
         self.filter_mode = Self::filter_mode_for_build(&build_id);
         self.renaming_build_id = None;
         self.confirm_delete_build_id = None;
-        let bracket_idx = self.session.active_bracket_index().unwrap_or(0);
-        self.select_bracket_and_sync_step(bracket_idx);
+        self.bonus_act_filter = None;
+
+        let restored_bracket = self
+            .session
+            .saved_bracket_index_for_active_build()
+            .unwrap_or(0);
+        let restored_step = self.session.saved_tree_step_index_for_active_build();
+        self.apply_bracket_and_step_ui(restored_bracket, restored_step);
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.refresh_slot_regex_builder_for_current_bracket(true);
         self.tree_focus_node = None;
@@ -931,8 +979,7 @@ impl CompanionApp {
         self.recompile_preview_filter();
     }
 
-    /// Selects a level bracket on Tab 1 and synchronizes Tab 2's passive tree step.
-    pub fn select_bracket_and_sync_step(&mut self, bracket_idx: usize) {
+    fn apply_bracket_and_step_ui(&mut self, bracket_idx: usize, explicit_step: Option<usize>) {
         if let Some(build) = self.session.active_build() {
             let b_len = build.brackets.len();
             if b_len == 0 {
@@ -943,7 +990,14 @@ impl CompanionApp {
             let clamped = bracket_idx.min(b_len - 1);
             self.selected_bracket_idx = clamped;
 
-            if build.tree_steps.is_empty() || build.tree_steps.len() == b_len {
+            let s_len = if !build.tree_steps.is_empty() {
+                build.tree_steps.len()
+            } else {
+                b_len
+            };
+            if let Some(step) = explicit_step {
+                self.selected_tree_step_idx = step.min(s_len.saturating_sub(1));
+            } else if build.tree_steps.is_empty() || build.tree_steps.len() == b_len {
                 self.selected_tree_step_idx = clamped;
             } else if let Some(bk) = build.brackets.get(clamped) {
                 let mapped = build
@@ -961,6 +1015,12 @@ impl CompanionApp {
         self.tree_needs_fit = true;
         self.sync_edit_buffers_from_selected_bracket();
         self.refresh_slot_regex_builder_for_current_bracket(false);
+    }
+
+    /// Selects a level bracket on Tab 1 and synchronizes Tab 2's passive tree step.
+    pub fn select_bracket_and_sync_step(&mut self, bracket_idx: usize) {
+        self.apply_bracket_and_step_ui(bracket_idx, None);
+        self.persist_active_build_selection();
     }
 
     /// Selects a passive tree step on Tab 2 and synchronizes Tab 1's level bracket.
@@ -992,6 +1052,7 @@ impl CompanionApp {
         self.tree_needs_fit = true;
         self.sync_edit_buffers_from_selected_bracket();
         self.refresh_slot_regex_builder_for_current_bracket(false);
+        self.persist_active_build_selection();
     }
 
     /// Opens the Build Import & Editor modal and scans `<poe2_user_dir>/BuildPlanner/*.build`.

@@ -1616,7 +1616,7 @@ pub fn evaluate_equipped_gear_for_weapon_set(
     bracket: &LevelBracket,
     status: &PlayerStatus,
 ) -> GearEvaluationSummary {
-    let effective_level = if status.level > 1 || status.character_name.is_some() {
+    let effective_level = if status.level > 1 {
         status.level.clamp(1, 100)
     } else {
         bracket.min_level.max(1)

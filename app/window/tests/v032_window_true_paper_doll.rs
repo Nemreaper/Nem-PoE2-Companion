@@ -6,7 +6,7 @@ use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, 
 use nem_poe2_core::{AppPaths, EquippedSlot, WeaponSet};
 use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp};
-use nem_poe2_window::gear_doll::{PAPER_DOLL_CANVAS_HEIGHT, compute_paper_doll_layout};
+use nem_poe2_window::gear_doll::{PAPER_DOLL_STAGE_BG, compute_paper_doll_layout};
 use nem_poe2_window::updater::validate_trade2_url;
 
 static LAUNCHED_URLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -202,29 +202,27 @@ fn v032_true_poe2_paper_doll_geometry_non_overlap_and_zero_overflow_at_960x600_a
             frame.max_right_desc
         );
 
-        // 2. Locate the actual painted Paper Doll BG_VOID canvas rect in FullOutput.
+        // 2. Locate the actual painted Paper Doll stage rect in FullOutput.
         let doll_rect = frame
             .rect_shapes
             .iter()
             .filter(|(r, fill, _)| {
-                *fill == nem_poe2_window::theme::BG_VOID
-                    && r.width() >= 280.0
-                    && (r.height() - PAPER_DOLL_CANVAS_HEIGHT).abs() <= 4.0
+                *fill == PAPER_DOLL_STAGE_BG && r.width() >= 440.0 && r.height() >= 380.0
             })
             .max_by(|a, b| (a.0.width() * a.0.height()).total_cmp(&(b.0.width() * b.0.height())))
             .map(|(r, _, _)| *r)
-            .unwrap_or_else(|| panic!("expected Paper Doll BG_VOID rect at {size:?}"));
+            .unwrap_or_else(|| panic!("expected Paper Doll stage rect at {size:?}"));
 
-        // 3. Upgrade Status summary bar MUST be strictly OUTSIDE and ABOVE the paper doll rect!
-        let upgrade_status_rect = frame
+        // 3. Compact 1-row Telemetry Strip MUST be strictly OUTSIDE and ABOVE the paper doll stage!
+        let telemetry_rect = frame
             .text_rects
             .iter()
-            .find(|(t, _)| t == "UPGRADE STATUS")
+            .find(|(t, _)| t == "FIRE")
             .map(|(_, r)| *r)
-            .expect("expected UPGRADE STATUS summary bar");
+            .expect("expected Telemetry Strip FIRE resistance bar");
         assert!(
-            upgrade_status_rect.max.y < doll_rect.min.y,
-            "UPGRADE STATUS ({upgrade_status_rect:?}) must be strictly above doll_rect ({doll_rect:?}) at {size:?}"
+            telemetry_rect.max.y < doll_rect.min.y,
+            "Telemetry Strip ({telemetry_rect:?}) must be strictly above doll_rect ({doll_rect:?}) at {size:?}"
         );
 
         // 4. Verify exact spatial geometry of all 15 visible slots + 4 swap tabs.
@@ -337,100 +335,101 @@ fn v032_true_poe2_paper_doll_geometry_non_overlap_and_zero_overflow_at_960x600_a
                 .collect()
         };
         assert!(
-            find_text_in("Main Hand", mh),
+            find_text_in("MAIN HAND", mh),
             "size={size:?} mh={:?} texts={:?}",
             mh,
             texts_in(mh)
         );
         assert!(
-            find_text_in("Off Hand", oh),
+            find_text_in("OFF HAND", oh),
             "size={size:?} oh={:?} texts={:?}",
             oh,
             texts_in(oh)
         );
         assert!(
-            find_text_in("Helmet", helm),
+            find_text_in("HELMET", helm),
             "size={size:?} helm={:?} texts={:?}",
             helm,
             texts_in(helm)
         );
         if size.y >= 820.0 {
             assert!(
-                find_text_in("Body Armour", body),
+                find_text_in("BODY ARMOUR", body),
                 "body={:?} texts={:?}",
                 body,
                 texts_in(body)
             );
             assert!(
-                find_text_in("Belt", belt),
+                find_text_in("BELT", belt),
                 "belt={:?} texts={:?}",
                 belt,
                 texts_in(belt)
             );
             assert!(
-                find_text_in("Gloves", gloves),
+                find_text_in("GLOVES", gloves),
                 "gloves={:?} texts={:?}",
                 gloves,
                 texts_in(gloves)
             );
             assert!(
-                find_text_in("Boots", boots),
+                find_text_in("BOOTS", boots),
                 "boots={:?} texts={:?}",
                 boots,
                 texts_in(boots)
             );
             assert!(
-                find_text_in("Life Flask", life),
+                find_text_in("LIFE", life),
                 "life={:?} texts={:?}",
                 life,
                 texts_in(life)
             );
             assert!(
-                find_text_in("Mana Flask", mana),
+                find_text_in("MANA", mana),
                 "mana={:?} texts={:?}",
                 mana,
                 texts_in(mana)
             );
             assert!(
-                find_text_in("Charm 1", c1),
+                find_text_in("CHARM 1", c1),
                 "c1={:?} texts={:?}",
                 c1,
                 texts_in(c1)
             );
             assert!(
-                find_text_in("Charm 2", c2),
+                find_text_in("CHARM 2", c2),
                 "c2={:?} texts={:?}",
                 c2,
                 texts_in(c2)
             );
             assert!(
-                find_text_in("Charm 3", c3),
+                find_text_in("CHARM 3", c3),
                 "c3={:?} texts={:?}",
                 c3,
                 texts_in(c3)
             );
 
-            // Compact jewel tiles (Amulet, Left Ring, Right Ring) must render their equipped item
-            // line cleanly above the Trade2 button without vertical clipping.
-            for (slot_label, rect, prefix) in [
-                ("Amulet", amulet, "Lv22"),
-                ("Left Ring", lring, "Lv22"),
-                ("Right Ring", rring, "Lv24"),
-            ] {
-                let item_rect = frame
-                    .text_rects
-                    .iter()
-                    .find(|(t, r)| t.starts_with(prefix) && rect.contains(r.center()))
-                    .map(|(_, r)| *r)
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{slot_label} missing item line starting with '{prefix}': rect={rect:?} texts={:?}",
-                            texts_in(rect)
-                        )
-                    });
+            // ZERO in-slot buttons (v0.3.3 Designer Spec): no miniature "Trade2" or "Paste" inside any slot!
+            for (slot, rect) in &layout.slot_rects {
+                let in_slot = texts_in(*rect);
                 assert!(
-                    item_rect.max.y <= rect.max.y - 16.0,
-                    "{slot_label} item text ({item_rect:?}) overlapped Trade2 bar inside {rect:?}"
+                    !in_slot.iter().any(|t| t == "Trade2" || t == "Paste"),
+                    "slot {slot:?} must have ZERO in-slot buttons, found {in_slot:?}"
+                );
+            }
+
+            // Compact jewel tiles render their equipped item name cleanly inside the bottom row.
+            for (slot_label, rect, item_name) in [
+                ("Amulet", amulet, "Frost Locket"),
+                ("Left Ring", lring, "Ember Band"),
+                ("Right Ring", rring, "Storm Loop"),
+            ] {
+                let has_item = texts_in(rect)
+                    .iter()
+                    .any(|t| t.starts_with(&item_name[..6]));
+                assert!(
+                    has_item,
+                    "{slot_label} missing item name '{item_name}': rect={rect:?} texts={:?}",
+                    texts_in(rect)
                 );
             }
         }
@@ -467,9 +466,7 @@ fn v032_weapon_set_swap_tabs_charm_paste_and_direct_trade2_on_flasks_charms_and_
         .rect_shapes
         .iter()
         .filter(|(r, fill, _)| {
-            *fill == nem_poe2_window::theme::BG_VOID
-                && r.width() >= 280.0
-                && (r.height() - PAPER_DOLL_CANVAS_HEIGHT).abs() <= 4.0
+            *fill == PAPER_DOLL_STAGE_BG && r.width() >= 440.0 && r.height() >= 380.0
         })
         .max_by(|a, b| (a.0.width() * a.0.height()).total_cmp(&(b.0.width() * b.0.height())))
         .map(|(r, _, _)| *r)
@@ -577,22 +574,28 @@ fn v032_weapon_set_swap_tabs_charm_paste_and_direct_trade2_on_flasks_charms_and_
         copy_frame.copied_texts
     );
 
-    // Click inline Trade2 button directly inside Life Flask and Mana Flask slots on the Paper Doll!
-    let life_trade_btn = frame_c2
+    // Select Life Flask and Mana Flask slots on the Paper Doll, then click the Right-Hand Inspector Trade2 CTA!
+    click_at(&ctx, &mut app, size, life_rect.center());
+    assert_eq!(app.selected_paper_doll_slot, EquippedSlot::LifeFlask);
+    let frame_lf = render_frame(&ctx, &mut app, size, vec![]);
+    let life_trade_cta = frame_lf
         .text_rects
         .iter()
-        .find(|(t, r)| t == "Trade2" && life_rect.contains(r.center()))
+        .find(|(t, _)| t == "Find Upgrade on Trade2 — Life Flask")
         .map(|(_, r)| *r)
-        .expect("Life Flask inline Trade2 button");
-    click_at(&ctx, &mut app, size, life_trade_btn.center());
+        .expect("Life Flask Inspector Trade2 CTA");
+    click_at(&ctx, &mut app, size, life_trade_cta.center());
 
-    let mana_trade_btn = frame_c2
+    click_at(&ctx, &mut app, size, mana_rect.center());
+    assert_eq!(app.selected_paper_doll_slot, EquippedSlot::ManaFlask);
+    let frame_mf = render_frame(&ctx, &mut app, size, vec![]);
+    let mana_trade_cta = frame_mf
         .text_rects
         .iter()
-        .find(|(t, r)| t == "Trade2" && mana_rect.contains(r.center()))
+        .find(|(t, _)| t == "Find Upgrade on Trade2 — Mana Flask")
         .map(|(_, r)| *r)
-        .expect("Mana Flask inline Trade2 button");
-    click_at(&ctx, &mut app, size, mana_trade_btn.center());
+        .expect("Mana Flask Inspector Trade2 CTA");
+    click_at(&ctx, &mut app, size, mana_trade_cta.center());
 
     let urls = LAUNCHED_URLS.get().unwrap().lock().unwrap().clone();
     assert_eq!(urls.len(), 3, "expected 3 Trade2 launches, got {urls:?}");

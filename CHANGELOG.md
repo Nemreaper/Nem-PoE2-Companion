@@ -2,6 +2,13 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.3.3] - 2026-12-27
+
+### 1:1 Designer Paper Doll, 64 Embedded Dark-Fantasy Icons, Dynamic Build/Act Weapon Swap & Build-Switch Progress Refresh Fix
+- **1:1 Designer Paper Doll & Compact 1-Row Telemetry Strip (`3. Gear & Trade`):** Replaced the v0.3.2 stacked header and in-slot miniature buttons with the exact mirror-symmetric `620 × 516` coordinate canvas (responsively scaled from `0.78` to `1.15` for `960×600` through `1280×820+`), synced notched `[I]`/`[II]` Weapon Set swap tabs atop Main Hand & Off Hand, a single-row `54px` Telemetry Strip (Character + Spec Pill, 4 mini Resistance progress bars, `EQUIPPED / LIFE / WPN DPS` chips, and `Paste Item (Ctrl+V)`), and a full-height Right-Hand Slot Inspector & Trade2 panel featuring a `48×48` icon hero, `#FF6A00` primary Trade2 CTA, secondary actions (`Paste to <Slot>`, `Copy Trade2 URL`, `Clear Slot`), Trade Query Meta Strip, rarity-tinted Equipped Item Card with green `✓` priority matches, and Build Stat Priorities (`MATCHED` / `UPGRADE TARGET` pills).
+- **64 Embedded Original Dark-Fantasy Transparent RGBA Icons & 2-Tier Dynamic Weapon Swap:** Bundled all 32 full-color equipped PNGs and 32 sculpted muted-slate empty-slot relief PNGs directly into the binary via `include_bytes!` (zero external runtime files, zero new crates) with lazy `egui::TextureHandle` caching (`TextureOptions::LINEAR`), subtle drop shadows on equipped icons, and a 2-tier dynamic resolver (Tier 1 equipped `Item Class:` strict precedence -> Tier 2 active Build + active Act/bracket fallback so switching builds OR switching Acts immediately updates Main Hand and Off Hand archetypes, plus horizontal UV mirroring on dual-wield Off Hand weapons).
+- **Per-Build Saved Progress Refresh Fix (`BuildProgress`):** Persisted per-build character level, live zone/Act, and selected bracket/tree-step (`build_progress` under `STATE_SCHEMA_VERSION = 1` with lossless `v0.3.2 -> v0.3.3` migration) so switching builds in the Build Dropdown immediately restores each character's saved level, Act, passive-tree step, equipped gear, and Paper Doll icons without cross-build bleed or `Client.txt` zone clobbering.
+
 ## [0.3.2] - 2026-12-27
 
 ### True PoE 2 Paper Doll Layout (Weapon Swap `[I]`/`[II]`, Life/Mana Flasks, 3 Charms & Direct Trade2 on Every Slot)
