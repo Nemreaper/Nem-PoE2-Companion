@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 //! Core domain crate for Nem PoE2 Companion (`Client.txt` parser, `LogTailer`,
-//! `CompanionSession` reducer, bundled build packs, GGG `.build` and PoB2
-//! importers/exporter, 16-row Acts 1-6 permanent bonus catalog, CRDT LWW sync,
-//! and atomic `state.json` persistence).
+//! pure solo-first `CompanionSession` reducer, bundled build packs, GGG `.build`
+//! and PoB2 importers/exporter, 16-row Acts 1-6 permanent bonus catalog,
+//! user-initiated official NeverSink PoE 2 filter quick-deploy, and atomic
+//! `state.json` persistence).
 
 pub mod bonuses;
 pub mod bundled_packs;
@@ -12,6 +13,7 @@ pub mod importers;
 pub mod log_parser;
 pub mod log_tailer;
 pub mod model;
+pub mod neversink;
 pub mod paths;
 pub mod regex_builder;
 pub mod session;
@@ -21,9 +23,8 @@ pub mod tree_diff;
 pub mod tree_graph;
 
 pub use bonuses::{
-    ActSource, BONUS_CATALOG, BonusCatalogRow, BonusClaimRegister, BonusKey, BonusRewardSummary,
-    BonusSyncDelta, apply_local_bonus_toggle, apply_remote_bonus_delta, bonus_by_id,
-    bonus_for_friendly_zone_name, bonus_for_verified_zone_id, catalog_totals, claimed_totals,
+    ActSource, BONUS_CATALOG, BonusCatalogRow, BonusRewardSummary, bonus_by_id,
+    bonus_for_friendly_zone_name, bonus_for_verified_zone_id, catalog_totals,
     claimed_totals_for_ids, infer_act_from_bracket, infer_live_act, infer_live_act_from_zone_id,
     is_campaign_zone_id, is_non_campaign_scene_name, parse_act_from_hint, resolve_display_act,
 };
@@ -54,7 +55,17 @@ pub use log_parser::{LogEvent, is_ignored_scene_name, parse_client_log_line};
 pub use log_tailer::{DEFAULT_TAIL_POLL_INTERVAL, LogTailer, MAX_SEED_TAIL_BYTES, TailerEvent};
 pub use model::{
     BuildPack, BuildSource, FilterReloadStatus, GearSlot, GearSlotPriority, LevelBracket,
-    PassiveMilestone, PassiveTreeStep, PlayerSlot, PlayerStatus, SkillLink, SpiritGemEntry,
+    PassiveMilestone, PassiveTreeStep, PlayerStatus, SkillLink, SpiritGemEntry,
+};
+pub use neversink::{
+    DeployedFilterInfo, FILTERBLADE_POE2_URL, HttpGetOutcome, NEVERSINK_CACHE_DIRNAME,
+    NEVERSINK_LATEST_RELEASE_API_URL, NEVERSINK_MAX_FILTER_BYTES, NEVERSINK_MAX_METADATA_BYTES,
+    NEVERSINK_REPO_URL, NEVERSINK_TAGS_API_URL, NEVERSINK_USER_AGENT, NeverSinkDeployReceipt,
+    NeverSinkError, NeverSinkStrictness, NeverSinkTransport, UreqNeverSinkTransport,
+    ValidatedFilterPayload, deploy_neversink_filter, deploy_neversink_filter_with,
+    parse_latest_release_tag, parse_tags_fallback_tag, read_bounded_stream,
+    resolve_neversink_redirect, sha256_hex, validate_deploy_directory, validate_filter_filename,
+    validate_neversink_filter_bytes, validate_neversink_url, validate_release_tag,
 };
 pub use paths::{
     AppPaths, detect_client_log_path, detect_default_client_log_path,
@@ -67,19 +78,19 @@ pub use regex_builder::{
 };
 pub use session::{
     ActiveZonePrompt, BuildProgress, ClientLogWatermark, CompanionSession, GearPasteOutcome,
-    LanDeltaPayload, ManualPassiveOverrides, SessionEffect, SessionEvent, sanitize_display_name,
+    ManualPassiveOverrides, SessionEffect, SessionEvent, sanitize_display_name,
 };
 pub use storage::{
-    STATE_FILENAME, STATE_SCHEMA_VERSION, StorageError, load_session,
+    STATE_FILENAME, STATE_SCHEMA_VERSION, StorageError, atomic_write_with_backup, load_session,
     load_session_with_migration_flag, save_session_atomic,
 };
 pub use trade_search::{
     DEFAULT_TRADE2_LEAGUE, MAX_TRADE2_STATS_PER_QUERY, MappedTrade2Stat, TRADE2_SEARCH_URL_PREFIX,
     Trade2Currency, Trade2SearchPlan, Trade2Settings, Trade2Status, VERIFIED_TRADE2_LEAGUES,
     VERIFIED_TRADE2_STAT_TABLE, build_trade2_equipped_slot_search, build_trade2_slot_search,
-    build_trade2_unique_search, normalize_stat_phrase, resolve_trade2_category,
-    resolve_trade2_category_for_equipped_slot, resolve_trade2_category_from_item_class,
-    resolve_trade2_stat_id, rfc3986_percent_encode,
+    build_trade2_unique_search, humanize_stat_priority_label, normalize_stat_phrase,
+    resolve_trade2_category, resolve_trade2_category_for_equipped_slot,
+    resolve_trade2_category_from_item_class, resolve_trade2_stat_id, rfc3986_percent_encode,
 };
 pub use tree_diff::{
     EdgeVisualState, HIT_INDEX_CELL_SIZE, NodeVisualState, StepNodeSummary, TreeHitIndex,

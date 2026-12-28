@@ -908,6 +908,16 @@ pub fn open_trade2_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Open the official NeverSink PoE 2 GitHub repository in the default browser.
+pub fn open_neversink_repo_url() {
+    open_validated_url_in_os_browser(nem_poe2_core::NEVERSINK_REPO_URL);
+}
+
+/// Open the official FilterBlade PoE 2 customizer in the default browser.
+pub fn open_filterblade_url() {
+    open_validated_url_in_os_browser(nem_poe2_core::FILTERBLADE_POE2_URL);
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum FetchError {
     Network,

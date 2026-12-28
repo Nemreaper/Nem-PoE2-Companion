@@ -182,58 +182,107 @@ pub fn render_passive_tree_tab(app: &mut CompanionApp, ui: &mut Ui) {
     let mut reset_manual_request = false;
     let mut select_step_request: Option<usize> = None;
 
-    // 1. Unified Build + Camera Preset + Search Bar.
+    // 1. Clean Solo Camera Preset + Active Bracket Pill + Search Bar (C4: build switcher lives in C1 topbar).
+    let bracket_pill_text = {
+        let bk = active_build
+            .brackets
+            .get(app.selected_bracket_idx)
+            .or_else(|| active_build.brackets.first());
+        if let Some(bk) = bk {
+            let act_num = nem_poe2_core::infer_act_from_bracket(bk);
+            let act_lbl = if bk.act_hint.to_ascii_lowercase().contains("map")
+                || bk.act_hint.to_ascii_lowercase().contains("endgame")
+            {
+                "Maps".to_string()
+            } else {
+                format!("Act {act_num}")
+            };
+            format!(
+                "{act_lbl} · Lv {}–{} (+{} New)",
+                bk.min_level, bk.max_level, diff.new_count
+            )
+        } else {
+            format!("{} (+{} New)", diff.step_label, diff.new_count)
+        }
+    };
+
     Frame::new()
-        .fill(BG_ELEVATED)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(10, 7))
+        .fill(Color32::from_rgb(0x0D, 0x13, 0x20))
+        .stroke(Stroke::new(1.0, theme::BORDER_V04))
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(12, 7))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                crate::tabs::render_build_manager_bar(app, ui, "tree_build_combo", false);
 
-                ui.separator();
-
-                if ui.small_button("Fit Active Step").clicked() {
+                if theme::accent_button(
+                    ui,
+                    "Fit Active Step",
+                    Color32::from_rgb(0x7D, 0xE6, 0xFC),
+                    Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36),
+                    theme::CYAN_V04,
+                    true,
+                )
+                .clicked()
+                {
                     camera_action = Some(CameraPreset::ActiveStep);
                 }
-                if ui.small_button("Class Start").clicked() {
+                if tree_ghost_btn(ui, "Class Start").clicked() {
                     camera_action = Some(CameraPreset::ClassStart);
                 }
-                if diff.ascendancy_bounds.is_some() && ui.small_button("Ascendancy").clicked() {
+                if diff.ascendancy_bounds.is_some() && tree_ghost_btn(ui, "Ascendancy").clicked() {
                     camera_action = Some(CameraPreset::Ascendancy);
                 }
-                if ui.small_button("Full Tree").clicked() {
+                if tree_ghost_btn(ui, "Full Tree").clicked() {
                     camera_action = Some(CameraPreset::FullTree);
                 }
 
-                ui.separator();
+                ui.add_space(4.0);
+                Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 36))
+                    .stroke(Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 102),
+                    ))
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&bracket_pill_text)
+                                .monospace()
+                                .strong()
+                                .size(11.0)
+                                .color(Color32::from_rgb(0xFD, 0xBA, 0x74)),
+                        );
+                    });
 
-                let search_width = if ui.available_width() > 200.0 {
-                    175.0
-                } else {
-                    125.0
-                };
-                let search_resp = ui.add(
-                    egui::TextEdit::singleline(&mut app.tree_search)
-                        .desired_width(search_width)
-                        .hint_text("Search nodes (Enter)..."),
-                );
-                if search_resp.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && let Some(&first_idx) = search_matches.first()
-                {
-                    let n = &graph.nodes[first_idx];
-                    app.tree_viewport.focus_world_point([n.x, n.y], 0.18);
-                    app.tree_focus_node = Some(first_idx);
-                    app.tree_needs_fit = false;
-                }
-                if !app.tree_search.is_empty() && ui.small_button("Clear").clicked() {
-                    app.tree_search.clear();
-                    app.tree_focus_node = None;
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if !app.tree_search.is_empty() && ui.small_button("Clear").clicked() {
+                        app.tree_search.clear();
+                        app.tree_focus_node = None;
+                    }
+                    let search_width = if ui.available_width() > 210.0 {
+                        190.0
+                    } else {
+                        130.0
+                    };
+                    let search_resp = ui.add(
+                        egui::TextEdit::singleline(&mut app.tree_search)
+                            .desired_width(search_width)
+                            .hint_text("Search notable..."),
+                    );
+                    if search_resp.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && let Some(&first_idx) = search_matches.first()
+                    {
+                        let n = &graph.nodes[first_idx];
+                        app.tree_viewport.focus_world_point([n.x, n.y], 0.18);
+                        app.tree_focus_node = Some(first_idx);
+                        app.tree_needs_fit = false;
+                    }
+                });
             });
         });
 
@@ -816,27 +865,64 @@ fn paint_passive_tree_canvas(
         }
     }
 
-    // 4. Compact Canvas HUD Legend Pill (top-left).
-    let hud_pos = rect.min + vec2(10.0, 10.0);
-    let legend_text = format!(
-        "GOLD Prev · ORANGE New (+{}) · GREEN Taken · CYAN Next Up · CORAL Respec   |   Zoom {:.0}%",
-        diff.new_count,
-        viewport.zoom * 100.0
+    // 4. Clean 3-State Bottom-Left Legend Pill (C4: Taken / Click Next / This Bracket).
+    let legend_w = 248.0_f32;
+    let legend_h = 28.0_f32;
+    let legend_rect = Rect::from_min_size(
+        pos2(rect.left() + 12.0, rect.bottom() - legend_h - 12.0),
+        vec2(legend_w, legend_h),
     );
-    let hud_galley = painter.layout_no_wrap(legend_text, FontId::monospace(10.0), INK_SECONDARY);
-    let hud_rect = Rect::from_min_size(hud_pos, hud_galley.size() + vec2(12.0, 6.0));
     painter.rect_filled(
-        hud_rect,
-        CornerRadius::same(3),
-        Color32::from_rgba_unmultiplied(0x0D, 0x10, 0x14, 225),
+        legend_rect,
+        CornerRadius::same(6),
+        Color32::from_rgba_unmultiplied(0x08, 0x0C, 0x14, 235),
     );
     painter.rect_stroke(
-        hud_rect,
-        CornerRadius::same(3),
-        Stroke::new(1.0, BORDER_STRONG),
+        legend_rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0, theme::BORDER_V04),
         StrokeKind::Inside,
     );
-    painter.galley(hud_rect.min + vec2(6.0, 3.0), hud_galley, INK_SECONDARY);
+    let cy = legend_rect.center().y;
+    let mut cx = legend_rect.left() + 16.0;
+    for (fill_col, ring_col, label, advance) in [
+        (Color32::TRANSPARENT, theme::GREEN_V04, "Taken", 66.0_f32),
+        (
+            Color32::from_rgb(0x0B, 0x22, 0x30),
+            theme::CYAN_V04,
+            "Click Next",
+            84.0_f32,
+        ),
+        (
+            Color32::from_rgb(0x2A, 0x14, 0x05),
+            BRAND,
+            "This Bracket",
+            80.0_f32,
+        ),
+    ] {
+        let dot_c = pos2(cx, cy);
+        if fill_col != Color32::TRANSPARENT {
+            painter.circle_filled(dot_c, 4.5, fill_col);
+        }
+        painter.circle_stroke(dot_c, 4.5, Stroke::new(1.8, ring_col));
+        painter.text(
+            pos2(cx + 10.0, cy),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(11.0),
+            INK_MUTED,
+        );
+        cx += advance;
+    }
+}
+
+fn tree_ghost_btn(ui: &mut Ui, label: &str) -> egui::Response {
+    let btn = egui::Button::new(RichText::new(label).strong().size(11.5).color(INK_MUTED))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1.0, theme::BORDER_HI))
+        .corner_radius(CornerRadius::same(6))
+        .min_size(vec2(0.0, 26.0));
+    ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn node_screen_radius(kind: NodeKind, zoom: f32) -> f32 {

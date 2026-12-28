@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 use nem_poe2_core::{
     CompanionSession, EquippedItem, EquippedSlot, GemAttribute, ItemDefenseStats, ItemRarity,
-    LogEvent, ManualPassiveOverrides, NodeKind, PlayerSlot, STATE_SCHEMA_VERSION, SessionEffect,
-    SessionEvent, aggregate_equipped_totals, bundled_build_pack_by_id, bundled_build_packs,
+    LogEvent, ManualPassiveOverrides, NodeKind, STATE_SCHEMA_VERSION, SessionEffect, SessionEvent,
+    aggregate_equipped_totals, bundled_build_pack_by_id, bundled_build_packs,
     count_bracket_gem_attributes, gem_attribute, load_embedded_gem_catalog, load_embedded_tree,
     load_session, ordered_cumulative_step_nodes, parse_poe2_clipboard_items, project_step_diff,
     save_session_atomic, shortest_connected_path_to_node,
@@ -272,7 +272,7 @@ fn f1_manual_passive_overrides_reconcile_with_client_txt_and_roundtrip_state_v1(
     let id_p15 = graph.node_by_string_id("projectiles15").unwrap().skill_id;
     let id_a35 = graph.node_by_string_id("attack35").unwrap().skill_id;
 
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -677,7 +677,6 @@ fn f4_gem_catalog_resolves_100_percent_of_21_bundled_brackets_and_exact_attribut
 #[test]
 fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
     use nem_poe2_core::{LevelBracket, infer_act_from_bracket};
-    use std::path::PathBuf;
 
     // 1. Exact in-game PoE 2 1.0 monster-level Act boundary checks (level-range fallback).
     let make_bracket = |min_level: u8, max_level: u8| LevelBracket {
@@ -751,7 +750,7 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
 
     // 3. Simulated v0.2.4 persisted state.json refreshes bundled act_hints cleanly on load_session
     //    while preserving bonuses_by_build, equipped_gear, manual_passive_overrides, base_filter_path, and custom notes.
-    let mut legacy = CompanionSession::new(PlayerSlot::David);
+    let mut legacy = CompanionSession::new();
     legacy.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -766,9 +765,6 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         skill_id: 56651,
         taken: true,
     });
-    legacy.apply(SessionEvent::SetBaseFilterPath(Some(PathBuf::from(
-        r"C:\Fake\NeverSink.filter",
-    ))));
     legacy.apply(SessionEvent::PasteEquippedGear {
         raw_text: "Item Class: Boots\nRarity: Rare\nWind Steps\nRawhide Boots\n--------\nRequires: Level 10\n--------\n+20 to maximum Life\n".to_string(),
         target_slot: None,
@@ -815,10 +811,6 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         upgraded
             .effective_allocated_passives("ice_shot_deadeye")
             .contains(&56651)
-    );
-    assert_eq!(
-        upgraded.base_filter_path,
-        Some(PathBuf::from(r"C:\Fake\NeverSink.filter"))
     );
     assert!(
         upgraded

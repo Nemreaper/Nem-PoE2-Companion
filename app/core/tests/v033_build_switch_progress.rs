@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use nem_poe2_core::{
-    CompanionSession, EquippedSlot, GearSlot, LogEvent, ManualPassiveOverrides, PlayerSlot,
-    PlayerStatus, STATE_FILENAME, STATE_SCHEMA_VERSION, SessionEffect, SessionEvent,
-    Trade2Settings, WeaponSet, build_trade2_equipped_slot_search, build_trade2_slot_search,
-    bundled_build_pack_by_id, load_session, resolve_display_act, save_session_atomic,
+    CompanionSession, EquippedSlot, GearSlot, LogEvent, ManualPassiveOverrides, PlayerStatus,
+    STATE_FILENAME, STATE_SCHEMA_VERSION, SessionEffect, SessionEvent, Trade2Settings, WeaponSet,
+    build_trade2_equipped_slot_search, build_trade2_slot_search, bundled_build_pack_by_id,
+    load_session, resolve_display_act, save_session_atomic,
 };
 use tempfile::TempDir;
 
@@ -14,7 +14,7 @@ const DAGGER_ACT1: &str = "Item Class: Daggers\nRarity: Magic\nKeen Mail Breaker
 
 #[test]
 fn v033_multi_build_high_low_level_switch_preserves_and_restores_exact_progress_without_bleed() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     // --- Build A: Ice Shot Deadeye at Lv 42, Act 3 (Sandswept Marsh, G3_1) ---
     session.apply(SessionEvent::SelectBuild {
@@ -199,7 +199,7 @@ fn v033_multi_build_high_low_level_switch_preserves_and_restores_exact_progress_
 
 #[test]
 fn v033_lossless_v032_state_json_migration_seeds_active_build_progress_and_preserves_all_state() {
-    let mut v032 = CompanionSession::new(PlayerSlot::David);
+    let mut v032 = CompanionSession::new();
     v032.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -289,7 +289,7 @@ fn f1_v032_migration_seeds_last_local_log_build_id_when_different_from_active_bu
     // Simulate a real v0.3.2 save where the user was last playing Assassin (Lv 24, Vastiri Outskirts)
     // in Client.txt (`last_local_log_build_id = eclipse_blade_assassin`), then viewed Deadeye
     // (`active_build_id = ice_shot_deadeye`) before upgrading to v0.3.3.
-    let mut v032 = CompanionSession::new(PlayerSlot::David);
+    let mut v032 = CompanionSession::new();
     v032.active_build_id = "ice_shot_deadeye".to_string();
     v032.last_local_log_build_id = Some("eclipse_blade_assassin".to_string());
     v032.local_status.character_name = Some("ShadowLog".to_string());
@@ -348,7 +348,7 @@ fn f1_v032_migration_seeds_last_local_log_build_id_when_different_from_active_bu
 #[test]
 fn f2_fresh_bound_build_at_default_level_1_uses_bracket_fallback_in_trade2_while_leveled_uses_real_level()
  {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     // Bind a character name on Deadeye with NO observed LevelUp yet (level remains default 1).
     session
         .builds
@@ -390,7 +390,7 @@ fn f2_fresh_bound_build_at_default_level_1_uses_bracket_fallback_in_trade2_while
         .iter()
         .find(|g| g.slot == GearSlot::Weapon)
         .unwrap();
-    let mut named_lvl1 = PlayerStatus::new(PlayerSlot::David);
+    let mut named_lvl1 = PlayerStatus::new();
     named_lvl1.character_name = Some("RangerBound".to_string());
     named_lvl1.level = 1;
     let slot_plan = build_trade2_slot_search(weapon_gp, act3_bracket, &named_lvl1, &settings);
@@ -414,7 +414,7 @@ fn f2_fresh_bound_build_at_default_level_1_uses_bracket_fallback_in_trade2_while
 
 #[test]
 fn f3_explicit_build_switch_routes_subsequent_zone_events_to_selected_build_and_emits_effects() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     // Build A (Deadeye) plays at Lv 42 in Act 3 Sandswept Marsh (`last_local_log_build_id = ice_shot_deadeye`).
     let _ = session.apply(SessionEvent::SelectBuild {
@@ -447,10 +447,6 @@ fn f3_explicit_build_switch_routes_subsequent_zone_events_to_selected_build_and_
         zone_id: "G1_12".to_string(),
         seed: 11,
     }));
-    assert!(
-        fx_area.contains(&SessionEffect::FilterAreaLevelChanged { area_level: 12 }),
-        "F3: AreaGenerated after explicit build switch must emit FilterAreaLevelChanged"
-    );
     assert!(
         fx_area.contains(&SessionEffect::PromptPermanentBonus {
             bonus_id: "b2".to_string(),
@@ -488,7 +484,7 @@ fn f3_explicit_build_switch_routes_subsequent_zone_events_to_selected_build_and_
 
 #[test]
 fn f5_sibling_level_up_within_same_bracket_preserves_manual_bracket_and_tree_step() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     // Establish Assassin at Lv 20 (Act 2: Lv 16-32) and save a manual bracket/step selection (Act 4, step 3).
     let _ = session.apply(SessionEvent::SelectBuild {
@@ -548,7 +544,7 @@ fn n1_v032_migration_distinguishes_switched_before_save_from_sibling_levelup_wit
     // (a) Switched-before-save: local_status belongs to last_local_log_build_id (Assassin),
     //     does NOT fit active_build_id (Deadeye) -> seeds Assassin and restores Deadeye cleanly.
     {
-        let mut v032 = CompanionSession::new(PlayerSlot::David);
+        let mut v032 = CompanionSession::new();
         v032.active_build_id = "ice_shot_deadeye".to_string();
         v032.last_local_log_build_id = Some("eclipse_blade_assassin".to_string());
         v032.local_status.character_name = Some("ShadowSwitched".to_string());
@@ -578,7 +574,7 @@ fn n1_v032_migration_distinguishes_switched_before_save_from_sibling_levelup_wit
     //     while last_local_log_build_id points to a sibling Assassin -> MUST seed Deadeye and
     //     NEVER wipe active Deadeye down to Lv 1!
     {
-        let mut v032 = CompanionSession::new(PlayerSlot::David);
+        let mut v032 = CompanionSession::new();
         v032.active_build_id = "ice_shot_deadeye".to_string();
         v032.last_local_log_build_id = Some("eclipse_blade_assassin".to_string());
         v032.local_status.character_name = Some("RangerMain".to_string());
@@ -624,7 +620,7 @@ fn n1_v032_migration_distinguishes_switched_before_save_from_sibling_levelup_wit
 #[test]
 fn n3_area_level_proximity_protects_viewed_build_when_sibling_zones_and_routes_matching_zone_to_selected_build()
  {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     // Establish Build B (Assassin) at Lv 12 in Act 1 Clearfell.
     let _ = session.apply(SessionEvent::SelectBuild {
@@ -697,7 +693,7 @@ fn n3_area_level_proximity_protects_viewed_build_when_sibling_zones_and_routes_m
 
     // (b) Now the player switches into Assassin in-game and enters Lv 12 Freythorn (`G1_12`):
     //     area_level 12 fits Lv 12 Assassin strictly closer than Lv 42 Deadeye -> routes to Assassin
-    //     and emits FilterAreaLevelChanged + PromptPermanentBonus!
+    //     and emits PromptPermanentBonus!
     let _ = session.apply(SessionEvent::SelectBuild {
         build_id: "eclipse_blade_assassin".to_string(),
     });
@@ -706,10 +702,6 @@ fn n3_area_level_proximity_protects_viewed_build_when_sibling_zones_and_routes_m
         zone_id: "G1_12".to_string(),
         seed: 4,
     }));
-    assert!(
-        fx_area.contains(&SessionEffect::FilterAreaLevelChanged { area_level: 11 }),
-        "N3b: matching-level zone must emit FilterAreaLevelChanged for selected Assassin"
-    );
     assert!(
         fx_area.contains(&SessionEffect::PromptPermanentBonus {
             bonus_id: "b2".to_string(),

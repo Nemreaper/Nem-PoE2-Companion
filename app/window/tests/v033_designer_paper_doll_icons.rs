@@ -6,7 +6,6 @@ use nem_poe2_core::{
     AppPaths, EquippedSlot, GearSlot, GearSlotPriority, LogEvent, SessionEvent, WeaponSet,
     bundled_build_pack_by_id, parse_poe2_clipboard_items,
 };
-use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp};
 use nem_poe2_window::gear_doll::{
     PAPER_DOLL_CANVAS_HEIGHT, PAPER_DOLL_CANVAS_WIDTH, PAPER_DOLL_STAGE_BG,
@@ -25,14 +24,12 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
     fs::write(&log_path, "").expect("create Client.txt");
 
-    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestV033", poe2_dir);
+    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir);
     let ctx = egui::Context::default();
     let mut app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir),
         paths,
-        lan_cfg,
         Duration::from_millis(20),
         false,
     );

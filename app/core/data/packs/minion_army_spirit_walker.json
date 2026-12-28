@@ -3,7 +3,6 @@
   "name": "Minion Army Spirit Walker",
   "author": "Helm Breaker",
   "source": "BundledPreset",
-  "default_player_slot": "Dj",
   "accepted_class_names": [
     "Huntress",
     "Spirit Walker",

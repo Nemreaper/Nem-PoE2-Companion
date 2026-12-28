@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::bundled_packs::bundled_build_pack_by_id;
 use crate::model::{
     BuildPack, BuildSource, GearSlot, GearSlotPriority, LevelBracket, PassiveMilestone,
-    PassiveTreeStep, PlayerSlot, SkillLink, SpiritGemEntry,
+    PassiveTreeStep, SkillLink, SpiritGemEntry,
 };
 use crate::tree_diff::branch_first_order_new_nodes;
 use crate::tree_graph::{PassiveTreeGraph, load_embedded_tree};
@@ -267,7 +267,6 @@ fn import_ggg_build_json(raw: &str) -> Result<BuildPack, ImportError> {
         name,
         author,
         source: BuildSource::GggBuildJson,
-        default_player_slot: PlayerSlot::David,
         accepted_class_names,
         character_name: None,
         brackets,
@@ -2813,7 +2812,6 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
         name: title,
         author: "PoB2 Import".to_string(),
         source: BuildSource::Pob2ShareCode,
-        default_player_slot: PlayerSlot::David,
         accepted_class_names,
         character_name: None,
         brackets,

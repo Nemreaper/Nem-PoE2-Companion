@@ -1401,3 +1401,189 @@ pub fn build_trade2_unique_search(
         unmapped_stats: Vec::new(),
     }
 }
+
+fn title_case_stat_phrase(phrase: &str) -> String {
+    const LOWER_WORDS: &[&str] = &[
+        "to", "of", "with", "on", "as", "and", "in", "your", "from", "for", "per", "a", "an",
+        "the", "all",
+    ];
+    let mut out = Vec::new();
+    for (idx, word) in phrase.split_whitespace().enumerate() {
+        let lower = word.to_ascii_lowercase();
+        let formatted = match lower.as_str() {
+            "dps" => "DPS".to_string(),
+            "es" => "ES".to_string(),
+            "aoe" => "AoE".to_string(),
+            w if idx > 0 && LOWER_WORDS.contains(&w) => w.to_string(),
+            _ => {
+                let mut chars = word.chars();
+                match chars.next() {
+                    Some(first) => {
+                        let mut s = String::with_capacity(word.len());
+                        s.extend(first.to_uppercase());
+                        s.push_str(chars.as_str());
+                        s
+                    }
+                    None => String::new(),
+                }
+            }
+        };
+        if !formatted.is_empty() {
+            out.push(formatted);
+        }
+    }
+    out.join(" ")
+}
+
+/// Converts a raw PoE 2 trade stat priority string (with placeholders like `#%`,
+/// `Adds # to #`, `# to`, `(local)`, `[Required]`, or `Pseudo`) into natural
+/// plain English strictly for UI display (`v0.4.0 V-F1`).
+///
+/// The underlying raw stat strings in [`crate::model::GearSlotPriority::ranked_stats`]
+/// remain untouched for [`resolve_trade2_stat_id`] and equipped-item matching.
+#[must_use]
+pub fn humanize_stat_priority_label(raw: &str) -> String {
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+
+    // 1. Strip optional [Required] / [Optional] tags and trailing (local).
+    for prefix in ["[Required]", "[Optional]"] {
+        if let Some(rest) = strip_ascii_prefix_ci(s, prefix) {
+            s = rest.trim_start();
+        }
+    }
+    if let Some(rest) = strip_ascii_suffix_ci(s, " (local)") {
+        s = rest.trim_end();
+    } else if let Some(rest) = strip_ascii_suffix_ci(s, "(local)") {
+        s = rest.trim_end();
+    }
+
+    // Normalize numeric placeholders via the existing trade normalizer without
+    // losing original display capitalization of the rest of the phrase.
+    let (norm, _) = normalize_stat_phrase(raw);
+
+    // 2. Exact high-frequency PoE 2 plain-English mappings.
+    if norm == "weapon filters physical dps" {
+        return "Physical DPS".to_string();
+    }
+    if norm == "armour filters evasion" {
+        return "Evasion Rating".to_string();
+    }
+    if norm == "allocates #" {
+        return "Anointed Passive".to_string();
+    }
+    if norm == "bow attacks fire # additional arrows" {
+        return "Additional Bow Arrows".to_string();
+    }
+    if norm == "gain # mana per enemy killed" {
+        return "Mana on Kill".to_string();
+    }
+    if norm == "gain deflection rating equal to #% of evasion rating" {
+        return "Deflection Rating from Evasion".to_string();
+    }
+    if norm == "ambushing hits inflict corrupted blood equal to #% of damage" {
+        return "Ambushing Hits Inflict Corrupted Blood".to_string();
+    }
+    if norm == "#% of elemental damage taken recouped as energy shield" {
+        return "Elemental Damage Recouped as ES".to_string();
+    }
+    if norm == "+# total maximum life" || norm == "# to maximum life" {
+        return "Maximum Life".to_string();
+    }
+    if norm == "# to maximum mana" {
+        return "Maximum Mana".to_string();
+    }
+    if norm == "# to maximum energy shield" {
+        return "Maximum Energy Shield".to_string();
+    }
+    if norm == "+#% total elemental resistance"
+        || norm == "+#% total to all elemental resistances"
+        || norm == "#% to all elemental resistances"
+    {
+        return "All Elemental Resistances".to_string();
+    }
+    if norm == "+#% total resistance" {
+        return "Total Resistances".to_string();
+    }
+    if norm == "+# total attributes" || norm == "# to all attributes" {
+        return "All Attributes".to_string();
+    }
+    if norm == "#% total increased maximum energy shield" {
+        return "Increased Maximum Energy Shield".to_string();
+    }
+
+    // 3. Structured pattern transforms (covering all PoE 2 trade placeholder shapes).
+    if let Some(rest) = norm.strip_prefix("# to level of all ") {
+        return format!("+Level to {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("+# to level of all ") {
+        return format!("+Level to {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("adds # to # ") {
+        return format!("Added {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("allies in your presence deal # to # added ") {
+        return format!("Allies Deal Added {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("allies in your presence deal #% increased ") {
+        return format!("Allies Deal Increased {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("allies in your presence have #% increased ") {
+        return format!("Allies Have Increased {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("allies in your presence gain #% of ") {
+        return format!("Allies Gain Extra {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("minions have #% increased ") {
+        return format!("Minions: Increased {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("minions deal #% increased ") {
+        return format!("Minions: Increased {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("minions have #% to ") {
+        let cleaned = rest.strip_prefix("all ").unwrap_or(rest);
+        return format!("Minions: {}", title_case_stat_phrase(cleaned));
+    }
+    if let Some(rest) = norm.strip_prefix("#% increased ") {
+        return format!("Increased {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("#% more ") {
+        return format!("More {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("#% less ") {
+        return format!("Less {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("#% to ") {
+        return title_case_stat_phrase(rest);
+    }
+    if let Some(rest) = norm.strip_prefix("+#% to ") {
+        return title_case_stat_phrase(rest);
+    }
+    if let Some(rest) = norm.strip_prefix("#% chance to ") {
+        return format!("Chance to {}", title_case_stat_phrase(rest));
+    }
+    if let Some(rest) = norm.strip_prefix("# to ") {
+        return title_case_stat_phrase(rest);
+    }
+    if let Some(rest) = norm.strip_prefix("+# to ") {
+        return title_case_stat_phrase(rest);
+    }
+
+    // 4. General fallback: strip any remaining `Pseudo `, `#%`, `# to #`, `#`, and collapse spaces.
+    let mut cleaned = strip_ascii_prefix_ci(s, "Pseudo ")
+        .unwrap_or(s)
+        .replace("+#%", "")
+        .replace("#%", "")
+        .replace("# to #", "")
+        .replace("+#", "")
+        .replace('#', "");
+    cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = cleaned.trim_start_matches(['+', '-', ' ']).trim();
+    if trimmed.is_empty() {
+        title_case_stat_phrase(&norm.replace('#', ""))
+    } else {
+        trimmed.to_string()
+    }
+}

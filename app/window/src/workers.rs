@@ -1,6 +1,7 @@
-//! Background worker lifecycle coordination (`LogTailer` + `LanNode`) ensuring
-//! deterministic shutdown and thread joining strictly before Option A1 binary
-//! swap, plus clean restart on rolled-back update failure.
+//! Background worker lifecycle coordination (`LogTailer` + user-initiated
+//! NeverSink deploy worker) ensuring deterministic shutdown and thread joining
+//! strictly before Option A1 binary swap, plus clean restart on rolled-back
+//! update failure.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,8 +11,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eframe::egui;
-use nem_poe2_core::{DEFAULT_TAIL_POLL_INTERVAL, LogEvent, LogTailer, TailerEvent};
-use nem_poe2_lan::{LanCommand, LanConfig, LanEvent, LanHandle, LanNode};
+use nem_poe2_core::{
+    DEFAULT_TAIL_POLL_INTERVAL, LogEvent, LogTailer, NeverSinkDeployReceipt, NeverSinkError,
+    NeverSinkStrictness, TailerEvent, deploy_neversink_filter,
+};
 
 /// Running read-only `Client.txt` tailer thread handle.
 pub struct LogTailerWorker {
@@ -99,29 +102,45 @@ impl Drop for LogTailerWorker {
     }
 }
 
-/// Owns all non-updater background workers (`LogTailer` + `LanNode`) so
-/// `release_background_workers()` and `restart_background_workers()` execute
-/// cleanly in deterministic order.
+struct NeverSinkDeployWorker {
+    rx: Receiver<Result<NeverSinkDeployReceipt, NeverSinkError>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl NeverSinkDeployWorker {
+    fn shutdown(mut self) {
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for NeverSinkDeployWorker {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Owns all non-updater background workers (`LogTailer` + on-demand NeverSink
+/// deploy worker) so `release_background_workers()` and
+/// `restart_background_workers()` execute cleanly in deterministic order.
 pub struct BackgroundWorkers {
     tailer: Option<LogTailerWorker>,
-    lan: Option<LanHandle>,
-    ctx: egui::Context,
+    neversink: Option<NeverSinkDeployWorker>,
     tail_poll_interval: Duration,
-    lan_config_template: LanConfig,
-    live_lan_display_name: String,
 }
 
 impl BackgroundWorkers {
-    /// Spawns the read-only `LogTailer` (when `client_log_path` is set) and an
-    /// idle `LanNode` actor (zero sockets bound until Host/Join is requested).
+    /// Spawns the read-only `LogTailer` (when `client_log_path` is set).
+    /// Zero background network threads are spawned at startup.
     pub fn spawn(
-        ctx: egui::Context,
         client_log_path: Option<PathBuf>,
-        lan_config: LanConfig,
         tail_poll_interval: Duration,
     ) -> (Self, Vec<LogEvent>, Vec<String>) {
         let (workers, seed_events, _end_offset, warnings) =
-            Self::spawn_with_watermark(ctx, client_log_path, None, lan_config, tail_poll_interval);
+            Self::spawn_with_watermark(client_log_path, None, tail_poll_interval);
         (workers, seed_events, warnings)
     }
 
@@ -129,10 +148,8 @@ impl BackgroundWorkers {
     /// previously processed `Client.txt` lines are never replayed on restart)
     /// and returns the new complete-line byte offset alongside seed events.
     pub fn spawn_with_watermark(
-        ctx: egui::Context,
         client_log_path: Option<PathBuf>,
         watermark_offset: Option<u64>,
-        lan_config: LanConfig,
         tail_poll_interval: Duration,
     ) -> (Self, Vec<LogEvent>, Option<u64>, Vec<String>) {
         let mut seed_events = Vec::new();
@@ -150,34 +167,11 @@ impl BackgroundWorkers {
             worker
         });
 
-        let wake_ctx = ctx.clone();
-        let lan = match LanNode::spawn(
-            lan_config.clone(),
-            Box::new(move || {
-                wake_ctx.request_repaint();
-            }),
-        ) {
-            Ok(handle) => Some(handle),
-            Err(err) => {
-                warnings.push(format!("Could not start LAN actor: {err}"));
-                None
-            }
-        };
-
-        let live_lan_display_name = if lan.is_some() {
-            lan_config.display_name.clone()
-        } else {
-            String::new()
-        };
-
         (
             Self {
                 tailer,
-                lan,
-                ctx,
+                neversink: None,
                 tail_poll_interval,
-                lan_config_template: lan_config,
-                live_lan_display_name,
             },
             seed_events,
             seed_end_offset,
@@ -195,8 +189,8 @@ impl BackgroundWorkers {
             .is_some_and(LogTailerWorker::is_running)
     }
 
-    pub fn is_lan_running(&self) -> bool {
-        self.lan.is_some()
+    pub fn is_neversink_deploying(&self) -> bool {
+        self.neversink.is_some()
     }
 
     pub fn tailer_path(&self) -> Option<&PathBuf> {
@@ -211,15 +205,49 @@ impl BackgroundWorkers {
         self.tailer.as_ref()?.try_recv_with_offset()
     }
 
-    pub fn poll_lan_event(&self) -> Option<LanEvent> {
-        self.lan.as_ref()?.try_recv()
+    /// Spawns a strictly user-initiated one-shot thread to fetch, validate, and
+    /// atomically deploy the requested official NeverSink PoE 2 filter preset.
+    pub fn start_neversink_deploy(
+        &mut self,
+        ctx: egui::Context,
+        strictness: NeverSinkStrictness,
+        data_dir: PathBuf,
+        poe2_user_dir: PathBuf,
+    ) -> Result<(), String> {
+        if self.neversink.is_some() {
+            return Err("A NeverSink filter deploy is already in progress.".to_string());
+        }
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name("nem-neversink-deploy".into())
+            .spawn(move || {
+                let res = deploy_neversink_filter(strictness, &data_dir, &poe2_user_dir);
+                let _ = tx.send(res);
+                ctx.request_repaint();
+            })
+            .map_err(|e| format!("Could not spawn NeverSink deploy thread: {e}"))?;
+        self.neversink = Some(NeverSinkDeployWorker {
+            rx,
+            handle: Some(handle),
+        });
+        Ok(())
     }
 
-    pub fn send_lan(&self, cmd: LanCommand) -> Result<(), String> {
-        match &self.lan {
-            Some(handle) => handle.send(cmd).map_err(|err| err.to_string()),
-            None => Err("LAN actor is not running".to_string()),
+    /// Polls the on-demand NeverSink deploy worker and joins it once complete.
+    pub fn poll_neversink_deploy(
+        &mut self,
+    ) -> Option<Result<NeverSinkDeployReceipt, NeverSinkError>> {
+        let result = match self.neversink.as_ref()?.rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(NeverSinkError::Network(
+                "NeverSink deploy worker exited unexpectedly".to_string(),
+            ))),
+        };
+        if let Some(worker) = self.neversink.take() {
+            worker.shutdown();
         }
+        result
     }
 
     /// Updates `Client.txt` path and restarts only the read-only `LogTailer`.
@@ -248,121 +276,30 @@ impl BackgroundWorkers {
         }
     }
 
-    /// Returns `true` when `lan_config_template.display_name` was updated while
-    /// the `LanNode` actor was active and has not yet respawned (`v0.3.0 R2`).
-    pub fn has_pending_lan_name_restart(&self) -> bool {
-        self.lan.is_some() && self.live_lan_display_name != self.lan_config_template.display_name
-    }
-
-    /// Respawns the `LanNode` actor with the latest `lan_config_template` when a
-    /// deferred display-name change is pending (`v0.3.0 R2`). Returns `Ok(true)`
-    /// if the actor was restarted, `Ok(false)` if already up-to-date.
-    pub fn flush_pending_lan_name_restart(&mut self) -> Result<bool, String> {
-        if !self.has_pending_lan_name_restart() {
-            return Ok(false);
-        }
-        let ctx = self.ctx.clone();
-        let display_name = self.lan_config_template.display_name.clone();
-        let poe2_dir = self.lan_config_template.poe2_user_dir.clone();
-        if let Some(err) = self.restart_lan(&ctx, display_name, poe2_dir) {
-            return Err(err);
-        }
-        Ok(true)
-    }
-
-    /// Updates `display_name` in the LAN config template immediately (`v0.3.0 F3`).
-    ///
-    /// When the LAN node is idle (`!is_active`), restarts the actor right away so
-    /// subsequent LAN discovery advertises the new display name without an app
-    /// restart, returning `Ok(true)`. When actively hosting or connected, updates
-    /// only the template so the live session is not interrupted, returning `Ok(false)`.
-    pub fn update_lan_display_name(
-        &mut self,
-        ctx: &egui::Context,
-        display_name: String,
-        is_active: bool,
-    ) -> Result<bool, String> {
-        self.ctx = ctx.clone();
-        if self.lan_config_template.display_name == display_name
-            && self.live_lan_display_name == display_name
-        {
-            return Ok(!is_active);
-        }
-        self.lan_config_template.display_name = display_name.clone();
-        if is_active {
-            return Ok(false);
-        }
-        let poe2_dir = self.lan_config_template.poe2_user_dir.clone();
-        if let Some(err) = self.restart_lan(ctx, display_name, poe2_dir) {
-            return Err(err);
-        }
-        Ok(true)
-    }
-
-    /// Updates `poe2_user_dir` and display name in the LAN config template and
-    /// restarts an idle `LanNode`.
-    pub fn restart_lan(
-        &mut self,
-        ctx: &egui::Context,
-        display_name: String,
-        poe2_user_dir: PathBuf,
-    ) -> Option<String> {
-        self.ctx = ctx.clone();
-        if let Some(prev) = self.lan.take() {
-            prev.shutdown();
-        }
-        self.lan_config_template.display_name = display_name;
-        self.lan_config_template.poe2_user_dir = poe2_user_dir;
-        let wake_ctx = ctx.clone();
-        match LanNode::spawn(
-            self.lan_config_template.clone(),
-            Box::new(move || {
-                wake_ctx.request_repaint();
-            }),
-        ) {
-            Ok(handle) => {
-                self.live_lan_display_name = self.lan_config_template.display_name.clone();
-                self.lan = Some(handle);
-                None
-            }
-            Err(err) => {
-                self.live_lan_display_name.clear();
-                Some(format!("Could not restart LAN actor: {err}"))
-            }
-        }
-    }
-
-    /// Stops and joins `LogTailer` and calls `LanHandle::shutdown()` strictly
-    /// before Option A1 binary swap.
+    /// Stops and joins `LogTailer` and any in-flight NeverSink deploy thread
+    /// strictly before Option A1 binary swap.
     pub fn release_all(&mut self) {
         if let Some(tailer) = self.tailer.take() {
             tailer.shutdown();
         }
-        if let Some(lan) = self.lan.take() {
-            lan.shutdown();
+        if let Some(ns) = self.neversink.take() {
+            ns.shutdown();
         }
-        self.live_lan_display_name.clear();
     }
 
-    /// Restarts `LogTailer` (when a path is configured) and an idle `LanNode`
-    /// after a rolled-back update swap/spawn failure.
-    pub fn restart_all(
-        &mut self,
-        ctx: &egui::Context,
-        client_log_path: Option<PathBuf>,
-    ) -> Vec<String> {
-        self.restart_all_with_watermark(ctx, client_log_path, None)
+    /// Restarts `LogTailer` (when a path is configured) after a rolled-back
+    /// update swap/spawn failure.
+    pub fn restart_all(&mut self, client_log_path: Option<PathBuf>) -> Vec<String> {
+        self.restart_all_with_watermark(client_log_path, None)
     }
 
-    /// Restarts `LogTailer` resuming from `watermark_offset` and an idle
-    /// `LanNode` after a rolled-back update swap/spawn failure.
+    /// Restarts `LogTailer` resuming from `watermark_offset` after a rolled-back
+    /// update swap/spawn failure.
     pub fn restart_all_with_watermark(
         &mut self,
-        ctx: &egui::Context,
         client_log_path: Option<PathBuf>,
         watermark_offset: Option<u64>,
     ) -> Vec<String> {
-        self.ctx = ctx.clone();
         self.release_all();
         let mut warnings = Vec::new();
         if let Some(path) = client_log_path {
@@ -374,22 +311,6 @@ impl BackgroundWorkers {
             self.tailer = Some(worker);
             if let Some(msg) = err {
                 warnings.push(format!("Client.txt restart warning: {msg}"));
-            }
-        }
-        let wake_ctx = ctx.clone();
-        match LanNode::spawn(
-            self.lan_config_template.clone(),
-            Box::new(move || {
-                wake_ctx.request_repaint();
-            }),
-        ) {
-            Ok(handle) => {
-                self.live_lan_display_name = self.lan_config_template.display_name.clone();
-                self.lan = Some(handle);
-            }
-            Err(err) => {
-                self.live_lan_display_name.clear();
-                warnings.push(format!("Could not restart LAN actor: {err}"));
             }
         }
         warnings

@@ -2,8 +2,7 @@ use std::fs;
 use std::time::Duration;
 
 use eframe::egui::{self, Pos2, RawInput, Rect, Vec2};
-use nem_poe2_core::{AppPaths, BonusSyncDelta, LogEvent, PlayerSlot, PlayerStatus, SessionEvent};
-use nem_poe2_lan::LanConfig;
+use nem_poe2_core::{AppPaths, LogEvent, SessionEvent};
 use nem_poe2_window::app::{AppTab, CompanionApp};
 
 fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp) {
@@ -14,14 +13,12 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
     fs::write(&log_path, "").expect("create Client.txt");
 
-    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestV024", poe2_dir);
+    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir);
     let ctx = egui::Context::default();
     let app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir),
         paths,
-        lan_cfg,
         Duration::from_millis(20),
         false,
     );
@@ -97,7 +94,9 @@ fn render_frame(
             ..Default::default()
         },
         |ui| {
+            let ui_ctx = ui.ctx().clone();
             nem_poe2_window::tabs::render_full_shell(app, ui);
+            nem_poe2_window::modals::render_campaign_bonuses_drawer(app, &ui_ctx);
         },
     );
     let mut max_right = 0.0_f32;
@@ -118,12 +117,12 @@ fn render_frame(
 }
 
 #[test]
-fn tab1_and_tab3_render_single_done_checkbox_per_build_counter_and_optional_partner_badge() {
+fn tab1_and_bonuses_drawer_render_per_build_counter_and_live_zone_fallback() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
     let size = Vec2::new(1280.0, 820.0);
 
-    // Select david_deadeye, check b1 (Act 1 Clearfell), verify 1/16 counter and single Done checkbox.
+    // Select ice_shot_deadeye, check b1 (Act 1 Clearfell), verify 1/16 counter in pill.
     app.select_build_and_sync("ice_shot_deadeye".to_string());
     app.dispatch_session_event(SessionEvent::ToggleBuildBonus {
         build_id: "ice_shot_deadeye".to_string(),
@@ -132,87 +131,28 @@ fn tab1_and_tab3_render_single_done_checkbox_per_build_counter_and_optional_part
         now_ms: 5_000,
     });
 
-    // Tab 1: verify header shows (1/16) and bonus rows show "Done" (no legacy dual-slot columns).
     app.active_tab = AppTab::LevelingGuide;
     let _ = render_frame(&ctx, &mut app, size);
     let (_, _, _, tab1_texts) = render_frame(&ctx, &mut app, size);
     assert!(
-        tab1_texts
-            .iter()
-            .any(|t| t.contains("4. Campaign Bonuses (1/16)")),
-        "expected Tab 4 header counter (1/16) on david_deadeye"
+        tab1_texts.iter().any(|t| t.contains("1/16")),
+        "expected Campaign Bonuses pill counter 1/16 on ice_shot_deadeye"
     );
     assert!(
-        tab1_texts.iter().any(|t| t == "Done"),
-        "expected single Done checkbox label on Tab 1 Act Permanent Bonuses"
-    );
-    assert!(
-        !tab1_texts.iter().any(|t| t == "Partner: Done"),
-        "partner badge must not render when no LAN partner is connected"
+        !tab1_texts.iter().any(|t| t.contains("Partner")),
+        "solo-first UI must never render Partner badges"
     );
 
-    // Switch to david_assassin -> Tab 3 header MUST drop immediately to (0/16).
+    // Switch to eclipse_blade_assassin -> counter MUST drop immediately to 0/16.
     app.select_build_and_sync("eclipse_blade_assassin".to_string());
-    app.active_tab = AppTab::CampaignBonuses;
+    app.bonus_drawer_open = true;
     let _ = render_frame(&ctx, &mut app, size);
-    let (_, _, _, tab3_texts) = render_frame(&ctx, &mut app, size);
+    let (_, _, _, drawer_texts) = render_frame(&ctx, &mut app, size);
     assert!(
-        tab3_texts
-            .iter()
-            .any(|t| t.contains("4. Campaign Bonuses (0/16)")),
-        "expected Tab 4 header counter (0/16) on david_assassin"
+        drawer_texts.iter().any(|t| t.contains("0/16")),
+        "expected Campaign Bonuses drawer counter 0/16 on eclipse_blade_assassin"
     );
-    assert!(
-        !tab3_texts
-            .iter()
-            .any(|t| t.contains(concat!("Da", "vid / D", "J (CRDT LWW)"))),
-        "legacy dual-slot column header must be removed from Tab 3"
-    );
-    assert!(
-        tab3_texts.iter().any(|t| t == "Done"),
-        "expected single Done checkbox label on Tab 3"
-    );
-
-    // Remote status alone (without active connected_peer) must NOT render partner badge (F1).
-    let mut partner_status = PlayerStatus::new(PlayerSlot::Dj);
-    partner_status.character_name = Some("SpiritHero".to_string());
-    partner_status.level = 12;
-    app.dispatch_session_event(SessionEvent::UpdateRemoteStatus(partner_status));
-    app.dispatch_session_event(SessionEvent::ApplyRemoteBonusDelta(BonusSyncDelta {
-        bonus_id: "b1".to_string(),
-        player_slot: PlayerSlot::Dj,
-        claimed: true,
-        updated_at_ms: 9_000,
-        seq: 1,
-        writer_id: "dj".to_string(),
-    }));
-    app.lan_ui.connected_peer = None;
-    let _ = render_frame(&ctx, &mut app, size);
-    let (_, _, _, tab3_disconnected_texts) = render_frame(&ctx, &mut app, size);
-    assert!(
-        !tab3_disconnected_texts.iter().any(|t| t == "Partner: Done"),
-        "partner badge must NOT render when connected_peer is None even if remote_status is populated"
-    );
-
-    // Connect a live LAN peer -> subtle read-only "Partner: Done" badge appears.
-    app.lan_ui.connected_peer = Some("127.0.0.1:41234".parse().expect("valid loopback addr"));
-    let _ = render_frame(&ctx, &mut app, size);
-    let (_, _, _, tab3_partner_texts) = render_frame(&ctx, &mut app, size);
-    assert!(
-        tab3_partner_texts.iter().any(|t| t == "Partner: Done"),
-        "expected subtle read-only 'Partner: Done' badge when connected_peer is Some"
-    );
-
-    // Disconnect LAN peer while remote_status remains populated -> badge disappears immediately (F1).
-    app.lan_ui.connected_peer = None;
-    let _ = render_frame(&ctx, &mut app, size);
-    let (_, _, _, tab3_after_disconnect_texts) = render_frame(&ctx, &mut app, size);
-    assert!(
-        !tab3_after_disconnect_texts
-            .iter()
-            .any(|t| t == "Partner: Done"),
-        "partner badge must disappear immediately when connected_peer becomes None"
-    );
+    app.bonus_drawer_open = false;
 
     // Also verify F3 live UI transition: entering Act 2 shows Live Zone, entering Map falls back to Guide Fallback.
     app.active_tab = AppTab::LevelingGuide;
@@ -256,14 +196,15 @@ fn headless_1280x820_zero_overflow_across_all_21_bundled_brackets() {
             .brackets
             .len();
 
-        // Verify Tab 3 Campaign Bonuses zero overflow for each build.
-        app.active_tab = AppTab::CampaignBonuses;
+        // Verify Campaign Bonuses Drawer zero overflow for each build.
+        app.bonus_drawer_open = true;
         let _ = render_frame(&ctx, &mut app, size);
-        let (tab3_max_r, tab3_desc, _, _) = render_frame(&ctx, &mut app, size);
+        let (drawer_max_r, drawer_desc, _, _) = render_frame(&ctx, &mut app, size);
         assert!(
-            tab3_max_r <= 1280.0,
-            "Tab 3 overflow on build={build_id}: max_right={tab3_max_r} ({tab3_desc})"
+            drawer_max_r <= 1280.0,
+            "Campaign Bonuses drawer overflow on build={build_id}: max_right={drawer_max_r} ({drawer_desc})"
         );
+        app.bonus_drawer_open = false;
 
         // Verify Tab 1 zero overflow + left-column support badges <= 640.0 across every bracket.
         app.active_tab = AppTab::LevelingGuide;

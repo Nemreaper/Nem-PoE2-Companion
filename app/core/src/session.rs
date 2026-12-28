@@ -4,9 +4,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::bonuses::{
-    BONUS_CATALOG, BonusClaimRegister, BonusKey, BonusRewardSummary, BonusSyncDelta,
-    apply_local_bonus_toggle, apply_remote_bonus_delta, bonus_by_id, bonus_for_friendly_zone_name,
-    bonus_for_verified_zone_id, claimed_totals_for_ids, is_non_campaign_scene_name,
+    BonusRewardSummary, bonus_by_id, bonus_for_friendly_zone_name, bonus_for_verified_zone_id,
+    claimed_totals_for_ids, is_non_campaign_scene_name,
 };
 use crate::bundled_packs::{
     STARTER_BUILD_IDS, bundled_build_packs, canonicalize_legacy_build_id,
@@ -17,9 +16,8 @@ use crate::gear_paste::{
     evaluate_equipped_gear_for_weapon_set, parse_poe2_clipboard_items, resolve_target_slot_in_set,
 };
 use crate::log_parser::LogEvent;
-use crate::model::{
-    BuildPack, BuildSource, FilterReloadStatus, LevelBracket, PlayerSlot, PlayerStatus,
-};
+use crate::model::{BuildPack, BuildSource, FilterReloadStatus, LevelBracket, PlayerStatus};
+use crate::neversink::{DeployedFilterInfo, NeverSinkStrictness};
 use crate::storage::STATE_SCHEMA_VERSION;
 use crate::trade_search::Trade2Settings;
 use crate::tree_graph::load_embedded_tree;
@@ -115,13 +113,6 @@ pub struct ActiveZonePrompt {
     pub requires_right_click: bool,
 }
 
-/// Outgoing LAN payload carried by [`SessionEffect::BroadcastLanDelta`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LanDeltaPayload {
-    Status(PlayerStatus),
-    Bonus(BonusSyncDelta),
-}
-
 /// Summary returned by [`CompanionSession::apply_paste_equipped_gear`] for
 /// user-facing toast/drawer feedback.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -149,9 +140,6 @@ pub enum SessionEffect {
         min_level: u8,
         max_level: u8,
     },
-    FilterAreaLevelChanged {
-        area_level: u8,
-    },
     SuggestBuildSwitch {
         suggested_build_id: String,
         suggested_build_name: String,
@@ -163,7 +151,6 @@ pub enum SessionEffect {
         upgrade_count: usize,
     },
     PersistSnapshot,
-    BroadcastLanDelta(LanDeltaPayload),
 }
 
 /// All inputs accepted by [`CompanionSession::apply`].
@@ -177,13 +164,6 @@ pub enum SessionEvent {
     SeedLogEvents(Vec<LogEvent>),
     /// Switch active build pack by ID.
     SelectBuild { build_id: String },
-    /// Change which co-op slot (Slot 1 or Slot 2) this machine represents.
-    SetLocalPlayerSlot(PlayerSlot),
-    /// Update editable local player and partner display names (`v0.3.0`).
-    UpdatePlayerNames {
-        local_name: String,
-        partner_name: String,
-    },
     /// Inline rename of any build pack (starter or imported), setting `user_renamed = true` (`v0.3.0`).
     RenameBuildPack { build_id: String, new_name: String },
     /// Delete any build pack (starter or imported) and purge its per-build state (`v0.3.0`).
@@ -231,32 +211,15 @@ pub enum SessionEvent {
     /// Add or replace a build pack (e.g. from GGG `.build` or PoB2 import) and
     /// optionally select it.
     RegisterBuildPack { pack: BuildPack, select: bool },
-    /// Update the remote duo partner's live status received over LAN.
-    UpdateRemoteStatus(PlayerStatus),
-    /// Toggle a permanent campaign bonus claim for `player_slot` with causal
-    /// LWW stamping (`now_ms`) (legacy / LAN-slot API).
-    ToggleBonus {
-        bonus_id: String,
-        player_slot: PlayerSlot,
-        claimed: bool,
-        now_ms: u64,
-    },
-    /// Toggle a permanent campaign bonus completion for a specific `build_id`
-    /// (`v0.2.4` per-build tracking). When toggling the active build, mirrors
-    /// the claim into `local_player_slot`'s LWW register for optional LAN partner
-    /// read-only display.
+    /// Toggle a permanent campaign bonus completion for a specific `build_id`.
+    /// When `claimed == true` on the active build, immediately clears any
+    /// matching `active_zone_prompt` and persists (`v0.4.0` bugfix).
     ToggleBuildBonus {
         build_id: String,
         bonus_id: String,
         claimed: bool,
         now_ms: u64,
     },
-    /// Merge one remote CRDT LWW bonus delta received over LAN.
-    ApplyRemoteBonusDelta(BonusSyncDelta),
-    /// Merge a full LWW bonus snapshot received on LAN connect/reconnect.
-    ApplyRemoteBonusSnapshot(Vec<BonusSyncDelta>),
-    /// Persist or clear the user's chosen NeverSink base filter path (`F4`).
-    SetBaseFilterPath(Option<PathBuf>),
     /// Update persisted official Trade2 search preferences (`v0.2.3`).
     UpdateTradeSettings(Trade2Settings),
     /// Parse and store single or batch pasted PoE 2 items into the active build (`v0.2.3`).
@@ -277,32 +240,40 @@ pub enum SessionEvent {
         bracket_id: Option<String>,
         tree_step_idx: Option<usize>,
     },
-    /// Dismiss the active zone prompt card.
+    /// Select preferred NeverSink PoE 2 strictness preset (`v0.4.0`).
+    SetNeverSinkStrictness(NeverSinkStrictness),
+    /// Record a successfully deployed NeverSink preset (`v0.4.0`).
+    RecordNeverSinkDeployed(DeployedFilterInfo),
+    /// Dismiss the active zone prompt card, recording `(active_build_id, bonus_id)`
+    /// in `dismissed_zone_bonuses_by_build` and persisting immediately (`v0.4.0` bugfix).
     DismissZonePrompt,
 }
 
-/// Single-owner pure session state & reducer for Nem PoE2 Companion (`ADR-0001`).
+/// Minimal read-only deserialization shim for legacy `v0.1.0`–`v0.2.3`
+/// `bonus_claims` map entries (`<bonus_id>:<slot>`) migrated once into
+/// `bonuses_by_build` (`v0.4.0 F4`). Never serialized in `v0.4.0+`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct LegacyBonusClaimEntry {
+    #[serde(default)]
+    claimed: bool,
+}
+
+/// Single-owner pure solo-first session state & reducer for Nem PoE2 Companion (`ADR-0001`).
+///
+/// Never add `#[serde(deny_unknown_fields)]`: legacy `v0.1.0`–`v0.3.3` `state.json`
+/// snapshots containing removed LAN/co-op/filter fields must deserialize losslessly
+/// under `STATE_SCHEMA_VERSION = 1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompanionSession {
     pub schema_version: u32,
-    pub local_player_slot: PlayerSlot,
     pub active_build_id: String,
     pub builds: Vec<BuildPack>,
+    #[serde(default)]
     pub local_status: PlayerStatus,
-    pub remote_status: Option<PlayerStatus>,
     #[serde(default)]
     pub active_zone_prompt: Option<ActiveZonePrompt>,
     #[serde(default)]
-    pub bonus_claims: BTreeMap<BonusKey, BonusClaimRegister>,
-    #[serde(default)]
-    pub last_peer_joined: Option<String>,
-    #[serde(default)]
     pub last_player_slain: Option<String>,
-    /// Persisted path to the user's chosen NeverSink base filter (including
-    /// extensionless `OnlineFilters\...` files) so restarts never silently
-    /// downgrade to the small built-in baseline (`F4`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_filter_path: Option<PathBuf>,
     /// Live allocated passive `skill_id`s per `build_id` updated from real
     /// PoE 2 `1.0` `Client.txt` allocate/unallocate events or manual toggles (`V2-F2`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -312,8 +283,7 @@ pub struct CompanionSession {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub manual_passive_overrides: BTreeMap<String, ManualPassiveOverrides>,
     /// Local build ID of the most recent local `LevelUp` observed in `Client.txt`,
-    /// used to route subsequent passive allocate/unallocate lines without
-    /// cross-contaminating other characters or partner builds (`F1`).
+    /// used to route subsequent passive allocate/unallocate lines (`F1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_local_log_build_id: Option<String>,
     /// Persisted `Client.txt` read watermark so already-processed passive lines
@@ -325,31 +295,31 @@ pub struct CompanionSession {
     #[serde(default)]
     pub trade2_settings: Trade2Settings,
     /// Persisted equipped gear snapshots keyed by `build_id` -> `EquippedSlot`
-    /// (`v0.2.3`, expanded in `v0.3.2` for Weapon Set I/II, Flasks & Charms;
-    /// backward-compatible under `STATE_SCHEMA_VERSION = 1`).
+    /// (`v0.2.3`, expanded in `v0.3.2` for Weapon Set I/II, Flasks & Charms).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub equipped_gear: BTreeMap<String, BTreeMap<EquippedSlot, EquippedItem>>,
-    /// Persisted active Weapon Set (`I` or `II`) per `build_id` (`v0.3.2`,
-    /// backward-compatible under `STATE_SCHEMA_VERSION = 1`).
+    /// Persisted active Weapon Set (`I` or `II`) per `build_id` (`v0.3.2`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub active_weapon_set: BTreeMap<String, WeaponSet>,
     /// Per-build permanent campaign bonus completions (`build_id` -> set of
     /// `bonus_id`s) (`v0.2.4`, backward-compatible under `STATE_SCHEMA_VERSION = 1`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bonuses_by_build: BTreeMap<String, BTreeSet<String>>,
-    /// One-time migration guard ensuring legacy `v0.1.0`–`v0.2.3` slot-based
-    /// `bonus_claims` are migrated into `bonuses_by_build` at most once.
+    /// One-time migration guard ensuring legacy `v0.1.0`–`v0.2.3` `bonus_claims`
+    /// are migrated into `bonuses_by_build` at most once (`v0.4.0 F4`).
     #[serde(default)]
     pub bonuses_migrated_v024: bool,
-    /// Optional user-configured local player display name (`v0.3.0`, defaults to `"Player 1"` / `"Partner"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local_player_name: Option<String>,
-    /// Optional user-configured co-op partner display name (`v0.3.0`, defaults to `"Partner"` / `"Player 1"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub partner_name: Option<String>,
+    /// Read-only legacy `v0.1.0`–`v0.2.3` `bonus_claims` shim (deserialized
+    /// once on upgrade, never written back to disk).
+    #[serde(default, rename = "bonus_claims", skip_serializing)]
+    legacy_bonus_claims: BTreeMap<String, LegacyBonusClaimEntry>,
+    /// Per-build dismissed zone-bonus prompt IDs (`build_id` -> set of `bonus_id`s)
+    /// so repeated PoE 2 `[SCENE]` / `AreaGenerated` lines never re-pop a dismissed
+    /// reminder for that build (`v0.4.0` bugfix, `STATE_SCHEMA_VERSION = 1`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dismissed_zone_bonuses_by_build: BTreeMap<String, BTreeSet<String>>,
     /// One-time migration guard ensuring legacy `v0.1.0`–`v0.2.6` starter IDs
-    /// (`david_deadeye`, `david_assassin`, `dj_huntress`) migrate losslessly to
-    /// generic `v0.3.0` starter IDs strictly once.
+    /// migrate losslessly to generic `v0.3.0` starter IDs strictly once.
     #[serde(default)]
     pub v030_presets_migrated: bool,
     /// Canonical starter build IDs explicitly deleted by the user so startup
@@ -360,6 +330,12 @@ pub struct CompanionSession {
     /// (`v0.3.3`, backward-compatible under `STATE_SCHEMA_VERSION = 1`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub build_progress: BTreeMap<String, BuildProgress>,
+    /// Selected official NeverSink PoE 2 strictness preset (`v0.4.0`, defaults to `SemiStrict`).
+    #[serde(default)]
+    pub neversink_strictness: NeverSinkStrictness,
+    /// Last deployed NeverSink preset receipt metadata (`v0.4.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neversink_deployed: Option<DeployedFilterInfo>,
     /// Transient routing flag set on explicit user build selection (`handle_select_build`)
     /// so subsequent `Client.txt` zone events route to the selected local build until a
     /// live `LevelUp` arrives for a different local character (`v0.3.3 F3`).
@@ -367,16 +343,19 @@ pub struct CompanionSession {
     zone_follows_active_build: bool,
 }
 
+impl Default for CompanionSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CompanionSession {
-    /// Creates a new session preloaded with the three live Maxroll PoE 2 `1.0`
-    /// starter build packs (`7` Assassin, `8` Spirit Walker, `6` Deadeye).
-    pub fn new(local_player_slot: PlayerSlot) -> Self {
+    /// Creates a new solo session preloaded with the three live Maxroll PoE 2 `1.0`
+    /// starter build packs.
+    pub fn new() -> Self {
         let builds = bundled_build_packs();
-        let active_build_id = match local_player_slot {
-            PlayerSlot::David => "eclipse_blade_assassin".to_string(),
-            PlayerSlot::Dj => "minion_army_spirit_walker".to_string(),
-        };
-        let mut local_status = PlayerStatus::new(local_player_slot);
+        let active_build_id = "eclipse_blade_assassin".to_string();
+        let mut local_status = PlayerStatus::new();
         if let Some(active) = builds.iter().find(|b| b.id == active_build_id) {
             local_status.build_id = Some(active.id.clone());
             local_status.build_name = Some(active.name.clone());
@@ -384,16 +363,11 @@ impl CompanionSession {
 
         Self {
             schema_version: STATE_SCHEMA_VERSION,
-            local_player_slot,
             active_build_id,
             builds,
             local_status,
-            remote_status: None,
             active_zone_prompt: None,
-            bonus_claims: BTreeMap::new(),
-            last_peer_joined: None,
             last_player_slain: None,
-            base_filter_path: None,
             live_allocated_passives: BTreeMap::new(),
             manual_passive_overrides: BTreeMap::new(),
             last_local_log_build_id: None,
@@ -403,41 +377,14 @@ impl CompanionSession {
             active_weapon_set: BTreeMap::new(),
             bonuses_by_build: BTreeMap::new(),
             bonuses_migrated_v024: true,
-            local_player_name: None,
-            partner_name: None,
+            legacy_bonus_claims: BTreeMap::new(),
+            dismissed_zone_bonuses_by_build: BTreeMap::new(),
             v030_presets_migrated: true,
             deleted_starter_build_ids: BTreeSet::new(),
             build_progress: BTreeMap::new(),
+            neversink_strictness: NeverSinkStrictness::SemiStrict,
+            neversink_deployed: None,
             zone_follows_active_build: false,
-        }
-    }
-
-    /// Returns the effective UI display name for the local player.
-    pub fn effective_local_name(&self) -> &str {
-        self.local_player_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.local_player_slot.display_name())
-    }
-
-    /// Returns the effective UI display name for the co-op partner.
-    pub fn effective_partner_name(&self) -> &str {
-        self.partner_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.local_player_slot.other().display_name())
-    }
-
-    /// Returns the effective UI display name for `slot`, routing the local slot
-    /// to [`Self::effective_local_name`] and the opposite slot to
-    /// [`Self::effective_partner_name`].
-    pub fn display_name_for_slot(&self, slot: PlayerSlot) -> &str {
-        if slot == self.local_player_slot {
-            self.effective_local_name()
-        } else {
-            self.effective_partner_name()
         }
     }
 
@@ -485,8 +432,7 @@ impl CompanionSession {
     /// to generic `v0.3.0` canonical IDs (`ice_shot_deadeye`,
     /// `eclipse_blade_assassin`, `minion_army_spirit_walker`, `sw_p*`).
     ///
-    /// Must run **strictly BEFORE** [`Self::refresh_bundled_presets`] and is
-    /// strictly independent of `bonuses_migrated_v024`.
+    /// Must run **strictly BEFORE** [`Self::refresh_bundled_presets`].
     pub fn migrate_v030_legacy_build_ids(&mut self) -> bool {
         if self.v030_presets_migrated {
             return false;
@@ -498,11 +444,6 @@ impl CompanionSession {
         }
         if let Some(bid) = self.local_status.build_id.as_deref() {
             self.local_status.build_id = Some(canonicalize_legacy_build_id(bid).to_string());
-        }
-        if let Some(remote) = &mut self.remote_status
-            && let Some(bid) = remote.build_id.as_deref()
-        {
-            remote.build_id = Some(canonicalize_legacy_build_id(bid).to_string());
         }
 
         // Canonicalize deleted_starter_build_ids if any legacy IDs were ever stored.
@@ -533,6 +474,16 @@ impl CompanionSession {
                 .entry(canonical)
                 .or_default()
                 .extend(bonus_set);
+        }
+
+        // Remap dismissed_zone_bonuses_by_build (union sets on collision).
+        let old_dismissed = std::mem::take(&mut self.dismissed_zone_bonuses_by_build);
+        for (key, dismissed_set) in old_dismissed {
+            let canonical = canonicalize_legacy_build_id(&key).to_string();
+            self.dismissed_zone_bonuses_by_build
+                .entry(canonical)
+                .or_default()
+                .extend(dismissed_set);
         }
 
         // Remap equipped_gear (never overwrite already-populated canonical slots).
@@ -632,6 +583,113 @@ impl CompanionSession {
         true
     }
 
+    /// One-time lossless read-only migration of legacy `v0.1.0`–`v0.2.3`
+    /// `bonus_claims` (`<bonus_id>:<slot>`) into per-build `bonuses_by_build`
+    /// (`v0.4.0 F4`, keeping `STATE_SCHEMA_VERSION = 1`).
+    pub fn migrate_legacy_bonus_claims(&mut self) -> bool {
+        let legacy = std::mem::take(&mut self.legacy_bonus_claims);
+        if self.bonuses_migrated_v024 {
+            return false;
+        }
+        if !self.bonuses_by_build.is_empty() {
+            self.bonuses_migrated_v024 = true;
+            return false;
+        }
+        if legacy.is_empty() {
+            self.bonuses_migrated_v024 = true;
+            return false;
+        }
+
+        let mut slot1_claimed = BTreeSet::new();
+        let mut slot2_claimed = BTreeSet::new();
+        for (raw_key, reg) in legacy {
+            if !reg.claimed {
+                continue;
+            }
+            let Some((bonus_id, slot_str)) = raw_key.split_once(':') else {
+                continue;
+            };
+            if bonus_by_id(bonus_id).is_none() {
+                continue;
+            }
+            match slot_str.to_ascii_lowercase().as_str() {
+                "dj" | "player2" | "p2" => {
+                    slot2_claimed.insert(bonus_id.to_string());
+                }
+                _ => {
+                    slot1_claimed.insert(bonus_id.to_string());
+                }
+            }
+        }
+
+        let slot1_target = if !self.active_build_id.is_empty()
+            && self.active_build_id != "minion_army_spirit_walker"
+            && self.builds.iter().any(|b| b.id == self.active_build_id)
+        {
+            Some(self.active_build_id.clone())
+        } else if self.builds.iter().any(|b| b.id == "ice_shot_deadeye") {
+            Some("ice_shot_deadeye".to_string())
+        } else if self.builds.iter().any(|b| b.id == "eclipse_blade_assassin") {
+            Some("eclipse_blade_assassin".to_string())
+        } else {
+            self.builds.first().map(|b| b.id.clone())
+        };
+
+        let slot2_target = if self
+            .builds
+            .iter()
+            .any(|b| b.id == "minion_army_spirit_walker")
+        {
+            Some("minion_army_spirit_walker".to_string())
+        } else if !self.active_build_id.is_empty()
+            && self.builds.iter().any(|b| b.id == self.active_build_id)
+        {
+            Some(self.active_build_id.clone())
+        } else {
+            self.builds.first().map(|b| b.id.clone())
+        };
+
+        let mut migrated = false;
+        if !slot1_claimed.is_empty()
+            && let Some(target_id) = slot1_target
+        {
+            self.bonuses_by_build
+                .entry(target_id)
+                .or_default()
+                .extend(slot1_claimed);
+            migrated = true;
+        }
+        if !slot2_claimed.is_empty()
+            && let Some(target_id) = slot2_target
+        {
+            self.bonuses_by_build
+                .entry(target_id)
+                .or_default()
+                .extend(slot2_claimed);
+            migrated = true;
+        }
+
+        self.bonuses_migrated_v024 = true;
+        migrated
+    }
+
+    /// Startup self-healing sanitization (`v0.4.0` bugfix): clears any stale
+    /// `active_zone_prompt` whose `bonus_id` is unknown, already claimed, or
+    /// previously dismissed for the active build. Returns `true` if state changed.
+    pub fn sanitize_active_zone_prompt(&mut self) -> bool {
+        let should_clear = self.active_zone_prompt.as_ref().is_some_and(|prompt| {
+            bonus_by_id(&prompt.bonus_id).is_none()
+                || self.is_active_build_bonus_claimed(&prompt.bonus_id)
+                || self.is_active_build_bonus_dismissed(&prompt.bonus_id)
+        });
+        if should_clear {
+            self.active_zone_prompt = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Returns the persisted byte offset watermark for `log_path`, if it matches.
     pub fn watermark_offset_for(&self, log_path: &std::path::Path) -> Option<u64> {
         self.client_log_watermark
@@ -654,18 +712,7 @@ impl CompanionSession {
     }
 
     /// Refreshes embedded [`BuildSource::BundledPreset`] packs inside a loaded
-    /// session while preserving user customizations and character bindings (`V2-F9`, `V2-N5`, `D1`, `D7`, `F3`, `F4`, `F7`).
-    ///
-    /// - Replaces structural fields (skills, spirit gems with structured supports,
-    ///   9-slot gear priorities, graph-verified passive snapshots, `accepted_class_names`,
-    ///   `source_url`, `ascendancy`, and dynamic bracket counts `6` / `7` / `8`).
-    /// - Preserves `BuildPack.character_name` so already-bound characters stay bound (`D1`).
-    /// - Carries milestone `allocated` flags strictly by **`passive_ids` overlap** so reused
-    ///   milestone IDs naming different passives never inherit stale checkmarks (`F4`).
-    /// - Upgrades bracket `vendor_regex` / `notes` whenever empty **or** equal to any
-    ///   shipped `v0.1.0` or `v0.2.0` default string; maps genuinely user-edited strings
-    ///   to the upgraded bracket with the **largest level-range overlap** (`V2-F9`, `F3`, `F7`).
-    /// - Synchronizes `local_status.build_name` with the active pack's current name (`V2-N5`).
+    /// session while preserving user customizations and character bindings.
     pub fn refresh_bundled_presets(&mut self) {
         let fresh_by_id: HashMap<String, BuildPack> = bundled_build_packs()
             .into_iter()
@@ -690,8 +737,6 @@ impl CompanionSession {
             let saved_character_name = existing.character_name.clone();
             let saved_name = existing.name.clone();
             let saved_user_renamed = existing.user_renamed;
-            // F4: Carry milestone checkmarks by allocated `passive_ids` overlap rather
-            // than blindly by reused milestone ID.
             let saved_allocated_passive_ids: HashSet<u32> = existing
                 .brackets
                 .iter()
@@ -707,10 +752,6 @@ impl CompanionSession {
                 upgraded.user_renamed = true;
             }
 
-            // F3: Propagate each user custom `vendor_regex` / `notes` edit to EVERY
-            // substantially overlapping new bracket (plus its single best-overlapping target),
-            // and deterministically merge multiple old customized brackets overlapping the
-            // same new bracket instead of silently overwriting earlier edits.
             let mut target_custom_regexes: Vec<Vec<String>> =
                 vec![Vec::new(); upgraded.brackets.len()];
             let mut target_custom_notes: Vec<Vec<String>> =
@@ -788,8 +829,6 @@ impl CompanionSession {
                 }
             }
 
-            // F5: Any previously ticked real PoE 2 1.0 graph passive milestone not matched
-            // by a refreshed milestone list is carried losslessly into manual_passive_overrides.
             if let Some(graph) = embedded_tree {
                 for &pid in &saved_allocated_passive_ids {
                     if !matched_milestone_pids.contains(&pid)
@@ -815,8 +854,6 @@ impl CompanionSession {
             self.local_status.build_name = Some(active.name.clone());
         }
 
-        // Prune stale bracket IDs from build_progress after preset bracket refreshes,
-        // and seed legacy v0.3.2 saves' active local_status into build_progress on first load.
         let valid_bracket_ids: HashMap<String, HashSet<String>> = self
             .builds
             .iter()
@@ -837,10 +874,7 @@ impl CompanionSession {
                 prog.selected_tree_step_idx = None;
             }
         }
-        // Seed legacy v0.3.2 saves' `local_status` into `build_progress` on first load (`F1`/`N1`).
-        // Seed `last_local_log_build_id` from `local_status` ONLY when `local_status.class_name`
-        // fits `last_local_log_build_id` AND does NOT fit `active_build_id`; otherwise seed
-        // `active_build_id` so a sibling LevelUp without build switch never wipes active progress.
+
         if self.build_progress.is_empty() {
             let status_class = self.local_status.class_name.as_deref();
             let active_accepts = status_class
@@ -854,7 +888,6 @@ impl CompanionSession {
                         .iter()
                         .find(|b| {
                             b.id == log_id
-                                && b.default_player_slot == self.local_player_slot
                                 && status_class.is_some_and(|cls| b.accepts_class(cls))
                                 && !active_accepts
                         })
@@ -881,122 +914,6 @@ impl CompanionSession {
         {
             self.sync_active_build_progress_from_status();
         }
-
-        // Preserve any existing `bonuses_by_build` across preset refreshes and
-        // seamlessly migrate legacy v0.1.0-v0.2.3 `bonus_claims` on first load.
-        self.migrate_legacy_bonus_claims();
-    }
-
-    /// One-time seamless migration of legacy `v0.1.0`–`v0.2.3` slot-based
-    /// `bonus_claims` (`<bonus_id>:david` / `<bonus_id>:dj`) into per-build
-    /// `bonuses_by_build`.
-    ///
-    /// Migration rule:
-    /// - Skips if `bonuses_migrated_v024` is already `true` or `bonuses_by_build`
-    ///   is already populated.
-    /// - Maps claimed `PlayerSlot::David` bonuses into **one** Slot 1 build:
-    ///   the active build if its `default_player_slot == David`, else
-    ///   `"ice_shot_deadeye"` if present, else the first Slot 1 build.
-    /// - Maps claimed `PlayerSlot::Dj` bonuses into **one** Slot 2 build:
-    ///   the active build if its `default_player_slot == Dj`, else
-    ///   `"minion_army_spirit_walker"` if present, else the first Slot 2 build.
-    pub fn migrate_legacy_bonus_claims(&mut self) -> bool {
-        if self.bonuses_migrated_v024 {
-            return false;
-        }
-        if !self.bonuses_by_build.is_empty() {
-            self.bonuses_migrated_v024 = true;
-            return false;
-        }
-
-        let mut david_claimed = BTreeSet::new();
-        let mut dj_claimed = BTreeSet::new();
-        for (key, reg) in &self.bonus_claims {
-            if reg.claimed && bonus_by_id(&key.bonus_id).is_some() {
-                match key.player_slot {
-                    PlayerSlot::David => {
-                        david_claimed.insert(key.bonus_id.clone());
-                    }
-                    PlayerSlot::Dj => {
-                        dj_claimed.insert(key.bonus_id.clone());
-                    }
-                }
-            }
-        }
-
-        let mut migrated = false;
-        if !david_claimed.is_empty()
-            && let Some(target_id) = self.legacy_migration_target_build_id(PlayerSlot::David)
-        {
-            self.bonuses_by_build.insert(target_id, david_claimed);
-            migrated = true;
-        }
-        if !dj_claimed.is_empty()
-            && let Some(target_id) = self.legacy_migration_target_build_id(PlayerSlot::Dj)
-        {
-            self.bonuses_by_build.insert(target_id, dj_claimed);
-            migrated = true;
-        }
-
-        self.bonuses_migrated_v024 = true;
-        if migrated {
-            let _ = self.sync_local_slot_bonus_claims_to_active_build();
-        }
-        migrated
-    }
-
-    /// Reconciles `self.local_player_slot`'s 16 LWW bonus registers in
-    /// `self.bonus_claims` against the currently active build's
-    /// `bonuses_by_build` set, returning only the changed [`BonusSyncDelta`]s
-    /// for LAN broadcast (`F2`).
-    fn sync_local_slot_bonus_claims_to_active_build(&mut self) -> Vec<BonusSyncDelta> {
-        let local_slot = self.local_player_slot;
-        let writer_id = local_slot.as_writer_id();
-        let sync_ts = self
-            .bonus_claims
-            .values()
-            .map(|reg| reg.updated_at_ms)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
-
-        let mut deltas = Vec::new();
-        for row in &BONUS_CATALOG {
-            let desired = self.is_active_build_bonus_claimed(row.id);
-            let current = self.is_bonus_claimed(row.id, local_slot);
-            if desired != current
-                && let Some(delta) = apply_local_bonus_toggle(
-                    &mut self.bonus_claims,
-                    row.id,
-                    local_slot,
-                    desired,
-                    sync_ts,
-                    writer_id,
-                )
-            {
-                deltas.push(delta);
-            }
-        }
-        deltas
-    }
-
-    fn legacy_migration_target_build_id(&self, slot: PlayerSlot) -> Option<String> {
-        if let Some(active) = self.active_build()
-            && active.default_player_slot == slot
-        {
-            return Some(active.id.clone());
-        }
-        let preferred_id = match slot {
-            PlayerSlot::David => "ice_shot_deadeye",
-            PlayerSlot::Dj => "minion_army_spirit_walker",
-        };
-        if self.builds.iter().any(|b| b.id == preferred_id) {
-            return Some(preferred_id.to_string());
-        }
-        self.builds
-            .iter()
-            .find(|b| b.default_player_slot == slot)
-            .map(|b| b.id.clone())
     }
 
     /// Returns whether `bonus_id` is completed on `build_id` (`v0.2.4`).
@@ -1009,6 +926,18 @@ impl CompanionSession {
     /// Returns whether `bonus_id` is completed on the currently selected build.
     pub fn is_active_build_bonus_claimed(&self, bonus_id: &str) -> bool {
         self.is_build_bonus_claimed(&self.active_build_id, bonus_id)
+    }
+
+    /// Returns whether `bonus_id` was explicitly dismissed as a zone popup for `build_id` (`v0.4.0`).
+    pub fn is_build_bonus_dismissed(&self, build_id: &str, bonus_id: &str) -> bool {
+        self.dismissed_zone_bonuses_by_build
+            .get(build_id)
+            .is_some_and(|set| set.contains(bonus_id))
+    }
+
+    /// Returns whether `bonus_id` was explicitly dismissed as a zone popup for the active build (`v0.4.0`).
+    pub fn is_active_build_bonus_dismissed(&self, bonus_id: &str) -> bool {
+        self.is_build_bonus_dismissed(&self.active_build_id, bonus_id)
     }
 
     /// Returns the number of completed catalog bonuses on the currently selected build.
@@ -1025,28 +954,6 @@ impl CompanionSession {
             .get(&self.active_build_id)
             .map(claimed_totals_for_ids)
             .unwrap_or_default()
-    }
-
-    /// Returns whether `(bonus_id, player_slot)` is currently claimed.
-    pub fn is_bonus_claimed(&self, bonus_id: &str, player_slot: PlayerSlot) -> bool {
-        let key = BonusKey::new(bonus_id, player_slot);
-        self.bonus_claims.get(&key).is_some_and(|reg| reg.claimed)
-    }
-
-    /// Exports all recorded LWW bonus registers as [`BonusSyncDelta`] entries
-    /// for LAN connect/reconnect full-state resync.
-    pub fn export_bonus_snapshot(&self) -> Vec<BonusSyncDelta> {
-        self.bonus_claims
-            .iter()
-            .map(|(key, reg)| BonusSyncDelta {
-                bonus_id: key.bonus_id.clone(),
-                player_slot: key.player_slot,
-                claimed: reg.claimed,
-                updated_at_ms: reg.updated_at_ms,
-                seq: reg.seq,
-                writer_id: reg.writer_id.clone(),
-            })
-            .collect()
     }
 
     /// Returns the currently selected [`BuildPack`], if present.
@@ -1350,7 +1257,6 @@ impl CompanionSession {
             }
         }
 
-        // Remove empty outer map entry if nothing was inserted.
         if self
             .equipped_gear
             .get(&self.active_build_id)
@@ -1396,37 +1302,6 @@ impl CompanionSession {
                 Vec::new()
             }
             SessionEvent::SelectBuild { build_id } => self.handle_select_build(&build_id),
-            SessionEvent::SetLocalPlayerSlot(slot) => {
-                if self.local_player_slot == slot {
-                    return Vec::new();
-                }
-                self.local_player_slot = slot;
-                self.local_status.player_slot = slot;
-                vec![
-                    SessionEffect::PersistSnapshot,
-                    SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(
-                        self.local_status.clone(),
-                    )),
-                ]
-            }
-            SessionEvent::UpdatePlayerNames {
-                local_name,
-                partner_name,
-            } => {
-                let next_local = sanitize_display_name(&local_name, 32);
-                let next_partner = sanitize_display_name(&partner_name, 32);
-                if self.local_player_name == next_local && self.partner_name == next_partner {
-                    return Vec::new();
-                }
-                self.local_player_name = next_local;
-                self.partner_name = next_partner;
-                vec![
-                    SessionEffect::PersistSnapshot,
-                    SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(
-                        self.local_status.clone(),
-                    )),
-                ]
-            }
             SessionEvent::RenameBuildPack { build_id, new_name } => {
                 self.handle_rename_build_pack(&build_id, &new_name)
             }
@@ -1527,38 +1402,11 @@ impl CompanionSession {
                 }
                 effects
             }
-            SessionEvent::UpdateRemoteStatus(status) => {
-                self.remote_status = Some(status);
-                Vec::new()
-            }
-            SessionEvent::ToggleBonus {
-                bonus_id,
-                player_slot,
-                claimed,
-                now_ms,
-            } => {
-                let writer_id = self.local_player_slot.as_writer_id();
-                if let Some(delta) = apply_local_bonus_toggle(
-                    &mut self.bonus_claims,
-                    &bonus_id,
-                    player_slot,
-                    claimed,
-                    now_ms,
-                    writer_id,
-                ) {
-                    vec![
-                        SessionEffect::PersistSnapshot,
-                        SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(delta)),
-                    ]
-                } else {
-                    Vec::new()
-                }
-            }
             SessionEvent::ToggleBuildBonus {
                 build_id,
                 bonus_id,
                 claimed,
-                now_ms,
+                now_ms: _,
             } => {
                 if build_id.is_empty() || bonus_by_id(&bonus_id).is_none() {
                     return Vec::new();
@@ -1578,54 +1426,25 @@ impl CompanionSession {
                     false
                 };
 
-                if !changed {
-                    return Vec::new();
+                // Root cause #2 fix (`v0.4.0`): claiming a bonus immediately clears
+                // any matching `active_zone_prompt` on the active build and persists.
+                let mut cleared_prompt = false;
+                if claimed
+                    && build_id == self.active_build_id
+                    && self
+                        .active_zone_prompt
+                        .as_ref()
+                        .is_some_and(|p| p.bonus_id == bonus_id)
+                {
+                    self.active_zone_prompt = None;
+                    cleared_prompt = true;
                 }
 
-                let mut effects = vec![SessionEffect::PersistSnapshot];
-                if build_id == self.active_build_id {
-                    let writer_id = self.local_player_slot.as_writer_id();
-                    if let Some(delta) = apply_local_bonus_toggle(
-                        &mut self.bonus_claims,
-                        &bonus_id,
-                        self.local_player_slot,
-                        claimed,
-                        now_ms,
-                        writer_id,
-                    ) {
-                        effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(
-                            delta,
-                        )));
-                    }
-                }
-                effects
-            }
-            SessionEvent::ApplyRemoteBonusDelta(delta) => {
-                if apply_remote_bonus_delta(&mut self.bonus_claims, &delta) {
+                if changed || cleared_prompt {
                     vec![SessionEffect::PersistSnapshot]
                 } else {
                     Vec::new()
                 }
-            }
-            SessionEvent::ApplyRemoteBonusSnapshot(deltas) => {
-                let mut changed = false;
-                for delta in &deltas {
-                    if apply_remote_bonus_delta(&mut self.bonus_claims, delta) {
-                        changed = true;
-                    }
-                }
-                if changed {
-                    vec![SessionEffect::PersistSnapshot]
-                } else {
-                    Vec::new()
-                }
-            }
-            SessionEvent::SetBaseFilterPath(path) => {
-                if self.base_filter_path == path {
-                    return Vec::new();
-                }
-                self.base_filter_path = path;
-                vec![SessionEffect::PersistSnapshot]
             }
             SessionEvent::UpdateTradeSettings(settings) => {
                 if self.trade2_settings == settings {
@@ -1735,29 +1554,50 @@ impl CompanionSession {
                     Vec::new()
                 }
             }
+            SessionEvent::SetNeverSinkStrictness(strictness) => {
+                if self.neversink_strictness == strictness {
+                    return Vec::new();
+                }
+                self.neversink_strictness = strictness;
+                vec![SessionEffect::PersistSnapshot]
+            }
+            SessionEvent::RecordNeverSinkDeployed(info) => {
+                self.neversink_strictness = info.strictness;
+                self.neversink_deployed = Some(info);
+                // Clear prior [Item Filter] reload confirmation until a subsequent
+                // Client.txt reload event is observed for this new deployment (`v0.4.0 F8`).
+                self.local_status.filter_last_reloaded = None;
+                vec![SessionEffect::PersistSnapshot]
+            }
             SessionEvent::DismissZonePrompt => {
-                self.active_zone_prompt = None;
-                Vec::new()
+                // Root cause #1 fix (`v0.4.0`): record per-build dismissed
+                // `(active_build_id, bonus_id)` and persist immediately so
+                // repeated zone/scene lines never re-trigger the dismissed prompt.
+                let Some(prompt) = self.active_zone_prompt.take() else {
+                    return Vec::new();
+                };
+                if !self.active_build_id.is_empty() {
+                    self.dismissed_zone_bonuses_by_build
+                        .entry(self.active_build_id.clone())
+                        .or_default()
+                        .insert(prompt.bonus_id);
+                }
+                vec![SessionEffect::PersistSnapshot]
             }
         }
     }
 
     fn handle_select_build(&mut self, build_id: &str) -> Vec<SessionEffect> {
-        let Some((pack_id, pack_name, pack_char, pack_slot)) =
-            self.builds.iter().find(|b| b.id == build_id).map(|p| {
-                (
-                    p.id.clone(),
-                    p.name.clone(),
-                    p.character_name.clone(),
-                    p.default_player_slot,
-                )
-            })
+        let Some((pack_id, pack_name, pack_char)) = self
+            .builds
+            .iter()
+            .find(|b| b.id == build_id)
+            .map(|p| (p.id.clone(), p.name.clone(), p.character_name.clone()))
         else {
             return Vec::new();
         };
 
         if self.active_build_id != pack_id {
-            // Save outgoing build's exact character/zone progress before switching (`v0.3.3`).
             self.sync_active_build_progress_from_status();
             self.active_build_id = pack_id.clone();
             self.restore_build_progress_into_local_status(
@@ -1766,28 +1606,17 @@ impl CompanionSession {
                 pack_char.as_deref(),
             );
             self.active_zone_prompt = None;
-            self.zone_follows_active_build = pack_slot == self.local_player_slot;
+            self.zone_follows_active_build = true;
         } else {
             self.local_status.build_id = Some(pack_id);
             self.local_status.build_name = Some(pack_name);
             if let Some(char_name) = pack_char {
                 self.local_status.character_name = Some(char_name);
             }
-            if pack_slot == self.local_player_slot {
-                self.zone_follows_active_build = true;
-            }
+            self.zone_follows_active_build = true;
         }
 
-        let mut effects = vec![
-            SessionEffect::PersistSnapshot,
-            SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(self.local_status.clone())),
-        ];
-        for delta in self.sync_local_slot_bonus_claims_to_active_build() {
-            effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(
-                delta,
-            )));
-        }
-        effects
+        vec![SessionEffect::PersistSnapshot]
     }
 
     fn handle_rename_build_pack(&mut self, build_id: &str, new_name: &str) -> Vec<SessionEffect> {
@@ -1805,10 +1634,7 @@ impl CompanionSession {
         if self.active_build_id == build_id {
             self.local_status.build_name = Some(clean_name);
         }
-        vec![
-            SessionEffect::PersistSnapshot,
-            SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(self.local_status.clone())),
-        ]
+        vec![SessionEffect::PersistSnapshot]
     }
 
     fn handle_delete_build_pack(&mut self, build_id: &str) -> Vec<SessionEffect> {
@@ -1822,6 +1648,7 @@ impl CompanionSession {
         }
 
         self.bonuses_by_build.remove(&removed.id);
+        self.dismissed_zone_bonuses_by_build.remove(&removed.id);
         self.equipped_gear.remove(&removed.id);
         self.active_weapon_set.remove(&removed.id);
         self.live_allocated_passives.remove(&removed.id);
@@ -1858,16 +1685,7 @@ impl CompanionSession {
             }
         }
 
-        let mut effects = vec![
-            SessionEffect::PersistSnapshot,
-            SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(self.local_status.clone())),
-        ];
-        for delta in self.sync_local_slot_bonus_claims_to_active_build() {
-            effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(
-                delta,
-            )));
-        }
-        effects
+        vec![SessionEffect::PersistSnapshot]
     }
 
     fn handle_restore_starter_builds(&mut self) -> Vec<SessionEffect> {
@@ -1900,16 +1718,7 @@ impl CompanionSession {
             return Vec::new();
         }
 
-        let mut effects = vec![
-            SessionEffect::PersistSnapshot,
-            SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(self.local_status.clone())),
-        ];
-        for delta in self.sync_local_slot_bonus_claims_to_active_build() {
-            effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(
-                delta,
-            )));
-        }
-        effects
+        vec![SessionEffect::PersistSnapshot]
     }
 
     fn handle_update_bracket(
@@ -1973,23 +1782,13 @@ impl CompanionSession {
     }
 
     fn log_zone_target_build_id(&mut self, incoming_area_level: Option<u8>) -> Option<String> {
-        let active_is_local = self
-            .active_build()
-            .is_some_and(|b| b.default_player_slot == self.local_player_slot);
+        let has_active = !self.active_build_id.is_empty() && self.active_build().is_some();
 
-        // F3 / N3: After an explicit user build switch to a local build, incoming zone
-        // events route to the selected active build UNLESS `last_local_log_build_id`
-        // points to another local build whose known saved level (> 1) fits `area_level`
-        // strictly closer than the active build's known saved level (> 1). Ties and
-        // uninitialized (`level <= 1`) active builds keep routing to the active build.
-        if self.zone_follows_active_build && active_is_local && !self.active_build_id.is_empty() {
+        if self.zone_follows_active_build && has_active {
             if let Some(area_lvl) = incoming_area_level
                 && let Some(last) = self.last_local_log_build_id.clone()
                 && last != self.active_build_id
-                && self
-                    .builds
-                    .iter()
-                    .any(|b| b.id == last && b.default_player_slot == self.local_player_slot)
+                && self.builds.iter().any(|b| b.id == last)
             {
                 let active_lvl = self.local_status.level;
                 let sibling_lvl = self.build_progress.get(&last).map(|p| p.level).unwrap_or(1);
@@ -2007,11 +1806,8 @@ impl CompanionSession {
         if let Some(last) = self.last_local_log_build_id.clone()
             && self.builds.iter().any(|b| b.id == last)
         {
-            // When `last_local_log_build_id` differs from the active local build and we
-            // have an area_level, check whether the active build's saved level fits this
-            // zone strictly better than the sibling build's saved level.
             if last != self.active_build_id
-                && active_is_local
+                && has_active
                 && let Some(area_lvl) = incoming_area_level
             {
                 let active_lvl = self.local_status.level;
@@ -2027,7 +1823,7 @@ impl CompanionSession {
             return Some(last);
         }
 
-        if !self.active_build_id.is_empty() && self.active_build().is_some() {
+        if has_active {
             return Some(self.active_build_id.clone());
         }
         None
@@ -2066,16 +1862,10 @@ impl CompanionSession {
                 self.local_status.zone_id = Some(zone_id.clone());
                 self.local_status.area_level = Some(area_level);
                 if zone_changed {
-                    // Clear stale friendly_zone from the previous area (`F3`) so
-                    // entering an endgame map/hideout never retains an old campaign
-                    // friendly scene name.
                     self.local_status.friendly_zone = None;
                 }
                 self.sync_active_build_progress_from_status();
                 if !silent_seed {
-                    if prev_area_level != Some(area_level) {
-                        effects.push(SessionEffect::FilterAreaLevelChanged { area_level });
-                    }
                     if let Some(row) = bonus_for_verified_zone_id(&zone_id) {
                         self.maybe_prompt_bonus(row, &mut effects);
                     }
@@ -2084,9 +1874,6 @@ impl CompanionSession {
                             upgrade_count: self.active_upgrade_priority_count(),
                         });
                     }
-                    effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(
-                        self.local_status.clone(),
-                    )));
                 }
             }
             LogEvent::SceneEntered { zone_name } => {
@@ -2110,8 +1897,6 @@ impl CompanionSession {
                     self.local_status.friendly_zone.as_deref() != Some(zone_name.as_str());
                 self.local_status.friendly_zone = Some(zone_name.clone());
                 if is_non_campaign_scene_name(&zone_name) {
-                    // Clear stale campaign zone_id when a non-campaign scene
-                    // (hideout/refuge/atlas/map/trial) is entered (`F3`).
                     self.local_status.zone_id = None;
                 }
                 self.sync_active_build_progress_from_status();
@@ -2124,9 +1909,6 @@ impl CompanionSession {
                             upgrade_count: self.active_upgrade_priority_count(),
                         });
                     }
-                    effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(
-                        self.local_status.clone(),
-                    )));
                 }
             }
             LogEvent::LevelUp {
@@ -2247,9 +2029,7 @@ impl CompanionSession {
             LogEvent::PlayerSlain { character_name } => {
                 self.last_player_slain = Some(character_name);
             }
-            LogEvent::PeerJoinedArea { character_name } => {
-                self.last_peer_joined = Some(character_name);
-            }
+            LogEvent::PeerJoinedArea { .. } => {}
             LogEvent::FilterReloaded {
                 filter_name,
                 succeeded,
@@ -2284,30 +2064,18 @@ impl CompanionSession {
             return;
         };
 
-        let active_is_local = self.builds[active_idx].default_player_slot == self.local_player_slot;
         let active_matches_char = self.builds[active_idx].matches_character(character_name);
         let active_is_unbound = self.builds[active_idx].character_name.is_none();
         let active_accepts_class = self.builds[active_idx].accepts_class(class_name);
 
-        // Check if another build explicitly owns this character name.
         let other_explicit_owner = self
             .builds
             .iter()
             .enumerate()
             .find(|(idx, b)| *idx != active_idx && b.matches_character(character_name))
-            .map(|(_, b)| (b.id.clone(), b.name.clone(), b.default_player_slot));
+            .map(|(_, b)| (b.id.clone(), b.name.clone()));
 
-        // A character explicitly bound to a partner build (whether currently viewed
-        // as active or not) must NEVER route to local passive state or fall through
-        // into an unbound local build of the same class (`F1`).
-        let explicit_owner_is_partner = (!active_is_local && active_matches_char)
-            || other_explicit_owner
-                .as_ref()
-                .is_some_and(|(_, _, slot)| *slot != self.local_player_slot);
-
-        let applies_to_active = if !active_is_local {
-            false
-        } else if active_matches_char {
+        let applies_to_active = if active_matches_char {
             true
         } else if active_is_unbound && other_explicit_owner.is_none() && active_accepts_class {
             self.builds[active_idx].character_name = Some(character_name.to_string());
@@ -2357,42 +2125,39 @@ impl CompanionSession {
                     });
                 }
                 effects.push(SessionEffect::PersistSnapshot);
-                effects.push(SessionEffect::BroadcastLanDelta(LanDeltaPayload::Status(
-                    self.local_status.clone(),
-                )));
             }
             return;
         }
 
-        // Did not match active build: check if another LOCAL build (matching
-        // `self.local_player_slot`) owns this character or accepts this class.
-        // Only run the unbound-local same-class fallback when NO build explicitly
-        // owns `character_name` (so partner level-ups never fall through into an
-        // unbound local build of the same class).
-        let other_local_match = if explicit_owner_is_partner {
-            None
-        } else if let Some((id, name, slot)) = &other_explicit_owner {
-            (*slot == self.local_player_slot).then(|| (id.clone(), name.clone()))
-        } else {
+        let other_unbound_class_match = if other_explicit_owner.is_none() {
             self.builds
                 .iter()
                 .enumerate()
                 .find(|(idx, b)| {
-                    *idx != active_idx
-                        && b.default_player_slot == self.local_player_slot
-                        && b.character_name.is_none()
-                        && b.accepts_class(class_name)
+                    *idx != active_idx && b.character_name.is_none() && b.accepts_class(class_name)
                 })
                 .map(|(_, b)| (b.id.clone(), b.name.clone()))
+        } else {
+            None
         };
 
-        if let Some((local_build_id, _)) = &other_local_match {
+        // Only mutate routing and sibling progress for an explicitly bound local alt
+        // (or when the active build itself is not yet bound). When the active build is
+        // already bound to a local character, an unknown/party character leveling an
+        // unbound class may still emit `SuggestBuildSwitch` below, but MUST NOT mutate
+        // `last_local_log_build_id`, `zone_follows_active_build`, or `build_progress`
+        // until the user explicitly accepts the switch (`v0.4.0 F3`).
+        let progress_owner = if let Some((id, name)) = &other_explicit_owner {
+            Some((id.clone(), name.clone()))
+        } else if active_is_unbound {
+            other_unbound_class_match.clone()
+        } else {
+            None
+        };
+
+        if let Some((local_build_id, _)) = &progress_owner {
             self.last_local_log_build_id = Some(local_build_id.clone());
             self.zone_follows_active_build = false;
-            // Record this sibling local build's latest level/bracket in its own
-            // `build_progress` entry without clobbering the currently viewed build (`v0.3.3`).
-            // F5: Preserve manual bracket/tree-step selection when the new level stays
-            // within the same bracket.
             let prev_lvl = self
                 .build_progress
                 .get(local_build_id)
@@ -2431,16 +2196,9 @@ impl CompanionSession {
             return;
         }
 
-        let suggestion = if explicit_owner_is_partner {
-            None
-        } else {
-            other_explicit_owner
-                .filter(|(_, _, slot)| *slot == self.local_player_slot)
-                .map(|(id, name, _)| (id, name))
-                .or(other_local_match)
-        };
-
-        if let Some((suggested_build_id, suggested_build_name)) = suggestion {
+        if let Some((suggested_build_id, suggested_build_name)) =
+            other_explicit_owner.or(other_unbound_class_match)
+        {
             effects.push(SessionEffect::SuggestBuildSwitch {
                 suggested_build_id,
                 suggested_build_name,
@@ -2460,6 +2218,10 @@ impl CompanionSession {
             return;
         }
         if self.is_active_build_bonus_claimed(row.id) {
+            return;
+        }
+        // Root cause #1 fix (`v0.4.0`): never re-trigger a dismissed prompt for this build.
+        if self.is_active_build_bonus_dismissed(row.id) {
             return;
         }
         let already_active = self
@@ -2489,8 +2251,6 @@ fn level_range_overlap(a: (u8, u8), b: (u8, u8)) -> u16 {
     if lo <= hi { (hi - lo) as u16 + 1 } else { 0 }
 }
 
-/// Finds the bracket index in `brackets` with the largest level-range overlap
-/// against `old_span`, breaking ties by smaller midpoint distance then earlier index (`F3`).
 fn best_overlapping_bracket_index(
     old_span: (u8, u8),
     brackets: &[LevelBracket],
@@ -2517,11 +2277,6 @@ fn best_overlapping_bracket_index(
     best.map(|(idx, ov, _)| (idx, ov))
 }
 
-/// Returns every upgraded bracket index that substantially overlaps `old_span`
-/// (covering at least 1/3 of the upgraded bracket's level span, plus the single
-/// best-overlapping fallback bracket) so custom edits from split multi-Act
-/// brackets propagate cleanly to every split Act without bleeding across tiny
-/// 1–3 level boundary slivers (`v0.3.1 F3`).
 fn overlapping_target_bracket_indices(old_span: (u8, u8), brackets: &[LevelBracket]) -> Vec<usize> {
     if brackets.is_empty() {
         return Vec::new();
@@ -2543,12 +2298,6 @@ fn overlapping_target_bracket_indices(old_span: (u8, u8), brackets: &[LevelBrack
     targets
 }
 
-/// Deterministically merges custom bracket notes targeting the same upgraded
-/// bracket (`v0.3.1 F3 + N2`):
-/// - A single custom note is returned verbatim (preserving blank lines, whitespace,
-///   and repeated lines untouched).
-/// - Multiple overlapping custom notes are deduplicated as whole notes (preserving
-///   every distinct note's internal lines and formatting intact) and joined by `\n`.
 fn merge_custom_notes(notes: &[String]) -> String {
     if notes.is_empty() {
         return String::new();
@@ -2566,7 +2315,6 @@ fn merge_custom_notes(notes: &[String]) -> String {
     distinct.join("\n")
 }
 
-/// Splits a PoE 2 vendor regex string on top-level `|` delimiters outside quotes.
 fn split_top_level_regex_terms(raw: &str) -> Vec<&str> {
     let mut terms = Vec::new();
     let mut start = 0usize;
@@ -2591,11 +2339,6 @@ fn split_top_level_regex_terms(raw: &str) -> Vec<&str> {
     terms
 }
 
-/// Deterministically merges multiple custom `vendor_regex` strings targeting the
-/// same upgraded bracket without silently overwriting earlier edits, deduplicating
-/// top-level `|` clauses and respecting PoE 2's 250-character search cap (`v0.3.1 F3 + N3`).
-/// Returns `(merged_regex, overflow_terms)` so any terms exceeding 250 chars are
-/// preserved verbatim in the bracket's `notes`.
 fn merge_custom_vendor_regexes(regexes: &[String]) -> (String, Vec<String>) {
     let mut unique_full: Vec<&str> = Vec::new();
     for r in regexes {

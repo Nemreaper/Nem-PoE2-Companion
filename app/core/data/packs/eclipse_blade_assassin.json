@@ -3,7 +3,6 @@
   "name": "Eclipse Blade of Night Assassin",
   "author": "milkybk_",
   "source": "BundledPreset",
-  "default_player_slot": "David",
   "accepted_class_names": [
     "Shadow",
     "Assassin"

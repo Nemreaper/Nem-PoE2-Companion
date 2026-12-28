@@ -1,19 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use nem_poe2_core::{
-    BonusKey, BuildImportInput, BuildSource, CompanionSession, EquippedSlot,
-    ManualPassiveOverrides, PlayerSlot, STATE_FILENAME, STATE_SCHEMA_VERSION, SessionEffect,
-    SessionEvent, bundled_build_pack_by_id, bundled_build_packs, canonicalize_legacy_build_id,
-    import_build, is_starter_build_id, load_embedded_tree, load_session,
-    load_session_with_migration_flag, realistic_campaign_main_passive_budget,
-    sanitize_display_name, save_session_atomic,
+    BuildImportInput, BuildSource, CompanionSession, EquippedSlot, ManualPassiveOverrides,
+    STATE_FILENAME, STATE_SCHEMA_VERSION, SessionEffect, SessionEvent, bundled_build_pack_by_id,
+    bundled_build_packs, canonicalize_legacy_build_id, import_build, is_starter_build_id,
+    load_embedded_tree, load_session, load_session_with_migration_flag,
+    realistic_campaign_main_passive_budget, sanitize_display_name, save_session_atomic,
 };
 use tempfile::TempDir;
 
@@ -25,32 +24,7 @@ fn encode_pob2_xml(xml: &str) -> String {
 }
 
 #[test]
-fn editable_player_and_partner_names_sanitize_persist_and_preserve_wire_compatibility() {
-    // 1. Default display names are generic while CRDT writer_id stays wire-compatible.
-    assert_eq!(PlayerSlot::David.display_name(), "Player 1");
-    assert_eq!(PlayerSlot::Dj.display_name(), "Partner");
-    assert_eq!(PlayerSlot::David.as_writer_id(), "david");
-    assert_eq!(PlayerSlot::Dj.as_writer_id(), "dj");
-
-    // 2. BonusKey accepts legacy + generic read aliases and always serializes to wire tokens.
-    for (raw, expected_slot, expected_ser) in [
-        ("\"b1:david\"", PlayerSlot::David, "\"b1:david\""),
-        ("\"b1:David\"", PlayerSlot::David, "\"b1:david\""),
-        ("\"b1:Player1\"", PlayerSlot::David, "\"b1:david\""),
-        ("\"b1:p1\"", PlayerSlot::David, "\"b1:david\""),
-        ("\"b2:dj\"", PlayerSlot::Dj, "\"b2:dj\""),
-        ("\"b2:Dj\"", PlayerSlot::Dj, "\"b2:dj\""),
-        ("\"b2:DJ\"", PlayerSlot::Dj, "\"b2:dj\""),
-        ("\"b2:Player2\"", PlayerSlot::Dj, "\"b2:dj\""),
-        ("\"b2:p2\"", PlayerSlot::Dj, "\"b2:dj\""),
-    ] {
-        let key: BonusKey = serde_json::from_str(raw).expect("parse BonusKey alias");
-        assert_eq!(key.player_slot, expected_slot, "alias {raw}");
-        let roundtrip = serde_json::to_string(&key).expect("serialize BonusKey");
-        assert_eq!(roundtrip, expected_ser, "wire format for {raw}");
-    }
-
-    // 3. Sanitization trims, strips control chars, and enforces scalar char cap.
+fn display_name_sanitization_trims_strips_controls_and_caps_scalar_chars() {
     assert_eq!(
         sanitize_display_name("  \x07Alex\n\t  ", 32).as_deref(),
         Some("Alex")
@@ -64,40 +38,6 @@ fn editable_player_and_partner_names_sanitize_persist_and_preserve_wire_compatib
             .count(),
         32
     );
-
-    // 4. UpdatePlayerNames persists across atomic save/reload and reverts to defaults on empty.
-    let mut session = CompanionSession::new(PlayerSlot::David);
-    assert_eq!(session.effective_local_name(), "Player 1");
-    assert_eq!(session.effective_partner_name(), "Partner");
-    assert_eq!(session.display_name_for_slot(PlayerSlot::David), "Player 1");
-    assert_eq!(session.display_name_for_slot(PlayerSlot::Dj), "Partner");
-
-    let fx = session.apply(SessionEvent::UpdatePlayerNames {
-        local_name: "  Alex\x1b  ".to_string(),
-        partner_name: format!("  Sam{}  ", "x".repeat(40)),
-    });
-    assert!(fx.contains(&SessionEffect::PersistSnapshot));
-    assert_eq!(session.effective_local_name(), "Alex");
-    assert_eq!(session.effective_partner_name().chars().count(), 32);
-    assert!(session.effective_partner_name().starts_with("Sam"));
-    assert_eq!(session.display_name_for_slot(PlayerSlot::David), "Alex");
-
-    let dir = TempDir::new().expect("tempdir");
-    save_session_atomic(dir.path(), &session).expect("save");
-    let mut reloaded = load_session(dir.path()).expect("load").expect("session");
-    assert_eq!(reloaded.effective_local_name(), "Alex");
-    assert_eq!(reloaded.effective_partner_name().chars().count(), 32);
-
-    // Clearing reverts cleanly to "Player 1" / "Partner".
-    let fx_clear = reloaded.apply(SessionEvent::UpdatePlayerNames {
-        local_name: "   ".to_string(),
-        partner_name: "\n\t".to_string(),
-    });
-    assert!(fx_clear.contains(&SessionEffect::PersistSnapshot));
-    assert_eq!(reloaded.local_player_name, None);
-    assert_eq!(reloaded.partner_name, None);
-    assert_eq!(reloaded.effective_local_name(), "Player 1");
-    assert_eq!(reloaded.effective_partner_name(), "Partner");
 }
 
 #[test]
@@ -122,13 +62,12 @@ fn v026_live_shaped_state_migrates_losslessly_once_and_preserves_all_progress() 
 
     // Build a realistic v0.2.6 session snapshot using legacy starter IDs and dj_p* milestones,
     // matching live state.json (schema_version = 1, bonuses_migrated_v024 = true, v030 absent).
-    let mut legacy = CompanionSession::new(PlayerSlot::David);
+    let mut legacy = CompanionSession::new();
     let deadeye_pack = bundled_build_pack_by_id("david_deadeye").expect("alias lookup");
     assert_eq!(deadeye_pack.id, "ice_shot_deadeye");
 
     // Mutate into exact legacy v0.2.6 representation.
     legacy.v030_presets_migrated = false;
-    legacy.bonuses_migrated_v024 = true;
     legacy.active_build_id = "david_deadeye".to_string();
     legacy.last_local_log_build_id = Some("david_deadeye".to_string());
     legacy.local_status.character_name = Some("RangerHero".to_string());
@@ -139,7 +78,6 @@ fn v026_live_shaped_state_migrates_losslessly_once_and_preserves_all_progress() 
     legacy.local_status.area_level = Some(33);
     legacy.local_status.build_id = Some("david_deadeye".to_string());
     legacy.local_status.build_name = Some("Ice Shot Arrow Deadeye".to_string());
-    legacy.base_filter_path = Some(PathBuf::from(r"C:\Filters\NeverSink_1_0.filter"));
 
     for pack in &mut legacy.builds {
         match pack.id.as_str() {
@@ -229,10 +167,6 @@ fn v026_live_shaped_state_migrates_losslessly_once_and_preserves_all_progress() 
     assert_eq!(
         migrated_session.local_status.build_id.as_deref(),
         Some("ice_shot_deadeye")
-    );
-    assert_eq!(
-        migrated_session.base_filter_path,
-        Some(PathBuf::from(r"C:\Filters\NeverSink_1_0.filter"))
     );
 
     // All 3 starter packs renamed cleanly with zero legacy IDs remaining.
@@ -324,7 +258,7 @@ fn v026_live_shaped_state_migrates_losslessly_once_and_preserves_all_progress() 
 
 #[test]
 fn v030_migration_merges_colliding_legacy_and_canonical_entries_without_data_loss() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.v030_presets_migrated = false;
 
     // Duplicate pack: canonical ice_shot_deadeye + legacy david_deadeye with extra character binding.
@@ -427,7 +361,7 @@ fn v030_migration_merges_colliding_legacy_and_canonical_entries_without_data_los
 #[test]
 fn starter_rename_delete_empty_state_and_restore_persist_across_restarts() {
     let dir = TempDir::new().expect("tempdir");
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     assert_eq!(session.builds.len(), 3);
     assert_eq!(session.missing_starter_build_count(), 0);
 
@@ -765,8 +699,8 @@ fn static_repo_scan_confirms_zero_personal_display_strings_and_zero_dev_urls() {
     let needle_p2 = concat!("d", "j");
     let needle_char = concat!("nem", "shot");
 
-    // 1. Check all bundled starter pack JSON files have canonical IDs and zero personal names
-    //    outside the backward-compatible PlayerSlot wire field.
+    // 1. Check all bundled starter pack JSON files have canonical IDs and zero personal names,
+    //    local user paths, or legacy default_player_slot fields (`v0.4.0 F7`).
     let packs = bundled_build_packs();
     assert_eq!(packs.len(), 3);
     for pack in &packs {
@@ -779,12 +713,31 @@ fn static_repo_scan_confirms_zero_personal_display_strings_and_zero_dev_urls() {
             }
         }
     }
+    let packs_dir = repo_root.join("app/core/data/packs");
+    for entry in fs::read_dir(&packs_dir).expect("read packs dir") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let content = fs::read_to_string(&path).expect("read pack json");
+        let lower = content.to_ascii_lowercase();
+        assert!(
+            !lower.contains("default_player_slot"),
+            "bundled pack {} must not contain legacy default_player_slot field",
+            path.display()
+        );
+        assert!(
+            !lower.contains(needle_p1)
+                && !lower.contains(needle_p2)
+                && !lower.contains(needle_char)
+                && !content.contains(r"C:\Users\"),
+            "bundled pack {} must not contain personal names or local user paths",
+            path.display()
+        );
+    }
 
-    // 2. Scan production UI (app/window/src/), filter (app/filter/src/), and README.md.
-    let scan_targets = [
-        repo_root.join("app/window/src"),
-        repo_root.join("app/filter/src"),
-    ];
+    // 2. Scan production UI (app/window/src/) and core (app/core/src/).
+    let scan_targets = [repo_root.join("app/window/src")];
     for dir in &scan_targets {
         for entry in fs::read_dir(dir).expect("read_dir") {
             let path = entry.unwrap().path();
@@ -793,10 +746,7 @@ fn static_repo_scan_confirms_zero_personal_display_strings_and_zero_dev_urls() {
             }
             let content = fs::read_to_string(&path).expect("read .rs");
             for (line_idx, line) in content.lines().enumerate() {
-                // Allow only enum identifier `PlayerSlot::David` / `PlayerSlot::Dj`.
                 let scrubbed = line
-                    .replace("PlayerSlot::David", "")
-                    .replace("PlayerSlot::Dj", "")
                     .replace("GggBuildJson", "")
                     .replace("adjacency", "")
                     .replace("adjacent", "");
@@ -850,8 +800,6 @@ fn static_repo_scan_confirms_zero_personal_display_strings_and_zero_dev_urls() {
     // 4. Scan all app/*/tests/*.rs for personal path/character/machine privacy leaks (F1/R1).
     let test_dirs = [
         repo_root.join("app/core/tests"),
-        repo_root.join("app/filter/tests"),
-        repo_root.join("app/lan/tests"),
         repo_root.join("app/window/tests"),
     ];
     let forbidden_test_patterns = [
@@ -890,7 +838,7 @@ fn static_repo_scan_confirms_zero_personal_display_strings_and_zero_dev_urls() {
 
 #[test]
 fn f2_reimporting_same_pob2_or_ggg_build_assigns_unique_suffixed_ids_without_overwriting() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     let pob2_xml = r#"<PathOfBuilding2>
   <Build level="45" className="Ranger" ascendClassName="Deadeye" />

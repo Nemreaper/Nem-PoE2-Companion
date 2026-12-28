@@ -1,13 +1,12 @@
 use std::collections::{BTreeSet, HashSet};
 use std::io::Write;
-use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use nem_poe2_core::{
-    BuildImportInput, CompanionSession, EquippedSlot, GearSlot, ManualPassiveOverrides, PlayerSlot,
+    BuildImportInput, CompanionSession, EquippedSlot, GearSlot, ManualPassiveOverrides,
     STATE_SCHEMA_VERSION, SessionEvent, bundled_build_pack_by_id, bundled_build_packs,
     import_build, infer_act_from_bracket, load_embedded_gem_catalog, load_embedded_tree,
     load_session, ordered_cumulative_step_nodes, pack_ascendancy, pack_base_class,
@@ -683,14 +682,10 @@ fn v031_single_tree_pob2_emits_acts_1_through_6_and_mapping_with_exact_budgets()
 
 #[test]
 fn v031_lossless_v030_to_v031_migration_preserves_all_user_data_and_upgrades_defaults() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
-    // Populate user data: editable names, bonuses, gear, manual passives, renamed build,
-    // deleted starter build, base_filter_path, character_name, and custom bracket edits.
-    session.apply(SessionEvent::UpdatePlayerNames {
-        local_name: "Alex".to_string(),
-        partner_name: "Sam".to_string(),
-    });
+    // Populate user data: bonuses, gear, manual passives, renamed build,
+    // deleted starter build, character_name, and custom bracket edits.
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -710,9 +705,6 @@ fn v031_lossless_v030_to_v031_migration_preserves_all_user_data_and_upgrades_def
         claimed: true,
         now_ms: 1100,
     });
-    session.apply(SessionEvent::SetBaseFilterPath(Some(PathBuf::from(
-        r"C:\Filters\NeverSink_v1.filter",
-    ))));
     session.apply(SessionEvent::PasteEquippedGear {
         raw_text: "Item Class: Bows\nRarity: Rare\nFrost String\nDualstring Bow\n--------\nRequires: Level 36\n--------\nAdds 20 to 40 Cold Damage\n".to_string(),
         target_slot: None,
@@ -786,12 +778,6 @@ fn v031_lossless_v030_to_v031_migration_preserves_all_user_data_and_upgrades_def
         .expect("load v0.3.1 upgraded")
         .expect("session");
     assert_eq!(upgraded.schema_version, STATE_SCHEMA_VERSION);
-    assert_eq!(upgraded.effective_local_name(), "Alex");
-    assert_eq!(upgraded.effective_partner_name(), "Sam");
-    assert_eq!(
-        upgraded.base_filter_path,
-        Some(PathBuf::from(r"C:\Filters\NeverSink_v1.filter"))
-    );
     assert!(upgraded.is_build_bonus_claimed("ice_shot_deadeye", "b1"));
     assert!(upgraded.is_build_bonus_claimed("ice_shot_deadeye", "b8"));
     assert!(
@@ -1172,7 +1158,7 @@ fn v031_f3_f5_f6_full_v030_every_bracket_customized_upgrade_preserves_all_edits_
             passive_node_ids: Vec::new(),
         };
 
-    let mut v030 = CompanionSession::new(PlayerSlot::David);
+    let mut v030 = CompanionSession::new();
 
     // Replace all 3 starter packs with exact v0.3.0 bracket spans where EVERY single bracket
     // carries a unique user-customized vendor_regex and note!
@@ -1794,7 +1780,7 @@ fn v031_n2_n3_single_note_preserved_verbatim_whole_note_dedup_and_regex_overflow
             passive_node_ids: Vec::new(),
         };
 
-    let mut v030 = CompanionSession::new(PlayerSlot::David);
+    let mut v030 = CompanionSession::new();
 
     let verbatim_single_note = "  Keep leading spaces\n\nRepeat line\nRepeat line\n\nTail line  ";
     let dup_whole_note = "Alpha block\n\nAlpha block\nKeep spacing";

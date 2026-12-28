@@ -18,10 +18,10 @@ use eframe::egui::{
     StrokeKind, TextureHandle, Ui, pos2, vec2,
 };
 use nem_poe2_core::{
-    BuildPack, EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation,
-    GearEvaluationSummary, GearSlotPriority, ItemRarity, LevelBracket, SessionEvent,
+    EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation, GearEvaluationSummary,
+    GearSlotPriority, ItemRarity, LevelBracket, NeverSinkStrictness, SessionEvent,
     SlotUpgradeGrade, WeaponSet, aggregate_equipped_totals_for_weapon_set, normalize_stat_phrase,
-    resolve_display_act, resolve_trade2_stat_id,
+    resolve_trade2_stat_id,
 };
 
 use crate::app::CompanionApp;
@@ -59,7 +59,6 @@ const ACCENT_ORANGE: Color32 = Color32::from_rgb(0xFF, 0x6A, 0x00);
 const ACCENT_ORANGE_DARK_TXT: Color32 = Color32::from_rgb(0x08, 0x0C, 0x14);
 const ACCENT_CYAN: Color32 = Color32::from_rgb(0x1C, 0xC8, 0xEE);
 const ACCENT_CYAN_TXT: Color32 = Color32::from_rgb(0x7D, 0xE6, 0xFC);
-const ACCENT_CYAN_PILL_TXT: Color32 = Color32::from_rgb(0x7D, 0xD3, 0xFC);
 const ACCENT_GREEN_TXT: Color32 = Color32::from_rgb(0x86, 0xEF, 0xAC);
 
 const RES_FIRE: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
@@ -237,24 +236,17 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui
     let mut do_trade_unique: Option<String> = None;
     let mut select_slot_req: Option<EquippedSlot> = None;
     let mut switch_weapon_set_req: Option<WeaponSet> = None;
+    let mut select_ns_strictness_req: Option<NeverSinkStrictness> = None;
+    let mut deploy_neversink_req = false;
 
     let raw_avail_w = ui.available_width().floor();
     let avail_w = (raw_avail_w - if raw_avail_w < 1100.0 { 12.0 } else { 0.0 }).max(240.0);
     ui.set_max_width(avail_w);
 
     // -----------------------------------------------------------------------
-    // 1. COMPACT 1-ROW TELEMETRY STRIP (54px tall, Section 1 of Spec)
+    // 1. COMPACT 1-ROW TELEMETRY STRIP (C5: Plain-English Resistances + Stat Chips)
     // -----------------------------------------------------------------------
-    render_telemetry_strip(
-        app,
-        ui,
-        avail_w,
-        &active_build,
-        &bracket,
-        &totals,
-        active_weapon_set,
-        &mut do_paste_clipboard,
-    );
+    render_telemetry_strip(ui, avail_w, &totals, &mut do_paste_clipboard);
 
     // -----------------------------------------------------------------------
     // 2. MAIN 2-COLUMN WORKSPACE (Left 656px Paper Doll | Right Slot Inspector)
@@ -385,6 +377,8 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui
                     &mut do_trade_slot,
                     &mut do_copy_trade_url,
                     &mut do_trade_unique,
+                    &mut select_ns_strictness_req,
+                    &mut deploy_neversink_req,
                 );
             },
         );
@@ -454,43 +448,26 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui
     } else if let Some(uniq) = do_trade_unique {
         app.launch_trade2_unique_search(&uniq);
     }
+    if let Some(strictness) = select_ns_strictness_req {
+        app.select_neversink_strictness(strictness);
+    }
+    if deploy_neversink_req {
+        app.deploy_neversink_filter_now(ctx);
+    }
 }
 
 // ---------------------------------------------------------------------------
-// 1. Compact 1-Row Telemetry Strip (54px tall)
+// 1. Compact 1-Row Telemetry Strip (C5: FIRE / COLD / LIGHTNING / CHAOS + Plain-English Chips)
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn render_telemetry_strip(
-    app: &CompanionApp,
     ui: &mut Ui,
     avail_w: f32,
-    active_build: &BuildPack,
-    bracket: &LevelBracket,
     totals: &EquippedGearTotals,
-    active_weapon_set: WeaponSet,
     do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
 ) {
-    let compact = avail_w < 1120.0;
-    let res_bar_w = if compact { 46.0 } else { 88.0 };
-    let char_name = app
-        .session
-        .local_status
-        .character_name
-        .as_deref()
-        .or(active_build.character_name.as_deref())
-        .unwrap_or_else(|| app.session.effective_local_name());
-    let (display_act, _) = resolve_display_act(&app.session.local_status, bracket);
-    let zone_text = app
-        .session
-        .local_status
-        .friendly_zone
-        .as_deref()
-        .unwrap_or(bracket.act_hint.as_str());
-    let subline = format!(
-        "Act {} · {} · Lv {}",
-        display_act, zone_text, app.session.local_status.level
-    );
+    let compact = avail_w < 1100.0;
+    let res_bar_w = if compact { 68.0 } else { 96.0 };
 
     let full_stats_tooltip = format!(
         "STR {} · DEX {} · INT {} · SPIRIT {}\nArmour {} · Evasion {} · Energy Shield {}",
@@ -512,65 +489,27 @@ fn render_telemetry_strip(
             let inner_w = (avail_w - 30.0).max(200.0);
             ui.set_width(inner_w);
             ui.set_max_width(inner_w);
-            ui.set_min_height(36.0);
+            ui.set_min_height(32.0);
 
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = if compact { 6.0 } else { 14.0 };
+                ui.spacing_mut().item_spacing.x = if compact { 8.0 } else { 14.0 };
 
-                // Left: Character + Spec Pill + Act/Zone/Lv subline.
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = if compact { 5.0 } else { 7.0 };
-                        ui.label(
-                            RichText::new(truncate_chars(char_name, if compact { 10 } else { 18 }))
-                                .strong()
-                                .size(if compact { 12.0 } else { 13.0 })
-                                .color(TXT_PRIMARY),
-                        );
-                        Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 30))
-                            .stroke(Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 102),
-                            ))
-                            .corner_radius(CornerRadius::same(4))
-                            .inner_margin(Margin::symmetric(if compact { 5 } else { 7 }, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(truncate_chars(
-                                        &active_build.name,
-                                        if compact { 14 } else { 26 },
-                                    ))
-                                    .strong()
-                                    .size(if compact { 10.0 } else { 11.0 })
-                                    .color(ACCENT_CYAN_PILL_TXT),
-                                );
-                            });
-                    });
-                    ui.label(
-                        RichText::new(truncate_chars(&subline, if compact { 24 } else { 42 }))
-                            .size(if compact { 10.0 } else { 11.0 })
-                            .color(TXT_MUTED),
-                    );
-                });
-
-                // Middle-left: 4 Mini Resistance Progress Bars.
+                // Left: 4 Mini Resistance Progress Bars (plain-English LIGHTNING label!).
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = if compact { 5.0 } else { 11.0 };
+                    ui.spacing_mut().item_spacing.x = if compact { 8.0 } else { 12.0 };
                     render_mini_res_bar(ui, res_bar_w, "FIRE", totals.fire_res, RES_FIRE);
                     render_mini_res_bar(ui, res_bar_w, "COLD", totals.cold_res, RES_COLD);
-                    render_mini_res_bar(ui, res_bar_w, "LIGHT", totals.lightning_res, RES_LIGHT);
+                    render_mini_res_bar(ui, res_bar_w, "LIGHTNING", totals.lightning_res, RES_LIGHT);
                     render_mini_res_bar(ui, res_bar_w, "CHAOS", totals.chaos_res, RES_CHAOS);
                 });
 
                 // Right-aligned: Stat Chips + Paste Item (Ctrl+V) cyan button.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = if compact { 5.0 } else { 8.0 };
+                    ui.spacing_mut().item_spacing.x = if compact { 6.0 } else { 8.0 };
 
                     let paste_btn = egui::Button::new(
                         RichText::new(if compact {
-                            "Paste"
+                            "Paste (Ctrl+V)"
                         } else {
                             "Paste Item (Ctrl+V)"
                         })
@@ -580,7 +519,7 @@ fn render_telemetry_strip(
                     )
                     .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
                     .stroke(Stroke::new(1.0, ACCENT_CYAN))
-                    .corner_radius(CornerRadius::same(5))
+                    .corner_radius(CornerRadius::same(6))
                     .min_size(vec2(0.0, 28.0));
                     if ui
                         .add(paste_btn)
@@ -593,36 +532,28 @@ fn render_telemetry_strip(
                         *do_paste_clipboard = Some(None);
                     }
 
-                    // Stat chips (rendered right-to-left so visual order is EQUIPPED · LIFE · WPN DPS).
-                    let dps_label = if compact {
-                        format!("DPS({})", active_weapon_set.label())
-                    } else {
-                        format!("WPN DPS ({})", active_weapon_set.label())
-                    };
                     render_telemetry_chip(
                         ui,
-                        &dps_label,
+                        "WEAPON DPS",
                         &totals.weapon_total_dps.to_string(),
                         ACCENT_ORANGE,
                         &full_stats_tooltip,
                     );
-                    if !compact {
-                        let life_str = if totals.max_life >= 0 {
-                            format!("+{}", totals.max_life)
-                        } else {
-                            totals.max_life.to_string()
-                        };
-                        render_telemetry_chip(
-                            ui,
-                            "LIFE",
-                            &life_str,
-                            ACCENT_GREEN_TXT,
-                            &full_stats_tooltip,
-                        );
-                    }
+                    let life_str = if totals.max_life >= 0 {
+                        format!("+{}", totals.max_life)
+                    } else {
+                        totals.max_life.to_string()
+                    };
                     render_telemetry_chip(
                         ui,
-                        if compact { "EQ" } else { "EQUIPPED" },
+                        "LIFE",
+                        &life_str,
+                        ACCENT_GREEN_TXT,
+                        &full_stats_tooltip,
+                    );
+                    render_telemetry_chip(
+                        ui,
+                        "EQUIPPED",
                         &format!("{}/15", totals.equipped_count),
                         TXT_PRIMARY,
                         &full_stats_tooltip,
@@ -744,7 +675,7 @@ fn render_doll_panel_header(ui: &mut Ui, width: f32, active_weapon_set: WeaponSe
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.label(
-                RichText::new("POE 2 PAPER DOLL")
+                RichText::new("YOUR GEAR")
                     .strong()
                     .size(11.5)
                     .color(ACCENT_ORANGE),
@@ -768,9 +699,9 @@ fn render_doll_panel_header(ui: &mut Ui, width: f32, active_weapon_set: WeaponSe
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let hint = if width >= 560.0 {
-                    "Click any slot to inspect · Ctrl+V auto-routes"
+                    "Click any slot to inspect · Ctrl+V places item automatically"
                 } else {
-                    "Click slot · Ctrl+V auto-routes"
+                    "Click slot · Ctrl+V places item"
                 };
                 ui.label(RichText::new(hint).size(11.0).color(TXT_DIM));
             });
@@ -1175,6 +1106,8 @@ fn render_selected_slot_inspector(
     do_trade_slot: &mut Option<EquippedSlot>,
     do_copy_trade_url: &mut Option<EquippedSlot>,
     do_trade_unique: &mut Option<String>,
+    select_ns_strictness_req: &mut Option<NeverSinkStrictness>,
+    deploy_neversink_req: &mut bool,
 ) {
     let slot = app.selected_paper_doll_slot;
     let equipped = equipped_map.get(&slot);
@@ -1289,17 +1222,17 @@ fn render_selected_slot_inspector(
                 });
             });
 
-            // Inspector Body (padding 16x10, spacing 9px so #1-#3 priorities fit above fold at 1280x820).
+            // Inspector Body (compact vertical rhythm so Hero + Item + Priorities + Next Slot + NeverSink all fit above fold at 1280x820).
             Frame::new()
                 .fill(Color32::TRANSPARENT)
-                .inner_margin(Margin::symmetric(16, 10))
+                .inner_margin(Margin::symmetric(14, 7))
                 .show(ui, |ui| {
-                    let body_w = (panel_w - 32.0).max(200.0);
+                    let body_w = (panel_w - 28.0).max(200.0);
                     ui.set_width(body_w);
                     ui.set_max_width(body_w);
-                    ui.spacing_mut().item_spacing.y = 9.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
 
-                    // 1. Slot Hero: 48x48 icon box + 18px Bold title + Recommended Base + Set I/II toggle.
+                    // 1. Slot Hero: 48x48 icon box + 17px Bold title + ✓ N/M Matched pill + Recommended.
                     let rec_base_text = priority
                         .and_then(|gp| gp.recommended_base.as_deref())
                         .or_else(|| equipped.map(|i| i.base_type.as_str()))
@@ -1311,40 +1244,70 @@ fn render_selected_slot_inspector(
                             }
                             _ => "Best available leveling base",
                         });
+                    let total_prios = priority
+                        .map(|gp| gp.ranked_stats.iter().take(3).count())
+                        .unwrap_or(0);
+                    let matched_prios = priority
+                        .map(|gp| {
+                            gp.ranked_stats
+                                .iter()
+                                .take(3)
+                                .filter(|s| {
+                                    eval.is_some_and(|e| e.matched_stats.iter().any(|m| m == *s))
+                                })
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    let all_matched =
+                        equipped.is_some() && total_prios > 0 && matched_prios == total_prios;
+                    let next_open_slot = EquippedSlot::visible_for_weapon_set(active_weapon_set)
+                        .into_iter()
+                        .find(|s| *s != slot && !equipped_map.contains_key(s));
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
 
-                        // Hero embedded PNG icon box.
-                        let box_sz = 48.0;
+                        let box_sz = 38.0;
                         let (icon_box, _) =
                             ui.allocate_exact_size(vec2(box_sz, box_sz), Sense::hover());
                         let p = ui.painter();
-                        p.rect_filled(icon_box, CornerRadius::same(8), CHARM_FRAME_BG);
+                        p.rect_filled(icon_box, CornerRadius::same(7), CHARM_FRAME_BG);
                         p.rect_stroke(
                             icon_box,
-                            CornerRadius::same(8),
+                            CornerRadius::same(7),
                             Stroke::new(1.0, Color32::from_rgb(0x3D, 0x53, 0x7B)),
                             StrokeKind::Inside,
                         );
                         if let Some(tex) = icon_tex {
-                            let fit = fit_aspect_rect(icon_box.shrink(5.0), tex.resolution_vec2());
+                            let fit = fit_aspect_rect(icon_box.shrink(4.0), tex.resolution_vec2());
                             let uv = slot_icon_uv(slot, icon_key);
                             p.image(tex.id(), fit, uv, Color32::WHITE);
                         }
 
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(
-                                RichText::new(slot.display_name())
-                                    .strong()
-                                    .size(18.0)
-                                    .color(TXT_PRIMARY),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.label(
+                                    RichText::new(slot.display_name())
+                                        .strong()
+                                        .size(15.5)
+                                        .color(TXT_PRIMARY),
+                                );
+                                if all_matched {
+                                    status_pill(
+                                        ui,
+                                        &format!("✓ {matched_prios}/{total_prios} Matched"),
+                                        ACCENT_GREEN_TXT,
+                                        Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 36),
+                                        Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 108),
+                                    );
+                                }
+                            });
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.label(
-                                    RichText::new("Recommended Base:")
+                                    RichText::new("Recommended:")
                                         .size(11.5)
                                         .color(TXT_MUTED),
                                 );
@@ -1381,23 +1344,36 @@ fn render_selected_slot_inspector(
                         }
                     });
 
-                    // 2. Primary CTA: Full-width 38px orange button (#FF6A00) with centered bold label.
+                    // 2. Primary CTA: Orange when upgrade needed; calm slate when slot is 3/3 Matched.
                     let cta_label = format!("Find Upgrade on Trade2 — {}", slot.display_name());
                     let cta_clicked = ui
                         .allocate_ui_with_layout(
-                            vec2(body_w, 38.0),
+                            vec2(body_w, 29.0),
                             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                             |ui| {
-                                let cta_btn = egui::Button::new(
-                                    RichText::new(cta_label)
-                                        .strong()
-                                        .size(13.5)
-                                        .color(ACCENT_ORANGE_DARK_TXT),
-                                )
-                                .fill(ACCENT_ORANGE)
-                                .stroke(Stroke::NONE)
-                                .corner_radius(CornerRadius::same(7))
-                                .min_size(vec2(body_w, 38.0));
+                                let cta_btn = if all_matched {
+                                    egui::Button::new(
+                                        RichText::new(cta_label)
+                                            .strong()
+                                            .size(12.0)
+                                            .color(TXT_PRIMARY),
+                                    )
+                                    .fill(PLATE_BG)
+                                    .stroke(Stroke::new(1.0, PANEL_BORDER_HI))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .min_size(vec2(body_w, 29.0))
+                                } else {
+                                    egui::Button::new(
+                                        RichText::new(cta_label)
+                                            .strong()
+                                            .size(12.5)
+                                            .color(ACCENT_ORANGE_DARK_TXT),
+                                    )
+                                    .fill(ACCENT_ORANGE)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(6))
+                                    .min_size(vec2(body_w, 29.0))
+                                };
                                 ui.add(cta_btn)
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(
@@ -1430,16 +1406,30 @@ fn render_selected_slot_inspector(
                         } else {
                             format!("Paste to {}", slot.short_label())
                         };
-                        let paste_slot_btn = egui::Button::new(
-                            RichText::new(paste_lbl)
-                                .strong()
-                                .size(if narrow_insp { 10.5 } else { 12.0 })
-                                .color(ACCENT_CYAN_TXT),
-                        )
-                        .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
-                        .stroke(Stroke::new(1.0, ACCENT_CYAN))
-                        .corner_radius(CornerRadius::same(5))
-                        .min_size(vec2(w1, 31.0));
+                        // V-N2: Neutralize Paste to <Slot> when the selected slot is already fully matched.
+                        let paste_slot_btn = if all_matched {
+                            egui::Button::new(
+                                RichText::new(paste_lbl)
+                                    .strong()
+                                    .size(if narrow_insp { 10.5 } else { 12.0 })
+                                    .color(TXT_PRIMARY),
+                            )
+                            .fill(PLATE_BG)
+                            .stroke(Stroke::new(1.0, PANEL_BORDER_HI))
+                            .corner_radius(CornerRadius::same(5))
+                            .min_size(vec2(w1, 26.0))
+                        } else {
+                            egui::Button::new(
+                                RichText::new(paste_lbl)
+                                    .strong()
+                                    .size(if narrow_insp { 10.5 } else { 12.0 })
+                                    .color(ACCENT_CYAN_TXT),
+                            )
+                            .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
+                            .stroke(Stroke::new(1.0, ACCENT_CYAN))
+                            .corner_radius(CornerRadius::same(5))
+                            .min_size(vec2(w1, 26.0))
+                        };
                         if ui
                             .add(paste_slot_btn)
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1475,7 +1465,7 @@ fn render_selected_slot_inspector(
                             },
                         ))
                         .corner_radius(CornerRadius::same(5))
-                        .min_size(vec2(w2, 31.0));
+                        .min_size(vec2(w2, 26.0));
                         if ui
                             .add(copy_btn)
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1495,7 +1485,7 @@ fn render_selected_slot_inspector(
                         .fill(Color32::TRANSPARENT)
                         .stroke(Stroke::new(1.0, PANEL_BORDER))
                         .corner_radius(CornerRadius::same(5))
-                        .min_size(vec2(w3, 31.0));
+                        .min_size(vec2(w3, 26.0));
                         let clear_resp = ui.add_enabled(clear_enabled, clear_btn);
                         if clear_enabled
                             && clear_resp
@@ -1527,7 +1517,7 @@ fn render_selected_slot_inspector(
                         .fill(WELL_BG)
                         .stroke(Stroke::new(1.0, META_WELL_BORDER))
                         .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(10, 6))
+                        .inner_margin(Margin::symmetric(9, 4))
                         .show(ui, |ui| {
                             ui.set_width((body_w - 22.0).max(120.0));
                             ui.add(
@@ -1611,8 +1601,60 @@ fn render_selected_slot_inspector(
                         render_flask_charm_tips_card(ui, body_w, slot);
                     }
 
-                    // 7. Compact Top Upgrades quick-jump strip (only when stale slots exist).
-                    if !gear_eval.top_upgrades.is_empty() {
+                    // 6b. Next Open Slot Quick-Jump Cue when current slot is fully matched (`C5`).
+                    if all_matched && let Some(next_slot) = next_open_slot {
+                        Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 26))
+                            .stroke(Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 118),
+                            ))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.set_width((body_w - 26.0).max(160.0));
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} is set! Next open slot: {}",
+                                            slot.display_name(),
+                                            next_slot.display_name()
+                                        ))
+                                        .strong()
+                                        .size(11.5)
+                                        .color(RARITY_UNIQUE_NAME),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let jump_btn = egui::Button::new(
+                                                RichText::new(format!(
+                                                    "Go to {} →",
+                                                    next_slot.display_name()
+                                                ))
+                                                .strong()
+                                                .size(11.0)
+                                                .color(ACCENT_ORANGE_DARK_TXT),
+                                            )
+                                            .fill(ACCENT_ORANGE)
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(5))
+                                            .min_size(vec2(0.0, 24.0));
+                                            if ui
+                                                .add(jump_btn)
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
+                                            {
+                                                *select_slot_req = Some(next_slot);
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                    }
+
+                    // 7. Compact Top Upgrades quick-jump strip (only when stale slots exist and Next Open Slot cue is not already shown).
+                    if !all_matched && !gear_eval.top_upgrades.is_empty() {
                         Frame::new()
                             .fill(WELL_BG)
                             .stroke(Stroke::new(1.0, RED))
@@ -1656,7 +1698,275 @@ fn render_selected_slot_inspector(
                                 });
                             });
                     }
+
+                    // 8. C6: Compact NeverSink Loot Filter Quick-Deploy Bar (pinned at bottom).
+                    render_neversink_quick_deploy_bar(
+                        app,
+                        ui,
+                        body_w,
+                        select_ns_strictness_req,
+                        deploy_neversink_req,
+                    );
                 });
+        });
+}
+
+fn render_neversink_quick_deploy_bar(
+    app: &CompanionApp,
+    ui: &mut Ui,
+    body_w: f32,
+    select_strictness_req: &mut Option<NeverSinkStrictness>,
+    deploy_req: &mut bool,
+) {
+    let selected = app.session.neversink_strictness;
+    let busy = app.neversink_deploying || app.updater.install_in_progress();
+    let reloaded_in_game = app.is_deployed_neversink_reloaded();
+
+    let (status_text, status_col) = if app.neversink_deploying {
+        ("Deploying...".to_string(), ACCENT_CYAN_TXT)
+    } else if let Some(dep) = &app.session.neversink_deployed {
+        if reloaded_in_game {
+            (
+                format!(
+                    "● Reloaded ({} v{})",
+                    dep.strictness.display_name(),
+                    dep.filter_version
+                ),
+                ACCENT_GREEN_TXT,
+            )
+        } else {
+            (
+                format!(
+                    "● Deployed ({} v{})",
+                    dep.strictness.display_name(),
+                    dep.filter_version
+                ),
+                ACCENT_CYAN_TXT,
+            )
+        }
+    } else {
+        (format!("● Ready ({})", selected.display_name()), TXT_MUTED)
+    };
+
+    Frame::new()
+        .fill(Color32::from_rgb(0x0D, 0x16, 0x24))
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 98),
+        ))
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            let cw = (body_w - 22.0).max(160.0);
+            ui.set_width(cw);
+            ui.set_max_width(cw);
+            ui.spacing_mut().item_spacing.y = 4.0;
+
+            // Row 1 (1-Row Quick-Deploy Bar): Label + 5 Strictness Pills + Deploy Filter button.
+            if cw >= 510.0 {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(
+                        RichText::new("NEVERSINK")
+                            .strong()
+                            .size(10.0)
+                            .color(ACCENT_CYAN),
+                    );
+                    ui.add_space(2.0);
+                    for tier in NeverSinkStrictness::ALL {
+                        let active = tier == selected;
+                        let pill = egui::Button::new(
+                            RichText::new(tier.display_name())
+                                .strong()
+                                .size(10.0)
+                                .color(if active {
+                                    Color32::from_rgb(0xA5, 0xF3, 0xFC)
+                                } else {
+                                    TXT_MUTED
+                                }),
+                        )
+                        .fill(if active {
+                            Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 46)
+                        } else {
+                            WELL_BG
+                        })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if active { ACCENT_CYAN } else { PANEL_BORDER },
+                        ))
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(vec2(0.0, 22.0));
+                        if ui
+                            .add_enabled(!busy, pill)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(format!(
+                                "Official NeverSink preset: {}",
+                                tier.filename()
+                            ))
+                            .clicked()
+                        {
+                            *select_strictness_req = Some(tier);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_label = if app.neversink_deploying {
+                            "Deploying..."
+                        } else {
+                            "Deploy Filter"
+                        };
+                        let deploy_btn = egui::Button::new(
+                            RichText::new(btn_label)
+                                .strong()
+                                .size(10.5)
+                                .color(if busy { TXT_DIM } else { ACCENT_CYAN_TXT }),
+                        )
+                        .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
+                        .stroke(Stroke::new(
+                            1.0,
+                            if busy { PANEL_BORDER } else { ACCENT_CYAN },
+                        ))
+                        .corner_radius(CornerRadius::same(5))
+                        .min_size(vec2(82.0, 22.0));
+                        if ui
+                            .add_enabled(!busy, deploy_btn)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(
+                                "Download & atomically deploy the official NeverSink PoE 2 preset into your PoE 2 Filter Folder (user-initiated, MIT)",
+                            )
+                            .clicked()
+                        {
+                            *deploy_req = true;
+                        }
+                    });
+                });
+            } else {
+                // Compact stacked fallback below 510px inspector width (e.g. 960x600).
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("NEVERSINK LOOT FILTER")
+                            .strong()
+                            .size(10.0)
+                            .color(ACCENT_CYAN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_label = if app.neversink_deploying {
+                            "Deploying..."
+                        } else {
+                            "Deploy Filter"
+                        };
+                        let deploy_btn = egui::Button::new(
+                            RichText::new(btn_label)
+                                .strong()
+                                .size(10.5)
+                                .color(if busy { TXT_DIM } else { ACCENT_CYAN_TXT }),
+                        )
+                        .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
+                        .stroke(Stroke::new(
+                            1.0,
+                            if busy { PANEL_BORDER } else { ACCENT_CYAN },
+                        ))
+                        .corner_radius(CornerRadius::same(5))
+                        .min_size(vec2(82.0, 22.0));
+                        if ui
+                            .add_enabled(!busy, deploy_btn)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            *deploy_req = true;
+                        }
+                    });
+                });
+                let pill_gap = 4.0;
+                let pill_w = ((cw - pill_gap * 4.0) / 5.0).floor().max(44.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pill_gap;
+                    for tier in NeverSinkStrictness::ALL {
+                        let active = tier == selected;
+                        let pill = egui::Button::new(
+                            RichText::new(tier.display_name())
+                                .strong()
+                                .size(9.5)
+                                .color(if active {
+                                    Color32::from_rgb(0xA5, 0xF3, 0xFC)
+                                } else {
+                                    TXT_MUTED
+                                }),
+                        )
+                        .fill(if active {
+                            Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 46)
+                        } else {
+                            WELL_BG
+                        })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if active { ACCENT_CYAN } else { PANEL_BORDER },
+                        ))
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(vec2(pill_w, 22.0));
+                        if ui
+                            .add_enabled(!busy, pill)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            *select_strictness_req = Some(tier);
+                        }
+                    }
+                });
+            }
+
+            // Row 2: Live status + NeverSink MIT Attribution & clickable official links (plus optional error).
+            if let Some(err) = &app.neversink_last_error {
+                ui.add(egui::Label::new(RichText::new(err).size(10.0).color(RED)).wrap());
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new(truncate_chars(&status_text, 38))
+                        .size(10.0)
+                        .color(status_col),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new("FilterBlade.xyz")
+                                    .size(10.0)
+                                    .color(ACCENT_CYAN_TXT)
+                                    .underline(),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(nem_poe2_core::FILTERBLADE_POE2_URL)
+                        .clicked()
+                    {
+                        crate::updater::open_filterblade_url();
+                    }
+                    ui.label(RichText::new("·").size(10.0).color(TXT_DIM));
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new("NeverSink (MIT)")
+                                    .size(10.0)
+                                    .color(ACCENT_CYAN_TXT)
+                                    .underline(),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(nem_poe2_core::NEVERSINK_REPO_URL)
+                        .clicked()
+                    {
+                        crate::updater::open_neversink_repo_url();
+                    }
+                    ui.label(
+                        RichText::new("Official preset:")
+                            .size(10.0)
+                            .color(TXT_DIM),
+                    );
+                });
+            });
         });
 }
 
@@ -1805,9 +2115,9 @@ fn render_equipped_item_card(
                     sw: 0,
                     se: 0,
                 })
-                .inner_margin(Margin::symmetric(13, 7))
+                .inner_margin(Margin::symmetric(11, 5))
                 .show(ui, |ui| {
-                    ui.set_width((cw - 26.0).max(120.0));
+                    ui.set_width((cw - 22.0).max(120.0));
                     let name_max_chars = if cw < 420.0 { 22 } else { 34 };
                     let base_max_chars = if cw < 420.0 { 26 } else { 38 };
                     let display_name = truncate_chars(&item.item_name, name_max_chars);
@@ -1853,34 +2163,34 @@ fn render_equipped_item_card(
                     });
                 });
 
-            // Mod list with green `✓` priority matches.
+            // Mod list with green `✓` priority matches (capped cleanly at 4 visible lines so NeverSink fits above fold at 1280x820).
             Frame::new()
                 .fill(Color32::TRANSPARENT)
-                .inner_margin(Margin::symmetric(13, 8))
+                .inner_margin(Margin::symmetric(11, 5))
                 .show(ui, |ui| {
-                    ui.set_width((cw - 26.0).max(120.0));
-                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.set_width((cw - 22.0).max(120.0));
+                    ui.spacing_mut().item_spacing.y = 2.0;
 
                     if item.mods.is_empty() {
                         ui.label(
                             RichText::new(format!("{} ({})", item.base_type, item.item_class))
-                                .size(11.5)
+                                .size(11.0)
                                 .color(TXT_MUTED),
                         );
                     } else {
-                        for m in item.mods.iter().take(6) {
+                        for m in item.mods.iter().take(4) {
                             let is_hit = mod_matches_any_priority(m, priority);
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.spacing_mut().item_spacing.x = 5.0;
                                 ui.label(
                                     RichText::new(if is_hit { "✓" } else { "·" })
                                         .strong()
-                                        .size(12.0)
+                                        .size(11.0)
                                         .color(if is_hit { ACCENT_GREEN_TXT } else { TXT_DIM }),
                                 );
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(m).size(12.0).color(if is_hit {
+                                        RichText::new(m).size(11.0).color(if is_hit {
                                             ACCENT_GREEN_TXT
                                         } else {
                                             TXT_MOD
@@ -1890,11 +2200,11 @@ fn render_equipped_item_card(
                                 );
                             });
                         }
-                        if item.mods.len() > 6 {
+                        if item.mods.len() > 4 {
                             ui.label(
-                                RichText::new(format!("+{} more mod(s)", item.mods.len() - 6))
+                                RichText::new(format!("+{} more mod(s)", item.mods.len() - 4))
                                     .monospace()
-                                    .size(10.0)
+                                    .size(9.5)
                                     .color(TXT_DIM),
                             );
                         }
@@ -2021,19 +2331,19 @@ fn render_build_priorities_card(
     Frame::new()
         .fill(PLATE_BG)
         .stroke(Stroke::new(1.0, PANEL_BORDER))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(14, 9))
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(12, 6))
         .show(ui, |ui| {
-            let cw = (body_w - 30.0).max(140.0);
+            let cw = (body_w - 26.0).max(140.0);
             ui.set_width(cw);
             ui.set_max_width(cw);
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = 2.5;
 
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("BUILD STAT PRIORITIES (ACTIVE BRACKET)")
+                    RichText::new("BUILD STAT PRIORITIES")
                         .strong()
-                        .size(11.0)
+                        .size(10.5)
                         .color(ACCENT_ORANGE),
                 );
                 if let Some(base) = gp.recommended_base.as_deref() {
@@ -2041,18 +2351,19 @@ fn render_build_priorities_card(
                         ui.label(
                             RichText::new(truncate_chars(base, 26))
                                 .strong()
-                                .size(11.0)
+                                .size(10.5)
                                 .color(ACCENT_CYAN),
                         );
                     });
                 }
             });
 
-            for (idx, stat) in gp.ranked_stats.iter().take(4).enumerate() {
+            for (idx, stat) in gp.ranked_stats.iter().take(3).enumerate() {
                 let (sep_rect, _) = ui.allocate_exact_size(vec2(cw, 1.0), Sense::hover());
-                ui.painter().line_segment(
-                    [sep_rect.left_center(), sep_rect.right_center()],
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 14)),
+                ui.painter().rect_filled(
+                    sep_rect,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 14),
                 );
                 let rank_color = match idx {
                     0 => ACCENT_ORANGE,
@@ -2067,17 +2378,19 @@ fn render_build_priorities_card(
                         RichText::new(format!("#{}", idx + 1))
                             .monospace()
                             .strong()
-                            .size(11.5)
+                            .size(11.0)
                             .color(rank_color),
                     );
+                    let display_stat = nem_poe2_core::humanize_stat_priority_label(stat);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(truncate_chars(stat, 38))
-                                .size(12.0)
+                            RichText::new(truncate_chars(&display_stat, 38))
+                                .size(11.5)
                                 .color(TXT_PRIMARY),
                         )
                         .truncate(),
-                    );
+                    )
+                    .on_hover_text(stat);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if has_equipped_item {
                             if matched {

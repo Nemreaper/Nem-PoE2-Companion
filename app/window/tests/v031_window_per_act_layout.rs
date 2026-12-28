@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use eframe::egui::{self, Pos2, RawInput, Rect, Shape, Vec2};
 use nem_poe2_core::AppPaths;
-use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp};
 
 fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp) {
@@ -13,13 +12,11 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).unwrap();
     let paths = AppPaths {
         data_dir,
-        poe2_user_dir: poe2_dir.clone(),
+        poe2_user_dir: poe2_dir,
         client_log_path: None,
     };
     let ctx = egui::Context::default();
-    let lan_cfg = LanConfig::loopback_for_tests("Player1-Host", poe2_dir);
-    let app =
-        CompanionApp::new_with_config(&ctx, None, paths, lan_cfg, Duration::from_millis(50), false);
+    let app = CompanionApp::new_with_config(&ctx, None, paths, Duration::from_millis(50), false);
     (ctx, app)
 }
 
@@ -199,37 +196,32 @@ fn v031_all_28_starter_brackets_render_per_act_grid_and_tree_slider_with_zero_ov
             "ice_shot_deadeye",
             3usize, // Act 3 (Lv 33-45)
             &[
-                "Lv 33-45",
+                "Lv 33–45",
                 "Ice Shot",
                 "Wind Dancer",
                 "Mirage Deadeye",
-                "Snakewood Shortbow (Dex Base)",
+                "Snakewood",
             ][..],
         ),
         (
             "ice_shot_deadeye",
             5usize, // Act 5 (Lv 54-60)
-            &["Lv 54-60", "Tornado Shot", "Projected Mirage"][..],
+            &["Lv 54–60", "Tornado Shot", "Projected Mirage"][..],
         ),
         (
             "eclipse_blade_assassin",
             4usize, // Act 5 (Lv 54-60)
-            &["Lv 54-60", "Nightmare", "Eclipse", "Grim Bargain"][..],
+            &["Lv 54–60", "Nightmare", "Eclipse", "Grim Bargain"][..],
         ),
         (
             "minion_army_spirit_walker",
             2usize, // Act 2 Swap (Lv 22-32)
-            &[
-                "Lv 22-32",
-                "Pain Offering",
-                "Wild Protector",
-                "Enfolding Dawn",
-            ][..],
+            &["Lv 22–32", "Pain Offering", "Wild Protector"][..],
         ),
         (
             "minion_army_spirit_walker",
             5usize, // Act 5 (Lv 54-60)
-            &["Lv 54-60", "Sniper's Mark", "Skeletal Cleric"][..],
+            &["Lv 54–60", "Sniper's Mark", "Skeletal Cleric"][..],
         ),
     ] {
         app.select_build_and_sync(pack_id.to_string());

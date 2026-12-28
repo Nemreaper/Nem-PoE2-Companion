@@ -1,16 +1,14 @@
-use std::fs;
 use std::time::Instant;
 
 use nem_poe2_core::{
-    ActSource, BonusSyncDelta, CompanionSession, LanDeltaPayload, LogEvent, MAX_GEAR_PASTE_BYTES,
-    PlayerSlot, PlayerStatus, SessionEffect, SessionEvent, bundled_build_pack_by_id,
-    infer_live_act, load_session, parse_poe2_clipboard_items, resolve_display_act,
-    save_session_atomic,
+    ActSource, CompanionSession, LogEvent, MAX_GEAR_PASTE_BYTES, PlayerStatus, SessionEffect,
+    SessionEvent, bundled_build_pack_by_id, infer_live_act, load_session,
+    parse_poe2_clipboard_items, resolve_display_act, save_session_atomic,
 };
 
 #[test]
 fn per_build_bonuses_are_isolated_and_preserved_across_roundtrip_and_preset_refresh() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     // Switch to ice_shot_deadeye and claim b5 (Act 2 Spires of Garukhan: +10% Lightning Res).
     session.apply(SessionEvent::SelectBuild {
@@ -74,99 +72,6 @@ fn per_build_bonuses_are_isolated_and_preserved_across_roundtrip_and_preset_refr
 }
 
 #[test]
-fn legacy_v023_state_json_migrates_bonus_claims_cleanly_without_duplicating_sibling_builds() {
-    // Construct a legacy v0.2.3 session with bonus_claims for both player slots,
-    // stripping v0.2.4 fields (`bonuses_by_build`, `bonuses_migrated_v024`).
-    let mut legacy = CompanionSession::new(PlayerSlot::David);
-    legacy.apply(SessionEvent::SelectBuild {
-        build_id: "ice_shot_deadeye".to_string(),
-    });
-    legacy.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b1".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: true,
-        now_ms: 1000,
-    });
-    legacy.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b5".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: true,
-        now_ms: 1001,
-    });
-    legacy.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b2".to_string(),
-        player_slot: PlayerSlot::Dj,
-        claimed: true,
-        now_ms: 1002,
-    });
-    // Claimed then unclaimed bonus must NOT migrate as claimed.
-    legacy.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b3".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: true,
-        now_ms: 1003,
-    });
-    legacy.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b3".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: false,
-        now_ms: 1004,
-    });
-
-    let mut raw_val = serde_json::to_value(&legacy).expect("to_value");
-    let obj = raw_val.as_object_mut().expect("object");
-    obj.remove("bonuses_by_build");
-    obj.remove("bonuses_migrated_v024");
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    fs::write(
-        temp.path().join("state.json"),
-        serde_json::to_vec_pretty(&raw_val).expect("serialize"),
-    )
-    .expect("write legacy state.json");
-
-    let mut loaded = load_session(temp.path())
-        .expect("load legacy state.json")
-        .expect("session present");
-
-    assert!(loaded.bonuses_migrated_v024);
-    // Player 1's active build (`ice_shot_deadeye`) gets slot 1's claimed bonuses.
-    assert!(loaded.is_build_bonus_claimed("ice_shot_deadeye", "b1"));
-    assert!(loaded.is_build_bonus_claimed("ice_shot_deadeye", "b5"));
-    assert!(!loaded.is_build_bonus_claimed("ice_shot_deadeye", "b3"));
-    assert_eq!(loaded.active_build_claimed_bonus_count(), 2);
-
-    // Sibling slot-1 build (`eclipse_blade_assassin`) MUST NOT receive duplicated progress.
-    assert!(!loaded.is_build_bonus_claimed("eclipse_blade_assassin", "b1"));
-    assert!(!loaded.is_build_bonus_claimed("eclipse_blade_assassin", "b5"));
-
-    // Partner's matching build (`minion_army_spirit_walker`) receives slot 2's claimed bonuses.
-    assert!(loaded.is_build_bonus_claimed("minion_army_spirit_walker", "b2"));
-    assert!(!loaded.is_build_bonus_claimed("minion_army_spirit_walker", "b1"));
-
-    // Unchecking all bonuses on ice_shot_deadeye and reloading must NOT re-trigger migration.
-    loaded.apply(SessionEvent::ToggleBuildBonus {
-        build_id: "ice_shot_deadeye".to_string(),
-        bonus_id: "b1".to_string(),
-        claimed: false,
-        now_ms: 2000,
-    });
-    loaded.apply(SessionEvent::ToggleBuildBonus {
-        build_id: "ice_shot_deadeye".to_string(),
-        bonus_id: "b5".to_string(),
-        claimed: false,
-        now_ms: 2001,
-    });
-    save_session_atomic(temp.path(), &loaded).expect("save migrated");
-
-    let reloaded = load_session(temp.path())
-        .expect("reload migrated")
-        .expect("session present");
-    assert_eq!(reloaded.active_build_claimed_bonus_count(), 0);
-    assert!(reloaded.is_build_bonus_claimed("minion_army_spirit_walker", "b2"));
-}
-
-#[test]
 fn f1_gear_paste_rejects_oversized_clipboard_inputs_including_multibyte_utf8() {
     // 1. ASCII payload just over 64 KB.
     let oversized_ascii = "Item Class: Bows\n".repeat((MAX_GEAR_PASTE_BYTES / 17) + 4);
@@ -198,7 +103,7 @@ fn f1_gear_paste_rejects_oversized_clipboard_inputs_including_multibyte_utf8() {
     assert!(res_utf8.errors[0].contains("too large"));
 
     // 3. Session reducer does not mutate equipped_gear or emit PersistSnapshot on oversized paste.
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     let (outcome, effects) = session.apply_paste_equipped_gear(&oversized_utf8, None, 1_000);
     assert!(outcome.equipped_slots.is_empty());
     assert_eq!(outcome.errors.len(), 1);
@@ -211,7 +116,7 @@ fn f3_entering_endgame_map_or_hideout_clears_stale_campaign_live_zone() {
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").expect("deadeye pack");
     let endgame_bracket = deadeye.brackets.last().expect("last bracket");
 
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -243,7 +148,7 @@ fn f3_entering_endgame_map_or_hideout_clears_stale_campaign_live_zone() {
 
     // Step 3: Even if a caller manually has both non-campaign zone_id and stale friendly_zone,
     // infer_live_act must prioritize zone_id and return None.
-    let mut stale_status = PlayerStatus::new(PlayerSlot::David);
+    let mut stale_status = PlayerStatus::new();
     stale_status.zone_id = Some("Map_SwampTower".to_string());
     stale_status.friendly_zone = Some("The Ardura Caravan".to_string());
     assert_eq!(infer_live_act(&stale_status), None);
@@ -270,70 +175,6 @@ fn f3_entering_endgame_map_or_hideout_clears_stale_campaign_live_zone() {
     assert_eq!(
         resolve_display_act(&session.local_status, endgame_bracket).1,
         ActSource::BracketFallback
-    );
-}
-
-#[test]
-fn f2_switching_builds_diffs_and_broadcasts_lan_bonus_deltas_to_partner_session() {
-    let mut p1 = CompanionSession::new(PlayerSlot::David);
-    let mut p2 = CompanionSession::new(PlayerSlot::Dj);
-
-    let forward_bonus_deltas =
-        |effects: Vec<SessionEffect>, peer: &mut CompanionSession| -> usize {
-            let mut count = 0usize;
-            for fx in effects {
-                if let SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(delta)) = fx {
-                    peer.apply(SessionEvent::ApplyRemoteBonusDelta(delta));
-                    count += 1;
-                }
-            }
-            count
-        };
-
-    // Player 1 selects ice_shot_deadeye and checks b5 (Act 2 Spires of Garukhan).
-    let fx_sel_deadeye = p1.apply(SessionEvent::SelectBuild {
-        build_id: "ice_shot_deadeye".to_string(),
-    });
-    forward_bonus_deltas(fx_sel_deadeye, &mut p2);
-
-    let fx_claim_b5 = p1.apply(SessionEvent::ToggleBuildBonus {
-        build_id: "ice_shot_deadeye".to_string(),
-        bonus_id: "b5".to_string(),
-        claimed: true,
-        now_ms: 10_000,
-    });
-    assert_eq!(forward_bonus_deltas(fx_claim_b5, &mut p2), 1);
-    assert!(p2.is_bonus_claimed("b5", PlayerSlot::David));
-
-    // Player 1 switches to eclipse_blade_assassin (where b5 is NOT claimed):
-    // handle_select_build MUST emit a Bonus delta clearing b5 for slot 1 on LAN!
-    let fx_sel_assassin = p1.apply(SessionEvent::SelectBuild {
-        build_id: "eclipse_blade_assassin".to_string(),
-    });
-    let cleared_deltas = forward_bonus_deltas(fx_sel_assassin, &mut p2);
-    assert_eq!(
-        cleared_deltas, 1,
-        "switching to eclipse_blade_assassin must broadcast 1 LAN delta clearing b5"
-    );
-    assert!(
-        !p2.is_bonus_claimed("b5", PlayerSlot::David),
-        "partner session must see slot 1 b5 unchecked after build switch"
-    );
-    assert!(!p1.is_bonus_claimed("b5", PlayerSlot::David));
-
-    // Player 1 switches back to ice_shot_deadeye (where b5 IS claimed):
-    // handle_select_build MUST emit a Bonus delta restoring b5 = true for slot 1 on LAN!
-    let fx_back_deadeye = p1.apply(SessionEvent::SelectBuild {
-        build_id: "ice_shot_deadeye".to_string(),
-    });
-    let restored_deltas = forward_bonus_deltas(fx_back_deadeye, &mut p2);
-    assert_eq!(
-        restored_deltas, 1,
-        "switching back to ice_shot_deadeye must broadcast 1 LAN delta restoring b5"
-    );
-    assert!(
-        p2.is_bonus_claimed("b5", PlayerSlot::David),
-        "partner session must see slot 1 b5 checked again after switching back"
     );
 }
 
@@ -414,39 +255,8 @@ Item Level: 26\n\
 }
 
 #[test]
-fn f4_incoming_partner_lan_bonus_deltas_do_not_corrupt_local_bonuses_by_build() {
-    let mut p1 = CompanionSession::new(PlayerSlot::David);
-    p1.apply(SessionEvent::SelectBuild {
-        build_id: "eclipse_blade_assassin".to_string(),
-    });
-    assert_eq!(p1.active_build_claimed_bonus_count(), 0);
-
-    // Incoming partner bonus deltas arrive over LAN.
-    for (seq, bid) in [(1, "b1"), (2, "b5")] {
-        p1.apply(SessionEvent::ApplyRemoteBonusDelta(BonusSyncDelta {
-            bonus_id: bid.to_string(),
-            player_slot: PlayerSlot::Dj,
-            claimed: true,
-            updated_at_ms: 50_000 + seq,
-            seq,
-            writer_id: "partner".to_string(),
-        }));
-    }
-
-    // Partner's slot claims mirror cleanly for read-only badge display.
-    assert!(p1.is_bonus_claimed("b1", PlayerSlot::Dj));
-    assert!(p1.is_bonus_claimed("b5", PlayerSlot::Dj));
-
-    // Local active build's per-build bonuses remain 100% untouched.
-    assert_eq!(p1.active_build_claimed_bonus_count(), 0);
-    assert!(!p1.is_active_build_bonus_claimed("b1"));
-    assert!(!p1.is_active_build_bonus_claimed("b5"));
-    assert!(p1.bonuses_by_build.is_empty());
-}
-
-#[test]
 fn f4_zone_bonus_prompt_respects_active_build_not_sibling_build() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
 
     // Claim b2 (Freythorn, G1_12) on ice_shot_deadeye.
     session.apply(SessionEvent::SelectBuild {

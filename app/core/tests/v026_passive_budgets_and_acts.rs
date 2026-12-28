@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use nem_poe2_core::{
-    BuildImportInput, CompanionSession, EquippedSlot, LevelBracket, PlayerSlot, SessionEvent,
+    BuildImportInput, CompanionSession, EquippedSlot, LevelBracket, SessionEvent,
     bundled_build_pack_by_id, bundled_build_packs, import_build, infer_act_from_bracket,
     load_embedded_tree, load_session, ordered_cumulative_step_nodes, pack_ascendancy,
     pack_base_class, realistic_campaign_ascendancy_budget, realistic_campaign_main_passive_budget,
@@ -326,7 +325,7 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
 
 #[test]
 fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
-    let mut legacy = CompanionSession::new(PlayerSlot::David);
+    let mut legacy = CompanionSession::new();
     legacy.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -347,9 +346,6 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
         skill_id: 56651,
         taken: true,
     });
-    legacy.apply(SessionEvent::SetBaseFilterPath(Some(PathBuf::from(
-        r"C:\Filters\NeverSink_Strict.filter",
-    ))));
     legacy.apply(SessionEvent::PasteEquippedGear {
         raw_text: "Item Class: Bows\nRarity: Rare\nFrost String\nDualstring Bow\n--------\nRequires: Level 28\n--------\nAdds 20 to 40 Cold Damage\n".to_string(),
         target_slot: None,
@@ -427,10 +423,6 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
             .contains(&56651)
     );
     assert!(upgraded.has_manual_passive_overrides("ice_shot_deadeye"));
-    assert_eq!(
-        upgraded.base_filter_path,
-        Some(PathBuf::from(r"C:\Filters\NeverSink_Strict.filter"))
-    );
     assert!(
         upgraded
             .equipped_gear

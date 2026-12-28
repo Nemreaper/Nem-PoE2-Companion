@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2, pos2, vec2};
 use nem_poe2_core::{AppPaths, WorldRect};
-use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp, parse_cli_args};
 use nem_poe2_window::tree_canvas::{MAX_TREE_ZOOM, MIN_TREE_ZOOM, TreeViewport};
 
@@ -16,14 +15,12 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
     fs::write(&log_path, "").expect("create Client.txt");
 
-    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestV02", poe2_dir);
+    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir);
     let ctx = egui::Context::default();
     let app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir),
         paths,
-        lan_cfg,
         Duration::from_millis(20),
         false,
     );
@@ -117,13 +114,13 @@ fn cli_flag_parser_extracts_tab_build_step_size_data_dir_and_version() {
         ("tree", AppTab::PassiveTree),
         ("gear", AppTab::GearAndTrade),
         ("doll", AppTab::GearAndTrade),
-        ("bonuses", AppTab::CampaignBonuses),
-        ("filter", AppTab::CoOpLootFilter),
-        ("settings", AppTab::CoOpSettings),
     ] {
         let p = parse_cli_args(["--tab", raw]);
         assert_eq!(p.initial_tab, Some(expected));
     }
+
+    assert!(parse_cli_args(["--drawer", "bonuses"]).open_bonus_drawer);
+    assert!(parse_cli_args(["--popover", "settings"]).open_settings_popover);
 
     let ver = parse_cli_args(["--version"]);
     assert!(ver.show_version);
@@ -137,9 +134,6 @@ fn ctrl_1_through_5_shortcuts_switch_tabs_and_suppress_when_modal_or_text_edit_f
     let key_cases = [
         (Key::Num2, AppTab::PassiveTree),
         (Key::Num3, AppTab::GearAndTrade),
-        (Key::Num4, AppTab::CampaignBonuses),
-        (Key::Num5, AppTab::CoOpLootFilter),
-        (Key::Num6, AppTab::CoOpSettings),
         (Key::Num1, AppTab::LevelingGuide),
     ];
 
@@ -184,8 +178,8 @@ fn ctrl_1_through_5_shortcuts_switch_tabs_and_suppress_when_modal_or_text_edit_f
     assert_eq!(app.active_tab, AppTab::LevelingGuide);
     app.import_modal_open = false;
 
-    app.lan_modal_open = true;
-    let lan_input = RawInput {
+    app.bonus_drawer_open = true;
+    let drawer_input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
         events: vec![Event::Key {
             key: Key::Num3,
@@ -196,12 +190,12 @@ fn ctrl_1_through_5_shortcuts_switch_tabs_and_suppress_when_modal_or_text_edit_f
         }],
         ..Default::default()
     };
-    let mut out = ctx.run_ui(lan_input, |ui| {
+    let mut out = ctx.run_ui(drawer_input, |ui| {
         assert!(!app.handle_tab_shortcuts(ui.ctx()));
     });
     out.textures_delta.clear();
     assert_eq!(app.active_tab, AppTab::LevelingGuide);
-    app.lan_modal_open = false;
+    app.bonus_drawer_open = false;
 
     // Suppressed while a TextEdit has keyboard focus.
     let mut text_buf = String::from("search");
@@ -483,16 +477,8 @@ fn f1_unread_channel_event_does_not_advance_persisted_watermark_until_poll_all_c
 
     let spawn_app = |dir: PathBuf| -> CompanionApp {
         let paths = AppPaths::with_roots(dir.clone(), Some(log_path.clone()), poe2_dir.clone());
-        let lan_cfg = LanConfig::loopback_for_tests("TestF1Watermark", poe2_dir.clone());
         let ctx = egui::Context::default();
-        CompanionApp::new_with_config(
-            &ctx,
-            Some(dir),
-            paths,
-            lan_cfg,
-            Duration::from_millis(10),
-            false,
-        )
+        CompanionApp::new_with_config(&ctx, Some(dir), paths, Duration::from_millis(10), false)
     };
 
     let mut app1 = spawn_app(data_dir.clone());

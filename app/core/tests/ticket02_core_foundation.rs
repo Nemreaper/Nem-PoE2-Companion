@@ -7,9 +7,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use nem_poe2_core::{
-    AppPaths, CompanionSession, LogEvent, LogTailer, MAX_SEED_TAIL_BYTES, PlayerSlot,
-    STATE_SCHEMA_VERSION, SessionEffect, SessionEvent, bundled_build_packs, detect_client_log_path,
-    load_session, parse_client_log_line, parse_steam_library_folders_vdf, save_session_atomic,
+    AppPaths, CompanionSession, LogEvent, LogTailer, MAX_SEED_TAIL_BYTES, STATE_SCHEMA_VERSION,
+    SessionEffect, SessionEvent, bundled_build_packs, detect_client_log_path, load_session,
+    parse_client_log_line, parse_steam_library_folders_vdf, save_session_atomic,
 };
 use tempfile::TempDir;
 
@@ -198,10 +198,8 @@ fn parser_blocks_spoofed_chat_lines_for_all_event_types() {
 
 #[test]
 fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggestion() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     assert_eq!(session.active_build_id, "eclipse_blade_assassin");
-    assert_eq!(session.local_player_slot.as_writer_id(), "david");
-    assert_eq!(PlayerSlot::Dj.as_writer_id(), "dj");
 
     // 3 bundled live Maxroll PoE 2 1.0 packs: 9 Assassin, 10 Spirit Walker, 9 Deadeye (28 total).
     let packs = bundled_build_packs();
@@ -307,14 +305,21 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
         level: 45,
     }));
 
-    // Partner leveling Huntress/Amazon in party must NOT overwrite Slot 1's level.
+    // Level-up for another class build (Amazon -> Spirit Walker pack) suggests a switch
+    // WITHOUT overwriting the active Assassin's level or bracket.
     let effects = session.apply(SessionEvent::Log(LogEvent::LevelUp {
-        character_name: "PartnerBolts".to_string(),
+        character_name: "AltAmazon".to_string(),
         class_name: "Amazon".to_string(),
         level: 15,
     }));
     assert_eq!(session.local_status.level, 16);
-    assert!(effects.is_empty());
+    assert!(effects.iter().any(|e| matches!(
+        e,
+        SessionEffect::SuggestBuildSwitch {
+            suggested_build_id,
+            ..
+        } if suggested_build_id == "minion_army_spirit_walker"
+    )));
 
     // Inline bracket edit updates vendor regex & notes and requests persistence.
     let edit_effects = session.apply(SessionEvent::UpdateBracket {
@@ -378,7 +383,7 @@ fn seed_from_tail_reads_only_trailing_256kib_and_applies_silently() {
     ));
 
     // Applying seeded events restores state WITHOUT emitting live alerts.
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     let effects = session.apply(SessionEvent::SeedLogEvents(seed_events));
     assert!(effects.is_empty());
     assert_eq!(session.local_status.zone_id.as_deref(), Some("G2_1"));
@@ -492,7 +497,7 @@ fn atomic_state_json_persistence_round_trips_inside_tempdir() {
 
     assert!(load_session(&paths.data_dir).unwrap().is_none());
 
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::Log(LogEvent::LevelUp {
         character_name: "NemBlade".to_string(),
         class_name: "Assassin".to_string(),

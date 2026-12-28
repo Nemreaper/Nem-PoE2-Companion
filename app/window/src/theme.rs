@@ -41,14 +41,27 @@ pub const GOLD_SOFT: Color32 = Color32::from_rgb(0x2B, 0x24, 0x10);
 pub const RED: Color32 = Color32::from_rgb(0xFF, 0x47, 0x57);
 pub const RED_SOFT: Color32 = Color32::from_rgb(0x2E, 0x13, 0x19);
 
-// 5-Spectrum Obsidian Forge top bar segments.
+// 5-Spectrum Obsidian Forge top bar segments (v0.4.0 approved gradient).
 pub const SPECTRUM_COLORS: [Color32; 5] = [
-    BRAND,                               // #FF6A00
-    BRONZE,                              // #E09548
-    GREEN,                               // #22D968
     Color32::from_rgb(0x1C, 0xC8, 0xEE), // #1CC8EE
+    Color32::from_rgb(0x22, 0xC5, 0x5E), // #22C55E
+    Color32::from_rgb(0xFF, 0xB3, 0x00), // #FFB300
+    BRAND,                               // #FF6A00
     Color32::from_rgb(0xFF, 0x2E, 0x93), // #FF2E93
 ];
+
+// v0.4.0 Solo-First Obsidian Forge Surface & Text Tokens.
+pub const BG_TOPBAR: Color32 = Color32::from_rgb(0x08, 0x0C, 0x14);
+pub const BG_WELL: Color32 = Color32::from_rgb(0x09, 0x0D, 0x15);
+pub const BG_PLATE: Color32 = Color32::from_rgb(0x11, 0x18, 0x27);
+pub const BG_PLATE_HI: Color32 = Color32::from_rgb(0x17, 0x21, 0x35);
+pub const BORDER_V04: Color32 = Color32::from_rgb(0x22, 0x30, 0x49);
+pub const BORDER_HI: Color32 = Color32::from_rgb(0x34, 0x47, 0x6B);
+pub const CYAN_V04: Color32 = Color32::from_rgb(0x1C, 0xC8, 0xEE);
+pub const GREEN_V04: Color32 = Color32::from_rgb(0x22, 0xC5, 0x5E);
+pub const GREEN_TXT: Color32 = Color32::from_rgb(0x86, 0xEF, 0xAC);
+pub const GOLD_V04: Color32 = Color32::from_rgb(0xE6, 0xC1, 0x67);
+pub const GOLD_TXT: Color32 = Color32::from_rgb(0xF7, 0xDF, 0xA0);
 
 /// Loads a Windows system font from `%WINDIR%\Fonts` without bundling or
 /// copying any third-party font files. Returns `None` on non-Windows platforms

@@ -3,8 +3,8 @@ use std::path::Path;
 
 use nem_poe2_core::{
     BuildPack, BuildSource, EdgeGeometry, EdgeVisualState, LevelBracket, NodeKind, NodeVisualState,
-    PassiveTreeStep, PlayerSlot, TreeConnectivityError, TreeHitIndex, load_embedded_tree,
-    project_step_diff, search_nodes,
+    PassiveTreeStep, TreeConnectivityError, TreeHitIndex, load_embedded_tree, project_step_diff,
+    search_nodes,
 };
 
 #[test]
@@ -204,7 +204,6 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
         name: "Test Respec".to_string(),
         author: "Test".to_string(),
         source: BuildSource::Pob2ShareCode,
-        default_player_slot: PlayerSlot::David,
         accepted_class_names: vec!["Shadow".to_string(), "Assassin".to_string()],
         character_name: None,
         brackets: vec![LevelBracket {

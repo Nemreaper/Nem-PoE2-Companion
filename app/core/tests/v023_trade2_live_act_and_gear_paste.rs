@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use nem_poe2_core::{
     ActSource, CompanionSession, DEFAULT_TRADE2_LEAGUE, EquippedItem, EquippedSlot, GearSlot,
-    GearSlotPriority, ItemRarity, LogEvent, PlayerSlot, PlayerStatus, STATE_SCHEMA_VERSION,
-    SessionEffect, SessionEvent, SlotUpgradeGrade, TRADE2_SEARCH_URL_PREFIX, Trade2Currency,
-    Trade2Settings, Trade2Status, VERIFIED_TRADE2_LEAGUES, VERIFIED_TRADE2_STAT_TABLE,
-    build_trade2_slot_search, build_trade2_unique_search, bundled_build_pack_by_id,
-    bundled_build_packs, evaluate_equipped_gear, infer_act_from_bracket, infer_live_act,
-    load_session, normalize_stat_phrase, parse_act_from_hint, parse_poe2_clipboard_items,
-    resolve_display_act, resolve_target_slot, resolve_trade2_category, resolve_trade2_stat_id,
-    rfc3986_percent_encode, save_session_atomic,
+    GearSlotPriority, ItemRarity, LogEvent, PlayerStatus, STATE_SCHEMA_VERSION, SessionEffect,
+    SessionEvent, SlotUpgradeGrade, TRADE2_SEARCH_URL_PREFIX, Trade2Currency, Trade2Settings,
+    Trade2Status, VERIFIED_TRADE2_LEAGUES, VERIFIED_TRADE2_STAT_TABLE, build_trade2_slot_search,
+    build_trade2_unique_search, bundled_build_pack_by_id, bundled_build_packs,
+    evaluate_equipped_gear, infer_act_from_bracket, infer_live_act, load_session,
+    normalize_stat_phrase, parse_act_from_hint, parse_poe2_clipboard_items, resolve_display_act,
+    resolve_target_slot, resolve_trade2_category, resolve_trade2_stat_id, rfc3986_percent_encode,
+    save_session_atomic,
 };
 
 // ============================================================================
@@ -174,7 +174,7 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
     let mut unmapped_occurrences = 0usize;
 
     let settings = Trade2Settings::default();
-    let status = PlayerStatus::new(PlayerSlot::David);
+    let status = PlayerStatus::new();
 
     for pack in &packs {
         for bracket in &pack.brackets {
@@ -247,7 +247,7 @@ fn trade2_req_level_status_buyout_custom_league_and_10_uniques() {
         .unwrap();
 
     // 1. Offline bracket fallback (<90) -> uses bracket.max_level (32).
-    let offline = PlayerStatus::new(PlayerSlot::David);
+    let offline = PlayerStatus::new();
     let mut settings = Trade2Settings {
         league: "  HC Conquerors of Wraeclast  ".to_string(),
         status: Trade2Status::Securable,
@@ -279,7 +279,7 @@ fn trade2_req_level_status_buyout_custom_league_and_10_uniques() {
     );
 
     // 2. Online character level overrides bracket max_level; ExaltedEquivalent omits option.
-    let mut online = PlayerStatus::new(PlayerSlot::David);
+    let mut online = PlayerStatus::new();
     online.character_name = Some("RangerHero".to_string());
     online.level = 22;
     settings.max_buyout_currency = Trade2Currency::ExaltedEquivalent;
@@ -374,7 +374,7 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
         ("G5_1", 5),
         ("G6_1", 6),
     ] {
-        let mut st = PlayerStatus::new(PlayerSlot::David);
+        let mut st = PlayerStatus::new();
         st.zone_id = Some(zone_id.to_string());
         assert_eq!(infer_live_act(&st), Some(expected_act), "zone_id={zone_id}");
     }
@@ -387,7 +387,7 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
         "Ultimatum_2",
         "Trial_Sekhemas",
     ] {
-        let mut st = PlayerStatus::new(PlayerSlot::David);
+        let mut st = PlayerStatus::new();
         st.zone_id = Some(non_campaign.to_string());
         assert_eq!(infer_live_act(&st), None, "non_campaign={non_campaign}");
     }
@@ -400,7 +400,7 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
         ("Kingsmarch", 4),
         ("Blighted Crypt", 5),
     ] {
-        let mut st = PlayerStatus::new(PlayerSlot::David);
+        let mut st = PlayerStatus::new();
         st.friendly_zone = Some(friendly.to_string());
         assert_eq!(
             infer_live_act(&st),
@@ -417,14 +417,14 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
     assert_eq!(infer_act_from_bracket(b3), 2);
 
     // Offline -> BracketFallback.
-    let offline = PlayerStatus::new(PlayerSlot::David);
+    let offline = PlayerStatus::new();
     assert_eq!(
         resolve_display_act(&offline, b3),
         (2, ActSource::BracketFallback)
     );
 
     // Live Act 3 zone overrides Act 2 bracket hint -> LiveZone.
-    let mut live_act3 = PlayerStatus::new(PlayerSlot::David);
+    let mut live_act3 = PlayerStatus::new();
     live_act3.zone_id = Some("G3_4".to_string());
     assert_eq!(
         resolve_display_act(&live_act3, b3),
@@ -432,7 +432,7 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
     );
 
     // Hideout falls back cleanly to BracketFallback.
-    let mut hideout = PlayerStatus::new(PlayerSlot::David);
+    let mut hideout = PlayerStatus::new();
     hideout.zone_id = Some("Hideout_Oasis".to_string());
     hideout.friendly_zone = Some("Oasis Hideout".to_string());
     assert_eq!(
@@ -633,7 +633,7 @@ Item Class: Rings\nRarity: Rare\nBand One\nIron Ring\n--------\nRequires: Level 
 Item Class: Rings\nRarity: Rare\nBand Two\nSapphire Ring\n--------\nRequires: Level 20\n\
 Item Class: Belts\nRarity: Normal\nBelt A\n--------\nRequires: Level 20\n";
 
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -746,7 +746,7 @@ fn gear_staleness_scoring_leveling_unique_exemption_and_log_event_reevaluation()
         .remove(0)
         .into_equipped(EquippedSlot::BodyArmour, 1);
 
-    let mut st = PlayerStatus::new(PlayerSlot::Dj);
+    let mut st = PlayerStatus::new();
     st.character_name = Some("SpiritHero".to_string());
     st.level = 34;
 
@@ -758,7 +758,7 @@ fn gear_staleness_scoring_leveling_unique_exemption_and_log_event_reevaluation()
 
     // Campaign weapon level_gap >= 10 -> UpgradePriority; Boots gap >= 15 -> UpgradePriority;
     // Endgame ilvl < 55 -> UpgradePriority; pseudo res & property checks match.
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -809,7 +809,7 @@ fn gear_staleness_scoring_leveling_unique_exemption_and_log_event_reevaluation()
     // Endgame (Lv 72): item_level < 55 flagged as UpgradePriority.
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
     let endgame_b = deadeye.brackets.last().unwrap();
-    let mut endgame_st = PlayerStatus::new(PlayerSlot::David);
+    let mut endgame_st = PlayerStatus::new();
     endgame_st.character_name = Some("RangerHero".to_string());
     endgame_st.level = 72;
     let eval_end = evaluate_equipped_gear(
@@ -825,7 +825,7 @@ fn state_json_v1_backward_compat_and_full_v023_atomic_roundtrip() {
     let temp = tempfile::tempdir().expect("tempdir");
 
     // 1. Pre-v0.2.3 state.json lacking trade2_settings and equipped_gear loads cleanly.
-    let base = CompanionSession::new(PlayerSlot::David);
+    let base = CompanionSession::new();
     let mut json_val = serde_json::to_value(&base).unwrap();
     json_val.as_object_mut().unwrap().remove("trade2_settings");
     json_val.as_object_mut().unwrap().remove("equipped_gear");

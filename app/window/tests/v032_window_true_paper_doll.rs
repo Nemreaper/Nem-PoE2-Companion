@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use nem_poe2_core::{AppPaths, EquippedSlot, WeaponSet};
-use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp};
 use nem_poe2_window::gear_doll::{PAPER_DOLL_STAGE_BG, compute_paper_doll_layout};
 use nem_poe2_window::updater::validate_trade2_url;
@@ -30,14 +29,12 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
     fs::write(&log_path, "").expect("create Client.txt");
 
-    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestV032", poe2_dir);
+    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir);
     let ctx = egui::Context::default();
     let mut app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir),
         paths,
-        lan_cfg,
         Duration::from_millis(20),
         false,
     );

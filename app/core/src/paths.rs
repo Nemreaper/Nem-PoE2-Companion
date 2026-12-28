@@ -14,8 +14,7 @@ const STANDALONE_POE2_LOG_RELS: &[&str] = &[
     "logs/Client.txt",
 ];
 
-/// Injected filesystem roots used by `nem-poe2-core`, `nem-poe2-filter`,
-/// `nem-poe2-lan`, and `nem-poe2-window`.
+/// Injected filesystem roots used by `nem-poe2-core` and `nem-poe2-window`.
 ///
 /// Tests construct `AppPaths::with_roots` pointing at a `tempfile::TempDir` so
 /// zero host directories are ever touched.

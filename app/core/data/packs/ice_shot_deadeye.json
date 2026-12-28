@@ -3,7 +3,6 @@
   "name": "Ice Shot Arrow Deadeye",
   "author": "aer0",
   "source": "BundledPreset",
-  "default_player_slot": "David",
   "accepted_class_names": [
     "Ranger",
     "Deadeye",

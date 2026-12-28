@@ -3,9 +3,9 @@ use std::fs;
 
 use nem_poe2_core::{
     ClipboardItemCategory, CompanionSession, EquippedItem, EquippedSlot, ManualPassiveOverrides,
-    PlayerSlot, STATE_FILENAME, STATE_SCHEMA_VERSION, SessionEffect, SessionEvent,
-    SlotUpgradeGrade, TRADE2_SEARCH_URL_PREFIX, Trade2Currency, Trade2Settings, Trade2Status,
-    WeaponSet, aggregate_equipped_totals_for_weapon_set, build_trade2_equipped_slot_search,
+    STATE_FILENAME, STATE_SCHEMA_VERSION, SessionEffect, SessionEvent, SlotUpgradeGrade,
+    TRADE2_SEARCH_URL_PREFIX, Trade2Currency, Trade2Settings, Trade2Status, WeaponSet,
+    aggregate_equipped_totals_for_weapon_set, build_trade2_equipped_slot_search,
     evaluate_equipped_gear_for_weapon_set, load_session, parse_poe2_clipboard_items,
     resolve_target_slot_in_set, resolve_trade2_category_for_equipped_slot,
     resolve_trade2_category_from_item_class, save_session_atomic,
@@ -276,7 +276,7 @@ fn v032_parses_and_routes_life_flask_mana_flask_charms_rings_and_weapon_sets() {
 
     // 3. Session routing: Weapon Set I, Weapon Set II, Rings (selected vs first empty),
     //    Charms (selected Charm2 vs first empty Charm1/Charm3), and Flasks.
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -422,7 +422,7 @@ fn v032_parses_and_routes_life_flask_mana_flask_charms_rings_and_weapon_sets() {
 
 #[test]
 fn v032_direct_trade2_urls_work_for_all_17_logical_slots_including_flasks_charms_and_set2() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
     });
@@ -596,13 +596,9 @@ fn v032_lossless_v031_state_migration_legacy_slot_aliases_and_17_slot_roundtrip(
     // 2. Full v0.3.1 state.json (no active_weapon_set field) loads losslessly preserving
     //    bonuses_by_build, custom bracket notes/regex, manual_passive_overrides, player names,
     //    and equipped gear.
-    let mut v031_session = CompanionSession::new(PlayerSlot::David);
+    let mut v031_session = CompanionSession::new();
     v031_session.apply(SessionEvent::SelectBuild {
         build_id: "ice_shot_deadeye".to_string(),
-    });
-    v031_session.apply(SessionEvent::UpdatePlayerNames {
-        local_name: "ArcherOne".to_string(),
-        partner_name: "MinionTwo".to_string(),
     });
     v031_session.apply(SessionEvent::ToggleBuildBonus {
         build_id: "ice_shot_deadeye".to_string(),
@@ -643,8 +639,6 @@ fn v032_lossless_v031_state_migration_legacy_slot_aliases_and_17_slot_roundtrip(
         .expect("session");
     assert_eq!(loaded.schema_version, STATE_SCHEMA_VERSION);
     assert_eq!(loaded.active_weapon_set(), WeaponSet::Set1);
-    assert_eq!(loaded.effective_local_name(), "ArcherOne");
-    assert_eq!(loaded.effective_partner_name(), "MinionTwo");
     assert!(loaded.is_build_bonus_claimed("ice_shot_deadeye", "b1"));
     assert_eq!(
         loaded.active_build().unwrap().brackets[1].vendor_regex,
@@ -705,7 +699,7 @@ fn v032_lossless_v031_state_migration_legacy_slot_aliases_and_17_slot_roundtrip(
 
 #[test]
 fn r3_1_overflow_vendor_regex_idempotency_uses_exact_line_equality() {
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     let pack = session
         .builds
         .iter_mut()
@@ -779,7 +773,7 @@ fn r3_1_overflow_vendor_regex_idempotency_uses_exact_line_equality() {
 
 #[test]
 fn f2_exact_poe2_item_class_takes_precedence_over_base_type_keywords_for_all_weapons() {
-    let session = CompanionSession::new(PlayerSlot::David);
+    let session = CompanionSession::new();
     let settings = Trade2Settings::default();
 
     // Every PoE 2 1.0 weapon Item Class, explicitly including Two-Hand bases whose names

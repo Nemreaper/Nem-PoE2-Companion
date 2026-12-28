@@ -2,42 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Co-Op participant identity (`P2-N7`).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
-)]
-pub enum PlayerSlot {
-    #[default]
-    David,
-    Dj,
-}
-
-impl PlayerSlot {
-    /// Deterministic CRDT `writer_id` string for this slot.
-    pub fn as_writer_id(self) -> &'static str {
-        match self {
-            PlayerSlot::David => "david",
-            PlayerSlot::Dj => "dj",
-        }
-    }
-
-    /// Human-readable default label for UI display.
-    pub fn display_name(self) -> &'static str {
-        match self {
-            PlayerSlot::David => "Player 1",
-            PlayerSlot::Dj => "Partner",
-        }
-    }
-
-    /// Returns the opposite co-op slot.
-    pub const fn other(self) -> Self {
-        match self {
-            PlayerSlot::David => PlayerSlot::Dj,
-            PlayerSlot::Dj => PlayerSlot::David,
-        }
-    }
-}
-
 /// Last observed PoE 2 `[Item Filter]` reload result from `Client.txt`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilterReloadStatus {
@@ -46,12 +10,17 @@ pub struct FilterReloadStatus {
     pub is_online: bool,
 }
 
-/// Live character & zone status shared locally and over LAN (`P2-N5`).
+fn default_player_level() -> u8 {
+    1
+}
+
+/// Live local character & zone status parsed strictly read-only from `Client.txt`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlayerStatus {
-    pub player_slot: PlayerSlot,
     pub character_name: Option<String>,
     pub class_name: Option<String>,
+    #[serde(default = "default_player_level")]
     pub level: u8,
     pub zone_id: Option<String>,
     pub friendly_zone: Option<String>,
@@ -62,10 +31,15 @@ pub struct PlayerStatus {
     pub updated_at_ms: u64,
 }
 
+impl Default for PlayerStatus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PlayerStatus {
-    pub fn new(player_slot: PlayerSlot) -> Self {
+    pub fn new() -> Self {
         Self {
-            player_slot,
             character_name: None,
             class_name: None,
             level: 1,
@@ -112,7 +86,7 @@ impl GearSlot {
     pub fn display_name(self) -> &'static str {
         match self {
             GearSlot::Weapon => "Weapon",
-            GearSlot::Offhand => "Offhand",
+            GearSlot::Offhand => "Off Hand",
             GearSlot::Helmet => "Helmet",
             GearSlot::BodyArmour => "Body Armour",
             GearSlot::Gloves => "Gloves",
@@ -229,7 +203,6 @@ pub struct BuildPack {
     pub name: String,
     pub author: String,
     pub source: BuildSource,
-    pub default_player_slot: PlayerSlot,
     pub accepted_class_names: Vec<String>,
     #[serde(default)]
     pub character_name: Option<String>,

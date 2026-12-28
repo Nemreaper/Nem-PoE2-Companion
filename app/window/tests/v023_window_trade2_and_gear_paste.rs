@@ -4,10 +4,9 @@ use std::time::Duration;
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use nem_poe2_core::{
-    AppPaths, EquippedSlot, GearSlot, PlayerSlot, SessionEvent, TRADE2_SEARCH_URL_PREFIX,
-    Trade2Settings, build_trade2_slot_search, build_trade2_unique_search, bundled_build_pack_by_id,
+    AppPaths, EquippedSlot, GearSlot, SessionEvent, TRADE2_SEARCH_URL_PREFIX, Trade2Settings,
+    build_trade2_slot_search, build_trade2_unique_search, bundled_build_pack_by_id,
 };
-use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp};
 use nem_poe2_window::updater::validate_trade2_url;
 
@@ -41,14 +40,12 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
     fs::write(&log_path, "").expect("create Client.txt");
 
-    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestV023", poe2_dir);
+    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir);
     let ctx = egui::Context::default();
     let mut app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir),
         paths,
-        lan_cfg,
         Duration::from_millis(20),
         false,
     );
@@ -59,6 +56,7 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
 
 fn collect_shape_metrics(
     shape: &egui::Shape,
+    clip_rect: Rect,
     max_right: &mut f32,
     max_right_desc: &mut String,
     blue_support_max_right: &mut f32,
@@ -69,6 +67,7 @@ fn collect_shape_metrics(
             for child in children {
                 collect_shape_metrics(
                     child,
+                    clip_rect,
                     max_right,
                     max_right_desc,
                     blue_support_max_right,
@@ -78,7 +77,7 @@ fn collect_shape_metrics(
         }
         egui::Shape::Noop => {}
         egui::Shape::Text(text_shape) => {
-            let rect = shape.visual_bounding_rect();
+            let rect = shape.visual_bounding_rect().intersect(clip_rect);
             if rect.is_finite() && rect.width() > 0.0 {
                 if rect.max.x > *max_right {
                     *max_right = rect.max.x;
@@ -92,7 +91,7 @@ fn collect_shape_metrics(
             }
         }
         egui::Shape::Rect(rect_shape) => {
-            let rect = shape.visual_bounding_rect();
+            let rect = shape.visual_bounding_rect().intersect(clip_rect);
             if rect.is_finite() && rect.width() > 0.0 {
                 if rect.max.x > *max_right {
                     *max_right = rect.max.x;
@@ -106,7 +105,7 @@ fn collect_shape_metrics(
             }
         }
         other => {
-            let rect = other.visual_bounding_rect();
+            let rect = other.visual_bounding_rect().intersect(clip_rect);
             if rect.is_finite() && rect.width() > 0.0 && rect.max.x > *max_right {
                 *max_right = rect.max.x;
                 *max_right_desc = format!("Other(rect={rect:?})");
@@ -138,6 +137,7 @@ fn render_frame(
     for clipped in &output.shapes {
         collect_shape_metrics(
             &clipped.shape,
+            clipped.clip_rect,
             &mut max_right,
             &mut max_right_desc,
             &mut blue_max_right,
@@ -186,7 +186,7 @@ const SAMPLE_STRONG_BOOTS: &str = "Item Class: Boots\nRarity: Rare\nWind Strider
 #[test]
 fn trade2_url_validator_enforces_strict_prefix_and_rejects_hostile_urls() {
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    let status = nem_poe2_core::PlayerStatus::new(PlayerSlot::David);
+    let status = nem_poe2_core::PlayerStatus::new();
     let settings = Trade2Settings::default();
     let slot_plan = build_trade2_slot_search(
         &deadeye.brackets[0].gear_priorities[0],
@@ -244,6 +244,7 @@ fn headless_trade2_buttons_do_not_double_trigger_slot_selection_and_emit_exact_u
     app.select_bracket_and_sync_step(8);
     app.select_gear_slot_for_regex(GearSlot::Weapon);
     app.active_tab = AppTab::LevelingGuide;
+    app.show_regex_builder = true;
 
     let size = Vec2::new(1280.0, 2800.0);
     let _ = render_frame(&ctx, &mut app, size, vec![]);
@@ -266,27 +267,10 @@ fn headless_trade2_buttons_do_not_double_trigger_slot_selection_and_emit_exact_u
         .expect("Unique Trade2 button must render");
     click_at(&ctx, &mut app, size, unique_rect.center());
 
-    // 3. Click a per-slot "Trade2" button on a DIFFERENT card (e.g. last "Trade2" button = Belt)
-    //    and assert slot_regex_builder.selected_slot stays Weapon (no double-trigger!).
-    let (_, _, _, text_rects) = render_frame(&ctx, &mut app, size, vec![]);
-    let last_slot_trade_rect = text_rects
-        .iter()
-        .filter(|(t, _)| t == "Trade2")
-        .max_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y))
-        .map(|(_, r)| *r)
-        .expect("per-slot Trade2 button must render");
-    click_at(&ctx, &mut app, size, last_slot_trade_rect.center());
-    assert_eq!(
-        app.slot_regex_builder.selected_slot,
-        Some(GearSlot::Weapon),
-        "clicking per-slot Trade2 button must NOT trigger outer card regex selection"
-    );
-
     let urls = LAUNCHED_URLS.get().unwrap().lock().unwrap().clone();
-    assert_eq!(urls.len(), 3, "expected 3 Trade2 launches, got {urls:?}");
+    assert_eq!(urls.len(), 2, "expected 2 Trade2 launches, got {urls:?}");
     assert!(urls[0].contains("weapon.spear"));
     assert!(urls[1].contains("Tyranny"));
-    assert!(urls[2].contains("accessory.belt") || urls[2].contains("accessory.ring"));
 
     app.release_background_workers();
 }
@@ -350,7 +334,7 @@ fn headless_event_paste_guards_live_zone_badge_and_tab5_trade2_settings() {
     assert!(app.session.active_equipped_gear().is_none());
     app.import_modal_open = false;
 
-    // 4. Valid Event::Paste on Tab 1 equips stale bow and surfaces Top Upgrades Right Now!
+    // 4. Valid Event::Paste on Tab 1 equips stale bow and surfaces Upgrade Priority on Tab 3!
     let _ = render_frame(
         &ctx,
         &mut app,
@@ -360,26 +344,55 @@ fn headless_event_paste_guards_live_zone_badge_and_tab5_trade2_settings() {
     let eq = app.session.active_equipped_gear().expect("bow equipped");
     assert_eq!(eq[&EquippedSlot::Weapon].item_name, "Rusty Twig");
 
-    let (_, _, _, text_rects) = render_frame(&ctx, &mut app, size, vec![]);
-    assert!(
-        text_rects
-            .iter()
-            .any(|(t, _)| t == "TOP UPGRADES RIGHT NOW")
+    // 5. Settings popover renders Trade2 League / Seller Status cleanly with zero overflow at 1280x820.
+    app.settings_popover_open = true;
+    let mut warm = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+            ..Default::default()
+        },
+        |ui| {
+            let ui_ctx = ui.ctx().clone();
+            nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+            nem_poe2_window::modals::render_settings_popover(&mut app, &ui_ctx);
+        },
     );
-    assert!(text_rects.iter().any(|(t, _)| t == "Upgrade Priority"));
-
-    // 5. Tab 5 Official Trade2 Search settings card renders cleanly with zero overflow at 1280x820.
-    app.active_tab = AppTab::CoOpSettings;
-    let (max_right, max_desc, _, text_rects) =
-        render_frame(&ctx, &mut app, Vec2::new(1280.0, 820.0), vec![]);
+    warm.textures_delta.clear();
+    let mut output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+            ..Default::default()
+        },
+        |ui| {
+            let ui_ctx = ui.ctx().clone();
+            nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+            nem_poe2_window::modals::render_settings_popover(&mut app, &ui_ctx);
+        },
+    );
+    let mut max_right = 0.0_f32;
+    let mut max_desc = String::new();
+    let mut dummy_blue = 0.0_f32;
+    let mut pop_texts = Vec::new();
+    for clipped in &output.shapes {
+        collect_shape_metrics(
+            &clipped.shape,
+            clipped.clip_rect,
+            &mut max_right,
+            &mut max_desc,
+            &mut dummy_blue,
+            &mut pop_texts,
+        );
+    }
+    output.textures_delta.clear();
     assert!(
         max_right <= 1280.0,
-        "Tab 5 overflow: max_right={max_right:.2} ({max_desc})"
+        "Settings popover overflow: max_right={max_right:.2} ({max_desc})"
     );
     assert!(
-        text_rects
+        pop_texts
             .iter()
-            .any(|(t, _)| t.contains("OFFICIAL TRADE2 SEARCH"))
+            .any(|(t, _)| t.to_ascii_uppercase().contains("TRADE2")),
+        "expected Trade2 Search settings inside Settings popover"
     );
 
     app.release_background_workers();

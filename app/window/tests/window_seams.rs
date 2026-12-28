@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Pos2, Vec2, ViewportCommand, WindowLevel};
-use nem_poe2_core::{AppPaths, PlayerSlot, SessionEvent, load_session};
-use nem_poe2_filter::BUILTIN_BASELINE_FILTER;
-use nem_poe2_lan::LanConfig;
+use nem_poe2_core::{AppPaths, SessionEvent, load_session};
 use nem_poe2_window::app::CompanionApp;
 use nem_poe2_window::self_update::{
     InstallCapability, RealFileOps, RetryPolicy, SelfUpdateError, StagedUpdate, TargetPlatform,
@@ -54,13 +52,11 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp,
     fs::write(&log_path, "").expect("create Client.txt");
 
     let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestHost", poe2_dir.clone());
     let ctx = egui::Context::default();
     let mut app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir.clone()),
         paths,
-        lan_cfg,
         Duration::from_millis(15),
         false,
     );
@@ -142,13 +138,13 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
     let (ctx, mut app, data_dir, _) = build_isolated_app(&temp);
 
     assert!(app.workers.is_tailer_running());
-    assert!(app.workers.is_lan_running());
     assert!(app.updater.is_check_worker_alive());
 
     // Mutate session + window geometry before update so we can assert atomic flush BEFORE swap.
-    app.dispatch_session_event(SessionEvent::ToggleBonus {
+    let active_id = app.session.active_build_id.clone();
+    app.dispatch_session_event(SessionEvent::ToggleBuildBonus {
+        build_id: active_id.clone(),
         bonus_id: "b1".to_string(),
-        player_slot: PlayerSlot::David,
         claimed: true,
         now_ms: 1_700_000_000_000,
     });
@@ -180,10 +176,6 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
             "LogTailer MUST be joined strictly before swap"
         );
         assert!(
-            !app_during_swap.workers.is_lan_running(),
-            "LanHandle::shutdown() MUST complete strictly before swap"
-        );
-        assert!(
             !app_during_swap.updater.is_check_worker_alive(),
             "Updater check worker MUST be dropped strictly before swap"
         );
@@ -192,7 +184,7 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
         let flushed_session = load_session(&data_dir_check)
             .expect("load flushed state.json")
             .expect("state.json must exist before swap");
-        assert!(flushed_session.is_bonus_claimed("b1", PlayerSlot::David));
+        assert!(flushed_session.is_build_bonus_claimed(&active_id, "b1"));
         assert!(
             data_dir_check.join(WINDOW_STATE_FILENAME).is_file(),
             "window_state.json must be flushed before swap"
@@ -211,10 +203,6 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
     assert!(
         app.workers.is_tailer_running(),
         "LogTailer must restart cleanly after swap failure"
-    );
-    assert!(
-        app.workers.is_lan_running(),
-        "idle LanNode must restart cleanly after swap failure"
     );
     assert!(
         app.updater.is_check_worker_alive(),
@@ -248,7 +236,6 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
     assert!(!ok);
     assert!(!app.updater.install_in_progress());
     assert!(app.workers.is_tailer_running());
-    assert!(app.workers.is_lan_running());
 
     // 3. Simulated RollbackFailed (!is_retryable()): verify Retry is suppressed AND exact paths shown.
     app.updater.status = UpdateStatus::ReadyToInstall {
@@ -272,7 +259,6 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
     assert!(!ok);
     assert!(!app.updater.install_in_progress());
     assert!(app.workers.is_tailer_running());
-    assert!(app.workers.is_lan_running());
     assert!(app.updater.drawer_open);
     match &app.updater.status {
         UpdateStatus::Error {
@@ -305,32 +291,9 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
     let ok = app.apply_update_with(&ctx, |app_during_swap, _staged| {
         assert!(app_during_swap.updater.install_in_progress());
         assert!(!app_during_swap.workers.is_tailer_running());
-        assert!(!app_during_swap.workers.is_lan_running());
         Ok(())
     });
     assert!(ok);
-}
-
-#[test]
-fn extensionless_online_base_filter_loads_compiles_and_writes_in_tempdir() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let (_ctx, mut app, _data_dir, poe2_dir) = build_isolated_app(&temp);
-
-    let online_dir = poe2_dir.join("OnlineFilters");
-    fs::create_dir_all(&online_dir).expect("create OnlineFilters");
-    let extensionless = online_dir.join("LNvjELiB");
-    fs::write(&extensionless, BUILTIN_BASELINE_FILTER).expect("write extensionless base filter");
-
-    app.load_custom_base_filter_from_path(extensionless.clone());
-    assert!(app.base_filter_error.is_none());
-    assert!(app.compiled_filter.is_some());
-
-    app.write_local_filter_now();
-    let written = poe2_dir.join("Nem-CoOp-NeverSink.filter");
-    assert!(
-        written.is_file(),
-        "compiled filter must be written into TempDir"
-    );
 }
 
 #[test]
@@ -416,247 +379,6 @@ fn startup_cleanup_zero_delay_removes_owned_old_binary_and_preserves_unrelated_f
         unrelated_old.exists(),
         "unrelated notes.old MUST be preserved"
     );
-}
-
-#[test]
-fn base_filter_path_persists_across_restart_and_refuses_silent_downgrade_when_missing() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let data_dir = temp.path().join("data");
-    let poe2_dir = temp.path().join("poe2_user");
-    let log_path = temp.path().join("Client.txt");
-    fs::create_dir_all(&data_dir).expect("create data_dir");
-    fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
-    fs::write(&log_path, "").expect("create Client.txt");
-
-    let online_dir = poe2_dir.join("OnlineFilters");
-    fs::create_dir_all(&online_dir).expect("create OnlineFilters");
-    let saved_base_path = online_dir.join("LNvjELiB");
-    let custom_neversink = format!("# CUSTOM_NEVERSINK_MARKER_F4\n{BUILTIN_BASELINE_FILTER}");
-    fs::write(&saved_base_path, &custom_neversink).expect("write custom NeverSink base");
-
-    // 1. Load custom NeverSink base filter, verify persistence to state.json, and write filter.
-    {
-        let paths =
-            AppPaths::with_roots(data_dir.clone(), Some(log_path.clone()), poe2_dir.clone());
-        let lan_cfg = LanConfig::loopback_for_tests("TestHost", poe2_dir.clone());
-        let ctx = egui::Context::default();
-        let mut app = CompanionApp::new_with_config(
-            &ctx,
-            Some(data_dir.clone()),
-            paths,
-            lan_cfg,
-            Duration::from_millis(15),
-            false,
-        );
-        app.load_custom_base_filter_from_path(saved_base_path.clone());
-        assert!(app.base_filter_error.is_none());
-        assert_eq!(
-            app.base_filter_path.as_deref(),
-            Some(saved_base_path.as_path())
-        );
-        assert!(
-            app.compiled_filter
-                .as_ref()
-                .expect("compiled")
-                .content
-                .contains("CUSTOM_NEVERSINK_MARKER_F4")
-        );
-        app.write_local_filter_now();
-    }
-
-    // 2. Restart app -> saved base filter path MUST reload automatically from state.json.
-    {
-        let paths =
-            AppPaths::with_roots(data_dir.clone(), Some(log_path.clone()), poe2_dir.clone());
-        let lan_cfg = LanConfig::loopback_for_tests("TestHost", poe2_dir.clone());
-        let ctx = egui::Context::default();
-        let app = CompanionApp::new_with_config(
-            &ctx,
-            Some(data_dir.clone()),
-            paths,
-            lan_cfg,
-            Duration::from_millis(15),
-            false,
-        );
-        assert_eq!(
-            app.base_filter_path.as_deref(),
-            Some(saved_base_path.as_path())
-        );
-        assert!(app.base_filter_error.is_none());
-        assert!(
-            app.compiled_filter
-                .as_ref()
-                .expect("compiled after reload")
-                .content
-                .contains("CUSTOM_NEVERSINK_MARKER_F4")
-        );
-    }
-
-    // 3. Delete the saved base filter on disk and restart -> MUST warn loudly and
-    //    NEVER silently downgrade to the small built-in baseline or overwrite NeverSink output!
-    let written_filter = poe2_dir.join("Nem-CoOp-NeverSink.filter");
-    let prior_output = fs::read_to_string(&written_filter).expect("prior output exists");
-    assert!(prior_output.contains("CUSTOM_NEVERSINK_MARKER_F4"));
-
-    fs::remove_file(&saved_base_path).expect("delete saved base filter");
-
-    {
-        let paths =
-            AppPaths::with_roots(data_dir.clone(), Some(log_path.clone()), poe2_dir.clone());
-        let lan_cfg = LanConfig::loopback_for_tests("TestHost", poe2_dir.clone());
-        let ctx = egui::Context::default();
-        let mut app = CompanionApp::new_with_config(
-            &ctx,
-            Some(data_dir.clone()),
-            paths,
-            lan_cfg,
-            Duration::from_millis(15),
-            false,
-        );
-        assert_eq!(
-            app.base_filter_path.as_deref(),
-            Some(saved_base_path.as_path())
-        );
-        assert!(
-            app.base_filter_error.is_some(),
-            "missing saved base filter MUST surface base_filter_error"
-        );
-        assert!(
-            app.startup_notice.is_some(),
-            "missing saved base filter MUST surface loud startup_notice banner"
-        );
-        assert!(
-            app.compiled_filter.is_none(),
-            "MUST NOT silently compile built-in baseline when saved base filter is missing"
-        );
-
-        // Attempting to write while saved base filter is missing must leave existing output intact.
-        app.write_local_filter_now();
-        let after_blocked_write =
-            fs::read_to_string(&written_filter).expect("read existing filter");
-        assert_eq!(
-            after_blocked_write, prior_output,
-            "existing NeverSink filter MUST NOT be overwritten with built-in baseline"
-        );
-
-        // Explicit user reset to built-in baseline clears the warning and compiles cleanly.
-        app.reset_to_builtin_base_filter();
-        assert!(app.base_filter_path.is_none());
-        assert!(app.base_filter_error.is_none());
-        assert!(app.compiled_filter.is_some());
-    }
-}
-
-#[test]
-fn joiner_retry_status_is_surfaced_and_cancel_stops_reconnect_loop() {
-    use std::net::TcpListener;
-
-    let temp = tempfile::tempdir().expect("tempdir");
-    let (_ctx, mut app, _data_dir, _poe2_dir) = build_isolated_app(&temp);
-
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind temp listener");
-    let closed_addr = listener.local_addr().expect("addr");
-    drop(listener);
-
-    app.join_lan_host(closed_addr, "1234".to_string());
-    assert!(app.lan_ui.joining);
-    assert!(app.lan_ui.reconnecting_status.is_some());
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline {
-        app.poll_all();
-        if app
-            .lan_ui
-            .reconnecting_status
-            .as_deref()
-            .is_some_and(|s| s.contains("attempt #"))
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    assert!(
-        app.lan_ui
-            .reconnecting_status
-            .as_deref()
-            .is_some_and(|s| s.contains("attempt #")),
-        "expected Join UI to surface live Reconnecting attempt status, got: {:?}",
-        app.lan_ui.reconnecting_status
-    );
-
-    // Clicking Cancel invokes disconnect_lan() and exits the retry state cleanly.
-    app.disconnect_lan();
-    assert!(!app.lan_ui.joining);
-    assert!(app.lan_ui.reconnecting_status.is_none());
-    assert!(app.lan_ui.connected_peer.is_none());
-}
-
-#[test]
-fn chimes_plus_wav_populates_real_wav_attachments_writes_to_disk_and_syncs_over_lan() {
-    use nem_poe2_filter::{COOP_SLOT1_WAV, COOP_SLOT2_WAV, FilterMode, SoundMode};
-
-    let host_temp = tempfile::tempdir().expect("host tempdir");
-    let joiner_temp = tempfile::tempdir().expect("joiner tempdir");
-    let (_ctx_h, mut host_app, _hd, host_poe2_dir) = build_isolated_app(&host_temp);
-    let (_ctx_j, mut joiner_app, _jd, joiner_poe2_dir) = build_isolated_app(&joiner_temp);
-
-    host_app.filter_mode = FilterMode::CoOp;
-    host_app.filter_sound_mode = SoundMode::ChimesPlusWav;
-    host_app.recompile_preview_filter();
-
-    let compiled = host_app
-        .compiled_filter
-        .as_ref()
-        .expect("compiled Co-Op ChimesPlusWav filter");
-    assert_eq!(compiled.wav_attachments.len(), 2);
-    assert_eq!(compiled.wav_attachments[0].filename, COOP_SLOT1_WAV);
-    assert_eq!(compiled.wav_attachments[1].filename, COOP_SLOT2_WAV);
-    assert_eq!(&compiled.wav_attachments[0].bytes[0..4], b"RIFF");
-    assert_eq!(&compiled.wav_attachments[1].bytes[0..4], b"RIFF");
-
-    // 1. Local write installs both .filter and both nem_*.wav files side-by-side.
-    host_app.write_local_filter_now();
-    assert!(host_poe2_dir.join("Nem-CoOp-NeverSink.filter").is_file());
-    assert!(host_poe2_dir.join(COOP_SLOT1_WAV).is_file());
-    assert!(host_poe2_dir.join(COOP_SLOT2_WAV).is_file());
-
-    // 2. End-to-end LAN push transfers both .filter and both nem_*.wav files to Joiner.
-    host_app.start_lan_host(true);
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline && host_app.lan_ui.host_tcp_addr.is_none() {
-        host_app.poll_all();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let host_addr = host_app.lan_ui.host_tcp_addr.expect("host started");
-    let pin = host_app.lan_ui.active_pin.clone().expect("host pin");
-
-    joiner_app.join_lan_host(host_addr, pin);
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline
-        && (host_app.lan_ui.connected_peer.is_none() || joiner_app.lan_ui.connected_peer.is_none())
-    {
-        host_app.poll_all();
-        joiner_app.poll_all();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(host_app.lan_ui.connected_peer.is_some());
-    assert!(joiner_app.lan_ui.connected_peer.is_some());
-
-    host_app.push_filter_to_peer();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while std::time::Instant::now() < deadline && host_app.last_filter_sync_ack.is_none() {
-        host_app.poll_all();
-        joiner_app.poll_all();
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let ack = host_app
-        .last_filter_sync_ack
-        .as_ref()
-        .expect("received FilterSyncAck");
-    assert!(ack.accepted, "WAV bundle ack must be accepted: {ack:?}");
-    assert!(joiner_poe2_dir.join("Nem-CoOp-NeverSink.filter").is_file());
-    assert!(joiner_poe2_dir.join(COOP_SLOT1_WAV).is_file());
-    assert!(joiner_poe2_dir.join(COOP_SLOT2_WAV).is_file());
 }
 
 #[test]

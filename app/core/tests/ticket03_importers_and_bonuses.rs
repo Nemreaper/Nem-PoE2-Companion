@@ -5,11 +5,11 @@ use base64::Engine;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use nem_poe2_core::{
-    BONUS_CATALOG, BonusSyncDelta, BuildImportInput, BuildSource, CompanionSession, ExportError,
-    ImportError, LanDeltaPayload, LogEvent, MANAGED_BY_KEY, MANAGED_BY_VALUE, MAX_GGG_BUILD_BYTES,
-    MAX_POB2_DECOMPRESSED_BYTES, PlayerSlot, SessionEffect, SessionEvent, bonus_by_id,
-    bonus_for_friendly_zone_name, bonus_for_verified_zone_id, catalog_totals, claimed_totals,
-    export_ggg_build, import_build, write_ggg_build_export,
+    BONUS_CATALOG, BuildImportInput, BuildSource, CompanionSession, ExportError, ImportError,
+    LogEvent, MANAGED_BY_KEY, MANAGED_BY_VALUE, MAX_GGG_BUILD_BYTES, MAX_POB2_DECOMPRESSED_BYTES,
+    SessionEffect, SessionEvent, bonus_by_id, bonus_for_friendly_zone_name,
+    bonus_for_verified_zone_id, catalog_totals, export_ggg_build, import_build,
+    write_ggg_build_export,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -369,7 +369,7 @@ fn bonus_catalog_has_exact_16_rows_kpi_sums_verified_ids_and_non_prompting_aggre
 
     // Session reducer prompts on verified G1_12 (Freythorn) and friendly "Azak Bog",
     // and never prompts on aggregate "Act 1 Quests" or "Ziggurat Milestones".
-    let mut session = CompanionSession::new(PlayerSlot::David);
+    let mut session = CompanionSession::new();
     let effects = session.apply(SessionEvent::Log(LogEvent::AreaGenerated {
         area_level: 6,
         zone_id: "G1_12".to_string(),
@@ -398,70 +398,4 @@ fn bonus_catalog_has_exact_16_rows_kpi_sums_verified_ids_and_non_prompting_aggre
         zone_label: "Azak Bog".to_string(),
         requires_right_click: true,
     }));
-}
-
-#[test]
-fn lww_bonus_crdt_converges_deterministically_under_clock_skew_and_tie_breakers() {
-    let mut p1_session = CompanionSession::new(PlayerSlot::David);
-    let mut p2_session = CompanionSession::new(PlayerSlot::Dj);
-
-    // Slot 1 toggles b2 (Freythorn +30 Spirit) at t=1000.
-    let effects_a = p1_session.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b2".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: true,
-        now_ms: 1000,
-    });
-    let delta_a = effects_a
-        .into_iter()
-        .find_map(|e| match e {
-            SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(d)) => Some(d),
-            _ => None,
-        })
-        .expect("broadcast delta");
-    assert_eq!(delta_a.updated_at_ms, 1000);
-    assert_eq!(delta_a.seq, 1);
-    assert_eq!(delta_a.writer_id, "david");
-
-    // Local clock skew backwards (now_ms = 500 < prev 1000): monotonic bump to 1001, seq 2.
-    let effects_b = p1_session.apply(SessionEvent::ToggleBonus {
-        bonus_id: "b2".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: false,
-        now_ms: 500,
-    });
-    let delta_b = effects_b
-        .into_iter()
-        .find_map(|e| match e {
-            SessionEffect::BroadcastLanDelta(LanDeltaPayload::Bonus(d)) => Some(d),
-            _ => None,
-        })
-        .expect("second broadcast delta");
-    assert_eq!(delta_b.updated_at_ms, 1001);
-    assert_eq!(delta_b.seq, 2);
-
-    // Concurrent edit from Slot 2 at the exact same timestamp (1001) and seq (2):
-    // writer_id "dj" > "david" deterministically wins on BOTH peers regardless of arrival order!
-    let concurrent_p2 = BonusSyncDelta {
-        bonus_id: "b2".to_string(),
-        player_slot: PlayerSlot::David,
-        claimed: true,
-        updated_at_ms: 1001,
-        seq: 2,
-        writer_id: "dj".to_string(),
-    };
-
-    // Apply in order (delta_b -> concurrent_p2) on Slot 1, and (concurrent_p2 -> delta_b -> delta_a) on Slot 2.
-    p1_session.apply(SessionEvent::ApplyRemoteBonusDelta(concurrent_p2.clone()));
-
-    p2_session.apply(SessionEvent::ApplyRemoteBonusDelta(concurrent_p2));
-    p2_session.apply(SessionEvent::ApplyRemoteBonusDelta(delta_b));
-    p2_session.apply(SessionEvent::ApplyRemoteBonusDelta(delta_a));
-
-    assert!(p1_session.is_bonus_claimed("b2", PlayerSlot::David));
-    assert!(p2_session.is_bonus_claimed("b2", PlayerSlot::David));
-    assert_eq!(p1_session.bonus_claims, p2_session.bonus_claims);
-
-    let p1_totals = claimed_totals(&p1_session.bonus_claims, PlayerSlot::David);
-    assert_eq!(p1_totals.max_spirit, 30);
 }

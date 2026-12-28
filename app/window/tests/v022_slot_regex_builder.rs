@@ -2,12 +2,11 @@ use std::fs;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Event, Modifiers, OutputCommand, PointerButton, Pos2, RawInput, Rect, Vec2, pos2,
+    self, Event, Modifiers, OutputCommand, PointerButton, Pos2, RawInput, Rect, Vec2,
 };
 use nem_poe2_core::{
     AppPaths, GearSlot, POE2_REGEX_MAX_CHARS, RegexMatchMode, validate_poe2_regex,
 };
-use nem_poe2_lan::LanConfig;
 use nem_poe2_window::app::{AppTab, CompanionApp};
 
 fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp) {
@@ -18,14 +17,12 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
     fs::create_dir_all(&poe2_dir).expect("create poe2_dir");
     fs::write(&log_path, "").expect("create Client.txt");
 
-    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir.clone());
-    let lan_cfg = LanConfig::loopback_for_tests("TestV022", poe2_dir);
+    let paths = AppPaths::with_roots(data_dir.clone(), Some(log_path), poe2_dir);
     let ctx = egui::Context::default();
     let app = CompanionApp::new_with_config(
         &ctx,
         Some(data_dir),
         paths,
-        lan_cfg,
         Duration::from_millis(20),
         false,
     );
@@ -180,6 +177,7 @@ fn headless_slot_click_pill_toggle_mode_switch_manual_edit_and_reset_flow() {
     app.select_build_and_sync("ice_shot_deadeye".to_string());
     app.select_bracket_and_sync_step(0);
     app.active_tab = AppTab::LevelingGuide;
+    app.show_regex_builder = true;
 
     // Tall virtual viewport so the Upgrade Regex Builder & all 9 slot cards are laid out unclipped.
     let size = Vec2::new(1280.0, 2600.0);
@@ -187,30 +185,18 @@ fn headless_slot_click_pill_toggle_mode_switch_manual_edit_and_reset_flow() {
     let _ = render_frame_and_collect(&ctx, &mut app, size, vec![]);
     let (_, _, _, text_rects, _) = render_frame_and_collect(&ctx, &mut app, size, vec![]);
 
-    // Verify existing bracket-level Vendor Regex card AND new Upgrade Regex Builder both render.
+    // Verify Town Vendor Search card & expanded Upgrade Regex Builder render cleanly.
     assert!(
-        text_rects
-            .iter()
-            .any(|(t, _)| t == "VENDOR REGEX & CHUNK REMINDER"),
-        "existing bracket-level Vendor Regex card must remain intact"
+        text_rects.iter().any(|(t, _)| t == "TOWN VENDOR SEARCH"),
+        "Town Vendor Search card must render on Tab 1"
     );
     assert!(
         text_rects.iter().any(|(t, _)| t == "UPGRADE REGEX BUILDER"),
-        "new Upgrade Regex Builder must render on Tab 1"
+        "Upgrade Regex Builder must render when expanded on Tab 1"
     );
 
-    // 1. Click the "Boots" gear slot card in the 9-slot grid.
-    let boots_rect = text_rects
-        .iter()
-        .find(|(t, _)| t == "Boots")
-        .map(|(_, r)| *r)
-        .expect("Boots slot card label must be visible");
-    click_at(
-        &ctx,
-        &mut app,
-        size,
-        pos2(boots_rect.center().x, boots_rect.center().y),
-    );
+    // 1. Select Boots in the slot regex builder (note: clicking Boots card on Tab 1 jumps to Tab 3 in v0.4.0 C3!).
+    app.select_gear_slot_for_regex(GearSlot::Boots);
     assert_eq!(app.slot_regex_builder.selected_slot, Some(GearSlot::Boots));
     assert_eq!(app.slot_regex_builder.selection.mode, RegexMatchMode::Any);
     let boots_any_regex = app.slot_regex_builder.regex_text.clone();
@@ -383,6 +369,7 @@ fn f1_window_imports_and_renders_non_ascii_and_en_dash_ggg_build_without_panicki
     assert!(!app.slot_regex_builder.regex_text.is_empty());
 
     app.active_tab = AppTab::LevelingGuide;
+    app.show_regex_builder = true;
     let size = Vec2::new(1280.0, 2600.0);
     for slot in [GearSlot::Weapon, GearSlot::Boots] {
         app.select_gear_slot_for_regex(slot);
@@ -412,6 +399,7 @@ fn f3_window_clipboard_copy_typed_edits_base_unique_pills_bracket_switch_and_ove
     app.select_bracket_and_sync_step(8);
     app.select_gear_slot_for_regex(GearSlot::Weapon);
     app.active_tab = AppTab::LevelingGuide;
+    app.show_regex_builder = true;
 
     let size = Vec2::new(1280.0, 2800.0);
     let _ = render_frame_and_collect(&ctx, &mut app, size, vec![]);

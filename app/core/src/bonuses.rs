@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{LevelBracket, PlayerSlot, PlayerStatus};
+use crate::model::{LevelBracket, PlayerStatus};
 
 /// Aggregated permanent campaign bonus KPI totals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +63,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &["G1_2"],
         zone_id_verified: true,
         auto_prompt_enabled: true,
-        reward_summary: "+10% Cold Res",
+        reward_summary: "+10% Cold Resistance",
         requires_right_click: false,
         weapon_set_passives: 0,
         max_spirit: 0,
@@ -80,7 +80,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &["G1_12"],
         zone_id_verified: true,
         auto_prompt_enabled: true,
-        reward_summary: "+30 Spirit",
+        reward_summary: "+30 Maximum Spirit",
         requires_right_click: true,
         weapon_set_passives: 0,
         max_spirit: 30,
@@ -97,7 +97,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &["G1_15"],
         zone_id_verified: true,
         auto_prompt_enabled: true,
-        reward_summary: "+20 Flat Life",
+        reward_summary: "+20 Maximum Life",
         requires_right_click: false,
         weapon_set_passives: 0,
         max_spirit: 0,
@@ -114,7 +114,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: false,
-        reward_summary: "+4 WS Passives",
+        reward_summary: "+4 Weapon Set Passives",
         requires_right_click: true,
         weapon_set_passives: 4,
         max_spirit: 0,
@@ -131,7 +131,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: true,
-        reward_summary: "+10% Lightning Res",
+        reward_summary: "+10% Lightning Resistance",
         requires_right_click: false,
         weapon_set_passives: 0,
         max_spirit: 0,
@@ -165,7 +165,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: false,
-        reward_summary: "+4 WS Passives",
+        reward_summary: "+4 Weapon Set Passives",
         requires_right_click: true,
         weapon_set_passives: 4,
         max_spirit: 0,
@@ -182,7 +182,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: true,
-        reward_summary: "+30 Spirit",
+        reward_summary: "+30 Maximum Spirit",
         requires_right_click: true,
         weapon_set_passives: 0,
         max_spirit: 30,
@@ -199,7 +199,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: true,
-        reward_summary: "+10% Fire Res",
+        reward_summary: "+10% Fire Resistance",
         requires_right_click: false,
         weapon_set_passives: 0,
         max_spirit: 0,
@@ -216,7 +216,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: true,
-        reward_summary: "Venom Draught",
+        reward_summary: "Permanent Venom Draught",
         requires_right_click: true,
         weapon_set_passives: 0,
         max_spirit: 0,
@@ -233,7 +233,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: false,
-        reward_summary: "+4 WS Passives",
+        reward_summary: "+4 Weapon Set Passives",
         requires_right_click: true,
         weapon_set_passives: 4,
         max_spirit: 0,
@@ -250,7 +250,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: false,
-        reward_summary: "+4 WS + Karui Lesson",
+        reward_summary: "+4 Passives & Karui Lesson",
         requires_right_click: true,
         weapon_set_passives: 4,
         max_spirit: 0,
@@ -267,7 +267,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: true,
-        reward_summary: "+40 Spirit",
+        reward_summary: "+40 Maximum Spirit",
         requires_right_click: true,
         weapon_set_passives: 0,
         max_spirit: 40,
@@ -284,7 +284,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: true,
-        reward_summary: "+5% Max Life",
+        reward_summary: "+5% Maximum Life",
         requires_right_click: false,
         weapon_set_passives: 0,
         max_spirit: 0,
@@ -301,7 +301,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: false,
-        reward_summary: "+4 WS Passives",
+        reward_summary: "+4 Weapon Set Passives",
         requires_right_click: true,
         weapon_set_passives: 4,
         max_spirit: 0,
@@ -318,7 +318,7 @@ pub const BONUS_CATALOG: [BonusCatalogRow; 16] = [
         verified_zone_ids: &[],
         zone_id_verified: false,
         auto_prompt_enabled: false,
-        reward_summary: "+4 WS Passives",
+        reward_summary: "+4 Weapon Set Passives",
         requires_right_click: true,
         weapon_set_passives: 4,
         max_spirit: 0,
@@ -372,186 +372,6 @@ pub fn catalog_totals() -> BonusRewardSummary {
         sum.fire_res += row.fire_res;
         sum.flat_max_life += row.flat_max_life;
         sum.percent_max_life += row.percent_max_life;
-    }
-    sum
-}
-
-/// Composite key for a per-`(bonus_id, player_slot)` LWW register.
-/// Serializes as `"<bonus_id>:<writer_id>"` so JSON maps stay human-readable.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BonusKey {
-    pub bonus_id: String,
-    pub player_slot: PlayerSlot,
-}
-
-impl BonusKey {
-    pub fn new(bonus_id: impl Into<String>, player_slot: PlayerSlot) -> Self {
-        Self {
-            bonus_id: bonus_id.into(),
-            player_slot,
-        }
-    }
-}
-
-impl Serialize for BonusKey {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(&format!(
-            "{}:{}",
-            self.bonus_id,
-            self.player_slot.as_writer_id()
-        ))
-    }
-}
-
-impl<'de> Deserialize<'de> for BonusKey {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = String::deserialize(deserializer)?;
-        let Some((bonus_id, slot_str)) = raw.split_once(':') else {
-            return Err(serde::de::Error::custom(format!(
-                "invalid BonusKey '{raw}', expected '<bonus_id>:<david|dj>'"
-            )));
-        };
-        let player_slot = match slot_str {
-            "david" | "David" | "Player1" | "player1" | "p1" | "P1" => PlayerSlot::David,
-            "dj" | "Dj" | "DJ" | "Player2" | "player2" | "p2" | "P2" => PlayerSlot::Dj,
-            other => {
-                return Err(serde::de::Error::custom(format!(
-                    "unknown player slot '{other}' in BonusKey"
-                )));
-            }
-        };
-        Ok(Self {
-            bonus_id: bonus_id.to_string(),
-            player_slot,
-        })
-    }
-}
-
-/// CRDT LWW register for one `(bonus_id, player_slot)` pair.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BonusClaimRegister {
-    pub claimed: bool,
-    pub updated_at_ms: u64,
-    pub seq: u64,
-    pub writer_id: String,
-}
-
-impl BonusClaimRegister {
-    /// Strict total-order comparison key `(updated_at_ms, seq, writer_id)`.
-    pub fn order_key(&self) -> (u64, u64, &str) {
-        (self.updated_at_ms, self.seq, self.writer_id.as_str())
-    }
-}
-
-/// Wire DTO for LAN synchronization of permanent campaign bonus claims (`P2-N5`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BonusSyncDelta {
-    pub bonus_id: String,
-    pub player_slot: PlayerSlot,
-    pub claimed: bool,
-    pub updated_at_ms: u64,
-    pub seq: u64,
-    pub writer_id: String,
-}
-
-impl BonusSyncDelta {
-    pub fn order_key(&self) -> (u64, u64, &str) {
-        (self.updated_at_ms, self.seq, self.writer_id.as_str())
-    }
-
-    pub fn to_register(&self) -> BonusClaimRegister {
-        BonusClaimRegister {
-            claimed: self.claimed,
-            updated_at_ms: self.updated_at_ms,
-            seq: self.seq,
-            writer_id: self.writer_id.clone(),
-        }
-    }
-}
-
-/// Applies a local toggle to `claims`, stamping
-/// `(updated_at_ms = max(now_ms, prev + 1), seq = prev.seq + 1, writer_id)`
-/// and returning the resulting [`BonusSyncDelta`] for LAN broadcast.
-pub fn apply_local_bonus_toggle(
-    claims: &mut BTreeMap<BonusKey, BonusClaimRegister>,
-    bonus_id: &str,
-    player_slot: PlayerSlot,
-    claimed: bool,
-    now_ms: u64,
-    writer_id: &str,
-) -> Option<BonusSyncDelta> {
-    bonus_by_id(bonus_id)?;
-
-    let key = BonusKey::new(bonus_id, player_slot);
-    let (next_ts, next_seq) = match claims.get(&key) {
-        Some(prev) => (
-            now_ms.max(prev.updated_at_ms.saturating_add(1)),
-            prev.seq.saturating_add(1),
-        ),
-        None => (now_ms.max(1), 1),
-    };
-
-    let reg = BonusClaimRegister {
-        claimed,
-        updated_at_ms: next_ts,
-        seq: next_seq,
-        writer_id: writer_id.to_string(),
-    };
-    claims.insert(key, reg);
-
-    Some(BonusSyncDelta {
-        bonus_id: bonus_id.to_string(),
-        player_slot,
-        claimed,
-        updated_at_ms: next_ts,
-        seq: next_seq,
-        writer_id: writer_id.to_string(),
-    })
-}
-
-/// Merges a remote [`BonusSyncDelta`] into `claims` strictly by
-/// `(updated_at_ms, seq, writer_id)`. Returns `true` if local state changed.
-pub fn apply_remote_bonus_delta(
-    claims: &mut BTreeMap<BonusKey, BonusClaimRegister>,
-    delta: &BonusSyncDelta,
-) -> bool {
-    if bonus_by_id(&delta.bonus_id).is_none() {
-        return false;
-    }
-
-    let key = BonusKey::new(delta.bonus_id.clone(), delta.player_slot);
-    match claims.get(&key) {
-        Some(current) if delta.order_key() <= current.order_key() => false,
-        _ => {
-            claims.insert(key, delta.to_register());
-            true
-        }
-    }
-}
-
-/// Computes the claimed KPI totals for a single [`PlayerSlot`].
-pub fn claimed_totals(
-    claims: &BTreeMap<BonusKey, BonusClaimRegister>,
-    slot: PlayerSlot,
-) -> BonusRewardSummary {
-    let mut sum = BonusRewardSummary::default();
-    for row in &BONUS_CATALOG {
-        let key = BonusKey::new(row.id, slot);
-        if claims.get(&key).is_some_and(|reg| reg.claimed) {
-            sum.weapon_set_passives += row.weapon_set_passives;
-            sum.max_spirit += row.max_spirit;
-            sum.cold_res += row.cold_res;
-            sum.lightning_res += row.lightning_res;
-            sum.fire_res += row.fire_res;
-            sum.flat_max_life += row.flat_max_life;
-            sum.percent_max_life += row.percent_max_life;
-        }
     }
     sum
 }
