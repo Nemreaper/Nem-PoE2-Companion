@@ -1,19 +1,23 @@
-//! Visual Equipped Gear Paper-Doll & Trade2 Centerpiece (`Tab 3: 3. Gear & Trade`).
+//! Visual Equipped Gear True PoE 2 Paper-Doll & Direct Trade2 Centerpiece (`Tab 3: 3. Gear & Trade`).
 //!
 //! 100% local and GGG ToS safe: pure `egui::Painter` vector slot silhouettes,
-//! live local resistance/attribute/life/DPS aggregation, slot-direct `Ctrl+V`
-//! paste, and explicit-click official `pathofexile.com/trade2` URL launch.
+//! authentic PoE 2 inventory geometry (Main Hand & Off Hand with synced `[I]`/`[II]`
+//! Weapon Set swap tabs, Helmet, Body Armour, Amulet, Left/Right Rings, Gloves,
+//! Belt, Boots, Life Flask, Mana Flask, and 3-slot horizontal Charm strip),
+//! dedicated Upgrade Status summary bar outside the doll, live resistance/attribute/DPS
+//! aggregation, slot-direct `Ctrl+V` paste, and explicit-click official
+//! `pathofexile.com/trade2` URL launch & copy on every slot.
 
 use std::collections::BTreeMap;
 
 use eframe::egui::{
     self, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 use nem_poe2_core::{
-    EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation, GearSlot,
-    GearSlotPriority, ItemRarity, SessionEvent, SlotUpgradeGrade, aggregate_equipped_totals,
-    build_trade2_slot_search,
+    EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation, GearSlotPriority,
+    ItemRarity, SessionEvent, SlotUpgradeGrade, WeaponSet,
+    aggregate_equipped_totals_for_weapon_set,
 };
 
 use crate::app::CompanionApp;
@@ -23,9 +27,171 @@ use crate::theme::{
     INK_DIM, INK_MUTED, INK_SECONDARY, RED, RED_SOFT,
 };
 
+/// Exact deterministic geometry of the True PoE 2 Paper Doll inside `doll_rect`.
+#[derive(Debug, Clone)]
+pub struct PaperDollLayout {
+    pub doll_rect: Rect,
+    pub main_hand_tabs: [Rect; 2],
+    pub off_hand_tabs: [Rect; 2],
+    pub charm_strip_rect: Rect,
+    pub slot_rects: BTreeMap<EquippedSlot, Rect>,
+}
+
+impl PaperDollLayout {
+    /// Returns the exact bounding rect of `slot` in this layout, if currently visible.
+    pub fn rect_of(&self, slot: EquippedSlot) -> Option<Rect> {
+        self.slot_rects.get(&slot).copied()
+    }
+}
+
+/// Computes the deterministic True PoE 2 inventory silhouette rects inside `doll_rect`
+/// for the active `weapon_set`, scaling cleanly across `960x600` and `1280x820`
+/// with zero overlap and zero horizontal overflow.
+pub fn compute_paper_doll_layout(doll_rect: Rect, weapon_set: WeaponSet) -> PaperDollLayout {
+    let pad = 6.0_f32;
+    let inner_w = (doll_rect.width() - pad * 2.0).max(280.0);
+    let g = 6.0_f32;
+
+    let x0 = doll_rect.left() + pad;
+    let y0 = doll_rect.top() + pad;
+
+    // 5 symmetric horizontal tracks matching the in-game PoE 2 inventory silhouette:
+    // [Main Hand] [Left Ring] [Helmet / Body Armour / Belt] [Amulet / Right Ring] [Off Hand]
+    let u = (inner_w - 4.0 * g) / 5.50;
+    let w_wpn = (u * 1.18).floor();
+    let w_jewel = (u * 0.86).floor();
+    let w_center = (inner_w - 4.0 * g - 2.0 * w_wpn - 2.0 * w_jewel).floor();
+
+    let x_mh = x0;
+    let x_lring = x_mh + w_wpn + g;
+    let x_center = x_lring + w_jewel + g;
+    let x_rj = x_center + w_center + g;
+    let x_oh = x_rj + w_jewel + g;
+
+    // Vertical tracks matching exact PoE 2 proportions (all 15 slots fit above the fold at 1280x820).
+    let tab_h = 20.0_f32;
+    let y_top = y0 + tab_h;
+    let h_helm = 66.0_f32;
+    let y_body = y_top + h_helm + g;
+    let h_body = 130.0_f32;
+    let h_jewel = ((h_body - g) * 0.5).floor();
+    let y_ring = y_body + h_jewel + g;
+    let h_wpn = h_helm + g + h_body;
+
+    let y_belt = y_body + h_body + g;
+    let h_belt = 60.0_f32;
+    let h_gb = 66.0_f32;
+    let w_gb = ((w_wpn + g + w_jewel) * 0.64).floor();
+
+    let y_bot = y_belt + h_gb + g;
+    let h_flask = 78.0_f32;
+    let h_charm = 66.0_f32;
+    let y_charm = y_bot + ((h_flask - h_charm) * 0.5).floor();
+
+    // Attached [I] [II] weapon set swap tabs directly above Main Hand & Off Hand.
+    let tab_gap = 3.0_f32;
+    let half_tab_w = ((w_wpn - tab_gap) * 0.5).floor();
+    let main_hand_tabs = [
+        Rect::from_min_size(pos2(x_mh, y0), vec2(half_tab_w, tab_h - 1.0)),
+        Rect::from_min_size(
+            pos2(x_mh + half_tab_w + tab_gap, y0),
+            vec2(w_wpn - half_tab_w - tab_gap, tab_h - 1.0),
+        ),
+    ];
+    let off_hand_tabs = [
+        Rect::from_min_size(pos2(x_oh, y0), vec2(half_tab_w, tab_h - 1.0)),
+        Rect::from_min_size(
+            pos2(x_oh + half_tab_w + tab_gap, y0),
+            vec2(w_wpn - half_tab_w - tab_gap, tab_h - 1.0),
+        ),
+    ];
+
+    // Main slots.
+    let main_hand_rect = Rect::from_min_size(pos2(x_mh, y_top), vec2(w_wpn, h_wpn));
+    let off_hand_rect = Rect::from_min_size(pos2(x_oh, y_top), vec2(w_wpn, h_wpn));
+    let helmet_rect = Rect::from_min_size(pos2(x_center, y_top), vec2(w_center, h_helm));
+    let body_rect = Rect::from_min_size(pos2(x_center, y_body), vec2(w_center, h_body));
+    let amulet_rect = Rect::from_min_size(pos2(x_rj, y_body), vec2(w_jewel, h_jewel));
+    let left_ring_rect = Rect::from_min_size(pos2(x_lring, y_ring), vec2(w_jewel, h_jewel));
+    let right_ring_rect = Rect::from_min_size(pos2(x_rj, y_ring), vec2(w_jewel, h_jewel));
+    let belt_rect = Rect::from_min_size(pos2(x_center, y_belt), vec2(w_center, h_belt));
+    let gloves_rect = Rect::from_min_size(pos2(x_lring + w_jewel - w_gb, y_belt), vec2(w_gb, h_gb));
+    let boots_rect = Rect::from_min_size(pos2(x_rj, y_belt), vec2(w_gb, h_gb));
+
+    // Bottom Flask + 3-Charm horizontal strip.
+    let w_flask = (w_wpn * 0.86).clamp(80.0, 122.0).floor();
+    let charm_pad = 5.0_f32;
+    let flask_gap = g + 2.0;
+    let charm_strip_max_w = (inner_w - 2.0 * w_flask - 2.0 * flask_gap).max(204.0);
+    let charm_strip_w = (w_center + w_jewel * 1.75)
+        .min(charm_strip_max_w)
+        .max(204.0)
+        .floor();
+    let center_x = x_center + w_center * 0.5;
+    let charm_strip_left = (center_x - charm_strip_w * 0.5).floor();
+    let charm_strip_rect = Rect::from_min_size(
+        pos2(charm_strip_left, y_charm - charm_pad),
+        vec2(charm_strip_w, h_charm + charm_pad * 2.0),
+    );
+
+    let charm_gap = 5.0_f32;
+    let charm_inner_w = charm_strip_w - charm_pad * 2.0;
+    let charm_w = ((charm_inner_w - charm_gap * 2.0) / 3.0).floor();
+    let c1_x = charm_strip_left + charm_pad;
+    let c2_x = c1_x + charm_w + charm_gap;
+    let c3_x = c2_x + charm_w + charm_gap;
+    let c3_w = (charm_strip_left + charm_strip_w - charm_pad - c3_x).max(charm_w);
+
+    let charm1_rect = Rect::from_min_size(pos2(c1_x, y_charm), vec2(charm_w, h_charm));
+    let charm2_rect = Rect::from_min_size(pos2(c2_x, y_charm), vec2(charm_w, h_charm));
+    let charm3_rect = Rect::from_min_size(pos2(c3_x, y_charm), vec2(c3_w, h_charm));
+
+    let life_right = charm_strip_rect.left() - flask_gap;
+    let life_left = (life_right - w_flask).max(x0);
+    let life_flask_rect = Rect::from_min_size(
+        pos2(life_left, y_bot),
+        vec2(life_right - life_left, h_flask),
+    );
+
+    let mana_left = charm_strip_rect.right() + flask_gap;
+    let mana_right = (mana_left + w_flask).min(x0 + inner_w);
+    let mana_flask_rect = Rect::from_min_size(
+        pos2(mana_left, y_bot),
+        vec2(mana_right - mana_left, h_flask),
+    );
+
+    let mut slot_rects = BTreeMap::new();
+    slot_rects.insert(weapon_set.main_hand_slot(), main_hand_rect);
+    slot_rects.insert(weapon_set.off_hand_slot(), off_hand_rect);
+    slot_rects.insert(EquippedSlot::Helmet, helmet_rect);
+    slot_rects.insert(EquippedSlot::BodyArmour, body_rect);
+    slot_rects.insert(EquippedSlot::Amulet, amulet_rect);
+    slot_rects.insert(EquippedSlot::Ring1, left_ring_rect);
+    slot_rects.insert(EquippedSlot::Ring2, right_ring_rect);
+    slot_rects.insert(EquippedSlot::Gloves, gloves_rect);
+    slot_rects.insert(EquippedSlot::Belt, belt_rect);
+    slot_rects.insert(EquippedSlot::Boots, boots_rect);
+    slot_rects.insert(EquippedSlot::LifeFlask, life_flask_rect);
+    slot_rects.insert(EquippedSlot::ManaFlask, mana_flask_rect);
+    slot_rects.insert(EquippedSlot::Charm1, charm1_rect);
+    slot_rects.insert(EquippedSlot::Charm2, charm2_rect);
+    slot_rects.insert(EquippedSlot::Charm3, charm3_rect);
+
+    PaperDollLayout {
+        doll_rect,
+        main_hand_tabs,
+        off_hand_tabs,
+        charm_strip_rect,
+        slot_rects,
+    }
+}
+
+/// Minimum height of the True PoE 2 Paper Doll coordinate canvas.
+pub const PAPER_DOLL_CANVAS_HEIGHT: f32 = 390.0;
+
 /// Renders **`3. Gear & Trade`** (`AppTab::GearAndTrade`) fitting cleanly at
 /// both `960x600` and `1280x820` with zero horizontal overflow.
-pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egui::Context) {
+pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Context) {
     let Some(active_build) = app.session.active_build().cloned() else {
         crate::tabs::render_empty_builds_card(app, ui);
         return;
@@ -36,45 +202,66 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
         return;
     };
 
+    let active_weapon_set = app.active_weapon_set();
     let equipped_map: BTreeMap<EquippedSlot, EquippedItem> = app
         .session
         .active_equipped_gear()
         .cloned()
         .unwrap_or_default();
-    let totals = aggregate_equipped_totals(&equipped_map);
+    let totals = aggregate_equipped_totals_for_weapon_set(&equipped_map, active_weapon_set);
     let gear_eval = app
         .session
         .evaluate_active_equipped_gear(Some(app.selected_bracket_idx));
+
+    let alt_set = active_weapon_set.opposite();
+    let alt_set_equipped_count = [alt_set.main_hand_slot(), alt_set.off_hand_slot()]
+        .into_iter()
+        .filter(|s| equipped_map.contains_key(s))
+        .count();
+
+    let visible_slots = EquippedSlot::visible_for_weapon_set(active_weapon_set);
+    let stale_count = gear_eval.upgrade_priority_count;
+    let fresh_count = totals.equipped_count.saturating_sub(stale_count);
+    let missing_count = visible_slots.len().saturating_sub(totals.equipped_count);
 
     let mut do_paste_clipboard: Option<Option<EquippedSlot>> = None;
     let mut do_drawer_parse: Option<(String, Option<EquippedSlot>)> = None;
     let mut do_clear_all = false;
     let mut do_clear_slot: Option<EquippedSlot> = None;
-    let mut do_trade_slot: Option<GearSlot> = None;
+    let mut do_trade_slot: Option<EquippedSlot> = None;
+    let mut do_copy_trade_url: Option<EquippedSlot> = None;
     let mut do_trade_unique: Option<String> = None;
     let mut select_slot_req: Option<EquippedSlot> = None;
+    let mut switch_weapon_set_req: Option<WeaponSet> = None;
 
     let avail_w = (ui.available_width() - 14.0).floor().max(240.0);
     ui.set_max_width(avail_w);
 
     // -----------------------------------------------------------------------
-    // 1. TOP BAR: Batch Paste Controls + Live Resistances & Attribute Totals
+    // 1. DEDICATED COMPACT SUMMARY & UPGRADE STATUS BAR (OUTSIDE THE DOLL)
     // -----------------------------------------------------------------------
     theme::card_frame().show(ui, |ui| {
         let card_inner_w = (avail_w - 32.0).max(200.0);
         ui.set_width(card_inner_w);
         ui.set_max_width(card_inner_w);
-        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.spacing_mut().item_spacing.y = 4.0;
 
-        // Action strip.
+        // Row 1: Primary Paste CTA + Equipped / Stale / Fresh / Missing summary pills.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            theme::card_heading(ui, "Equipped Gear & Live Totals");
-            if theme::accent_button(ui, "Paste Gear (Ctrl+V)", CYAN, CYAN_SOFT, CYAN, true)
-                .on_hover_text(
-                    "Read PoE 2 Ctrl+C / Alt+Ctrl+C item tooltip(s) from clipboard (100% local)",
-                )
-                .clicked()
+            theme::card_heading(ui, "Equipped Gear & Upgrade Status");
+            if theme::accent_button(
+                ui,
+                "Paste Equipped Item (Ctrl+V)",
+                CYAN,
+                CYAN_SOFT,
+                CYAN,
+                true,
+            )
+            .on_hover_text(
+                "Read PoE 2 Ctrl+C / Alt+Ctrl+C item tooltip(s) from clipboard (100% local)",
+            )
+            .clicked()
             {
                 do_paste_clipboard = Some(None);
             }
@@ -82,34 +269,68 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
             if theme::seg_button(ui, "Paste Box...", drawer_open, CYAN) {
                 app.gear_paste_drawer_open = !app.gear_paste_drawer_open;
             }
-            if totals.equipped_count > 0 {
+            theme::tag_badge(
+                ui,
+                &format!("{}/15 Equipped", totals.equipped_count),
+                if totals.equipped_count > 0 {
+                    GREEN
+                } else {
+                    INK_DIM
+                },
+                if totals.equipped_count > 0 {
+                    GREEN_SOFT
+                } else {
+                    BG_STAGE
+                },
+                if totals.equipped_count > 0 {
+                    GREEN
+                } else {
+                    BORDER
+                },
+            );
+            if stale_count > 0 {
+                theme::tag_badge(ui, &format!("{stale_count} Stale"), RED, RED_SOFT, RED);
+            }
+            if fresh_count > 0 {
                 theme::tag_badge(
                     ui,
-                    &format!("{}/10 Equipped", totals.equipped_count),
+                    &format!("{fresh_count} On-Pace"),
                     GREEN,
                     GREEN_SOFT,
                     GREEN,
                 );
-                if theme::accent_button(ui, "Clear Gear", RED, RED_SOFT, RED, true).clicked() {
-                    do_clear_all = true;
-                }
-            } else {
-                theme::tag_badge(ui, "0/10 Equipped", INK_DIM, BG_STAGE, BORDER);
+            }
+            if missing_count > 0 {
+                theme::tag_badge(
+                    ui,
+                    &format!("{missing_count} Empty"),
+                    INK_DIM,
+                    BG_STAGE,
+                    BORDER,
+                );
+            }
+            if alt_set_equipped_count > 0 {
+                theme::tag_badge(
+                    ui,
+                    &format!("Set {}: {alt_set_equipped_count}/2", alt_set.label()),
+                    GOLD,
+                    GOLD_SOFT,
+                    GOLD,
+                );
             }
             if totals.equipped_count > 0
                 && (totals.fire_res < 75 || totals.cold_res < 75 || totals.lightning_res < 75)
             {
                 theme::tag_badge(ui, "UNCAPPED RES", RED, RED_SOFT, RED);
             }
-            ui.label(
-                RichText::new("(Gear Only · 100% Local)")
-                    .monospace()
-                    .size(10.0)
-                    .color(INK_DIM),
-            );
+            if !equipped_map.is_empty()
+                && theme::accent_button(ui, "Clear Gear", RED, RED_SOFT, RED, true).clicked()
+            {
+                do_clear_all = true;
+            }
         });
 
-        // Collapsible manual/batch Paste Box drawer.
+        // Collapsible manual/batch Paste Box drawer (all 17 logical slots).
         if app.gear_paste_drawer_open {
             Frame::new()
                 .fill(BG_STAGE)
@@ -134,7 +355,7 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
                             .unwrap_or("Auto Slot");
                         egui::ComboBox::from_id_salt("doll_paste_target_slot_combo")
                             .selected_text(target_label)
-                            .width(120.0)
+                            .width(135.0)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut app.gear_paste_target_slot,
@@ -160,7 +381,7 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
                             .desired_width(drawer_w)
                             .font(egui::FontId::monospace(11.0))
                             .hint_text(
-                                "Hover item(s) in PoE 2, press Ctrl+C (or Alt+Ctrl+C), and paste here...",
+                                "Hover item(s) in PoE 2 (weapons, armor, flasks, charms), press Ctrl+C, and paste here...",
                             ),
                     );
                     ui.add_space(4.0);
@@ -188,7 +409,123 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
                 });
         }
 
-        // Resistances row (4 cap progress tiles against 75% cap).
+        // Row 2: Top Upgrades Right Now quick-select strip (strictly OUTSIDE the doll).
+        let (status_border, status_fill, status_color) = if stale_count > 0 {
+            (RED, RED_SOFT, RED)
+        } else if totals.equipped_count > 0 {
+            (GREEN, GREEN_SOFT, GREEN)
+        } else {
+            (BORDER, BG_STAGE, BRONZE)
+        };
+        Frame::new()
+            .fill(status_fill)
+            .stroke(Stroke::new(1.0, status_border))
+            .corner_radius(CornerRadius::same(3))
+            .inner_margin(Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                let bar_w = (card_inner_w - 20.0).max(160.0);
+                ui.set_width(bar_w);
+                ui.set_max_width(bar_w);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.label(
+                        RichText::new("UPGRADE STATUS")
+                            .monospace()
+                            .strong()
+                            .size(10.0)
+                            .color(status_color),
+                    );
+                    if !gear_eval.top_upgrades.is_empty() {
+                        ui.label(
+                            RichText::new(format!(
+                                "Top Upgrades Right Now (Lv {}):",
+                                gear_eval.evaluated_at_level
+                            ))
+                            .size(11.0)
+                            .color(INK_SECONDARY),
+                        );
+                        for ev in gear_eval.top_upgrades.iter().take(3) {
+                            Frame::new()
+                                .fill(BG_OBSIDIAN)
+                                .stroke(Stroke::new(1.0, RED))
+                                .corner_radius(CornerRadius::same(3))
+                                .inner_margin(Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(format!(
+                                                        "{}: {}",
+                                                        ev.slot.short_label(),
+                                                        truncate_chars(&ev.item.item_name, 16)
+                                                    ))
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(INK),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!(
+                                                "Select {} ({})",
+                                                ev.slot.display_name(),
+                                                ev.reason
+                                            ))
+                                            .clicked()
+                                        {
+                                            select_slot_req = Some(ev.slot);
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Trade2")
+                                                        .size(9.5)
+                                                        .strong()
+                                                        .color(CYAN),
+                                                )
+                                                .fill(CYAN_SOFT)
+                                                .stroke(Stroke::new(1.0, CYAN))
+                                                .corner_radius(CornerRadius::same(2)),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!(
+                                                "Open official Trade2 search for {}",
+                                                ev.slot.display_name()
+                                            ))
+                                            .clicked()
+                                        {
+                                            do_trade_slot = Some(ev.slot);
+                                        }
+                                    });
+                                });
+                        }
+                    } else if totals.equipped_count > 0 {
+                        ui.label(
+                            RichText::new(format!(
+                                "All {} pasted slot(s) on-pace for Lv {} (Weapon Set {})",
+                                totals.equipped_count,
+                                gear_eval.evaluated_at_level,
+                                active_weapon_set.label()
+                            ))
+                            .size(11.0)
+                            .color(INK_SECONDARY),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "Press Ctrl+C on any PoE 2 item and Ctrl+V here to track upgrades & launch 1-click Trade2 searches (100% Local)",
+                            )
+                            .size(11.0)
+                            .color(INK_MUTED),
+                        );
+                    }
+                });
+            });
+
+        // Row 3: Resistances (4 cap tiles) + Core Attribute/DPS strip.
         let res_gap = 8.0_f32;
         let res_tile_w = ((card_inner_w - res_gap * 3.0) / 4.0).floor().max(80.0);
         ui.horizontal_top(|ui| {
@@ -199,23 +536,22 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
             render_resistance_tile(ui, res_tile_w, "CHAOS", totals.chaos_res, true);
         });
 
-        // Core Stats strip (STR, DEX, INT, MAX LIFE, WPN DPS, + Spirit / Defences).
-        render_attribute_and_dps_strip(ui, &totals);
+        render_attribute_and_dps_strip(ui, &totals, active_weapon_set);
     });
 
     ui.add_space(6.0);
 
     // -----------------------------------------------------------------------
-    // 2. MAIN SPLIT BODY: Left 10-Slot Paper-Doll (~58%) | Right Inspector (~42%)
+    // 2. MAIN SPLIT BODY: Left True PoE 2 Paper-Doll (~60%) | Right Inspector (~40%)
     // -----------------------------------------------------------------------
     let split_gap = 10.0_f32;
-    let left_w = ((avail_w - split_gap) * 0.58).floor().max(320.0);
+    let left_w = ((avail_w - split_gap) * 0.60).floor().max(380.0);
     let right_w = (avail_w - split_gap - left_w).floor().max(260.0);
 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = split_gap;
 
-        // LEFT COLUMN: 10-Slot Visual RPG Paper-Doll Grid.
+        // LEFT COLUMN: Authentic PoE 2 Spatial Paper-Doll Silhouette.
         ui.allocate_ui_with_layout(
             vec2(left_w, 0.0),
             egui::Layout::top_down(egui::Align::Min),
@@ -223,210 +559,99 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
                 ui.set_width(left_w);
                 ui.set_max_width(left_w);
                 theme::card_frame().show(ui, |ui| {
-                    let grid_inner_w = (left_w - 32.0).max(200.0);
-                    ui.set_width(grid_inner_w);
-                    ui.set_max_width(grid_inner_w);
-                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let doll_inner_w = (left_w - 32.0).max(300.0);
+                    ui.set_width(doll_inner_w);
+                    ui.set_max_width(doll_inner_w);
+                    ui.spacing_mut().item_spacing.y = 6.0;
 
                     ui.horizontal_wrapped(|ui| {
-                        theme::card_heading(ui, "Character Sheet Paper-Doll");
+                        theme::card_heading(ui, "PoE 2 Paper Doll");
+                        theme::tag_badge(
+                            ui,
+                            &format!("Weapon Set {}", active_weapon_set.label()),
+                            GOLD,
+                            GOLD_SOFT,
+                            GOLD,
+                        );
                         ui.label(
-                            RichText::new("Click slot + Ctrl+V to paste directly")
+                            RichText::new("Click slot to inspect · Ctrl+V to paste")
                                 .monospace()
                                 .size(10.0)
                                 .color(INK_DIM),
                         );
                     });
 
-                    let col_gap = 8.0_f32;
-                    let col_w = ((grid_inner_w - col_gap * 2.0) / 3.0).floor().max(80.0);
+                    // Allocate the deterministic paper-doll canvas rect.
+                    let (doll_rect, _) = ui.allocate_exact_size(
+                        vec2(doll_inner_w, PAPER_DOLL_CANVAS_HEIGHT),
+                        Sense::hover(),
+                    );
+                    let layout = compute_paper_doll_layout(doll_rect, active_weapon_set);
 
-                    // Row 1: Weapon | Helmet | Offhand
-                    render_doll_slot_row(
-                        ui,
-                        col_w,
-                        col_gap,
-                        [
-                            EquippedSlot::Weapon,
-                            EquippedSlot::Helmet,
-                            EquippedSlot::Offhand,
-                        ],
-                        app.selected_paper_doll_slot,
-                        &equipped_map,
-                        &gear_eval.evaluations,
-                        &bracket.gear_priorities,
-                        &mut select_slot_req,
-                        &mut do_paste_clipboard,
-                        &mut do_trade_slot,
+                    // Subtle obsidian backdrop & 3-Charm horizontal bezel frame.
+                    let painter = ui.painter();
+                    painter.rect_filled(doll_rect, CornerRadius::same(4), BG_VOID);
+                    painter.rect_stroke(
+                        doll_rect,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0, BORDER),
+                        StrokeKind::Inside,
+                    );
+                    painter.rect_filled(
+                        layout.charm_strip_rect,
+                        CornerRadius::same(3),
+                        BG_OBSIDIAN,
+                    );
+                    painter.rect_stroke(
+                        layout.charm_strip_rect,
+                        CornerRadius::same(3),
+                        Stroke::new(1.0, BRONZE),
+                        StrokeKind::Inside,
                     );
 
-                    // Row 2: Gloves | Body Armour | Amulet
-                    render_doll_slot_row(
+                    // Attached [I] [II] Weapon Set swap tabs directly above Main Hand and Off Hand.
+                    render_weapon_set_tabs(
                         ui,
-                        col_w,
-                        col_gap,
-                        [
-                            EquippedSlot::Gloves,
-                            EquippedSlot::BodyArmour,
-                            EquippedSlot::Amulet,
-                        ],
-                        app.selected_paper_doll_slot,
-                        &equipped_map,
-                        &gear_eval.evaluations,
-                        &bracket.gear_priorities,
-                        &mut select_slot_req,
-                        &mut do_paste_clipboard,
-                        &mut do_trade_slot,
+                        "mh_swap",
+                        layout.main_hand_tabs,
+                        active_weapon_set,
+                        equipped_map.contains_key(&EquippedSlot::Weapon),
+                        equipped_map.contains_key(&EquippedSlot::Weapon2),
+                        &mut switch_weapon_set_req,
+                    );
+                    render_weapon_set_tabs(
+                        ui,
+                        "oh_swap",
+                        layout.off_hand_tabs,
+                        active_weapon_set,
+                        equipped_map.contains_key(&EquippedSlot::Offhand),
+                        equipped_map.contains_key(&EquippedSlot::Offhand2),
+                        &mut switch_weapon_set_req,
                     );
 
-                    // Row 3: Ring 1 | Belt | Ring 2
-                    render_doll_slot_row(
-                        ui,
-                        col_w,
-                        col_gap,
-                        [
-                            EquippedSlot::Ring1,
-                            EquippedSlot::Belt,
-                            EquippedSlot::Ring2,
-                        ],
-                        app.selected_paper_doll_slot,
-                        &equipped_map,
-                        &gear_eval.evaluations,
-                        &bracket.gear_priorities,
-                        &mut select_slot_req,
-                        &mut do_paste_clipboard,
-                        &mut do_trade_slot,
-                    );
-
-                    // Row 4: Quick 3-Step Tip | Boots | Flagged Upgrades Pill
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = col_gap;
-
-                        // Col 1: Quick 3-step tip plate.
-                        ui.allocate_ui_with_layout(
-                            vec2(col_w, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                Frame::new()
-                                    .fill(BG_STAGE)
-                                    .stroke(Stroke::new(1.0, BORDER))
-                                    .corner_radius(CornerRadius::same(3))
-                                    .inner_margin(Margin::symmetric(8, 7))
-                                    .show(ui, |ui| {
-                                        let inner = (col_w - 20.0).max(50.0);
-                                        ui.set_width(inner);
-                                        ui.set_max_width(inner);
-                                        ui.set_min_height(92.0);
-                                        ui.label(
-                                            RichText::new("3-STEP LOOP")
-                                                .monospace()
-                                                .strong()
-                                                .size(9.5)
-                                                .color(CYAN),
-                                        );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(
-                                                    "1. Ctrl+C in PoE 2\n2. Click slot + Ctrl+V\n3. Find Upgrade on Trade2",
-                                                )
-                                                .size(10.5)
-                                                .color(INK_MUTED),
-                                            )
-                                            .wrap(),
-                                        );
-                                    });
-                            },
-                        );
-
-                        // Col 2: Boots slot card.
-                        render_doll_slot_card(
+                    // Render every one of the 15 visible PoE 2 inventory slots in its exact rect.
+                    for (&slot, &slot_rect) in &layout.slot_rects {
+                        let priority = slot
+                            .to_gear_slot()
+                            .and_then(|gs| bracket.gear_priorities.iter().find(|gp| gp.slot == gs));
+                        render_positioned_doll_slot(
                             ui,
-                            col_w,
-                            EquippedSlot::Boots,
-                            app.selected_paper_doll_slot == EquippedSlot::Boots,
-                            equipped_map.get(&EquippedSlot::Boots),
-                            gear_eval
-                                .evaluations
-                                .iter()
-                                .find(|e| e.slot == EquippedSlot::Boots),
-                            bracket
-                                .gear_priorities
-                                .iter()
-                                .find(|gp| gp.slot == GearSlot::Boots),
+                            slot_rect,
+                            slot,
+                            app.selected_paper_doll_slot == slot,
+                            equipped_map.get(&slot),
+                            gear_eval.evaluations.iter().find(|e| e.slot == slot),
+                            priority,
                             &mut select_slot_req,
                             &mut do_paste_clipboard,
                             &mut do_trade_slot,
                         );
-
-                        // Col 3: Flagged upgrades summary plate.
-                        ui.allocate_ui_with_layout(
-                            vec2(col_w, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                let has_flagged = gear_eval.upgrade_priority_count > 0;
-                                let (border, fill) = if has_flagged {
-                                    (RED, RED_SOFT)
-                                } else if totals.equipped_count > 0 {
-                                    (GREEN, GREEN_SOFT)
-                                } else {
-                                    (BORDER, BG_STAGE)
-                                };
-                                Frame::new()
-                                    .fill(fill)
-                                    .stroke(Stroke::new(1.0, border))
-                                    .corner_radius(CornerRadius::same(3))
-                                    .inner_margin(Margin::symmetric(8, 7))
-                                    .show(ui, |ui| {
-                                        let inner = (col_w - 20.0).max(50.0);
-                                        ui.set_width(inner);
-                                        ui.set_max_width(inner);
-                                        ui.set_min_height(92.0);
-                                        ui.label(
-                                            RichText::new("UPGRADE STATUS")
-                                                .monospace()
-                                                .strong()
-                                                .size(9.5)
-                                                .color(if has_flagged {
-                                                    RED
-                                                } else if totals.equipped_count > 0 {
-                                                    GREEN
-                                                } else {
-                                                    BRONZE
-                                                }),
-                                        );
-                                        ui.add_space(2.0);
-                                        let status_msg = if has_flagged {
-                                            format!(
-                                                "{} slot(s) flagged Upgrade Priority at Lv {}",
-                                                gear_eval.upgrade_priority_count,
-                                                gear_eval.evaluated_at_level
-                                            )
-                                        } else if totals.equipped_count > 0 {
-                                            format!(
-                                                "All {} pasted slot(s) on-pace for Lv {}",
-                                                totals.equipped_count, gear_eval.evaluated_at_level
-                                            )
-                                        } else {
-                                            "Paste gear to flag stale slots & Trade2 upgrades"
-                                                .to_string()
-                                        };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(status_msg)
-                                                    .size(10.5)
-                                                    .color(INK_SECONDARY),
-                                            )
-                                            .wrap(),
-                                        );
-                                    });
-                            },
-                        );
-                    });
+                    }
                 });
             },
         );
 
-        // RIGHT COLUMN: Selected Slot Inspector (3-Step Trade2 Centerpiece).
+        // RIGHT COLUMN: Selected Slot Inspector & Direct Trade2 Centerpiece.
         ui.allocate_ui_with_layout(
             vec2(right_w, 0.0),
             egui::Layout::top_down(egui::Align::Min),
@@ -440,10 +665,12 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
                     &bracket,
                     &equipped_map,
                     &gear_eval,
-                    &mut select_slot_req,
+                    active_weapon_set,
+                    &mut switch_weapon_set_req,
                     &mut do_paste_clipboard,
                     &mut do_clear_slot,
                     &mut do_trade_slot,
+                    &mut do_copy_trade_url,
                     &mut do_trade_unique,
                 );
             },
@@ -451,45 +678,52 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
     });
 
     // Apply deferred actions cleanly outside borrow scopes.
+    if let Some(ws) = switch_weapon_set_req {
+        app.set_active_weapon_set(ws);
+    }
     if let Some(slot) = select_slot_req {
+        if let Some(ws) = slot.weapon_set()
+            && ws != app.active_weapon_set()
+        {
+            app.set_active_weapon_set(ws);
+        }
         app.selected_paper_doll_slot = slot;
     }
     if let Some((raw, target)) = do_drawer_parse {
-        let outcome = app.paste_equipped_gear_from_text(raw, target);
+        // Normalize selected hint to the active Weapon Set before parsing, and if the
+        // drawer explicitly targets a specific weapon set slot, sync active_weapon_set
+        // so `selected_paper_doll_slot` never desyncs from `active_weapon_set` (`v0.3.2 F1`).
+        app.sync_selected_paper_doll_slot_to_active_weapon_set();
+        let outcome = app.paste_equipped_gear_from_text_with_selected(
+            raw,
+            target,
+            Some(app.selected_paper_doll_slot),
+        );
         if !outcome.equipped_slots.is_empty() {
             app.gear_paste_drawer_text.clear();
             if outcome.equipped_slots.len() == 1 {
-                app.selected_paper_doll_slot = outcome.equipped_slots[0].0;
+                let equipped_slot = outcome.equipped_slots[0].0;
+                if let Some(ws) = equipped_slot.weapon_set()
+                    && ws != app.active_weapon_set()
+                {
+                    app.set_active_weapon_set(ws);
+                }
+                app.selected_paper_doll_slot = equipped_slot;
             }
         }
     } else if let Some(target) = do_paste_clipboard {
         if let Some(slot) = target {
+            if let Some(ws) = slot.weapon_set()
+                && ws != app.active_weapon_set()
+            {
+                app.set_active_weapon_set(ws);
+            }
             app.selected_paper_doll_slot = slot;
             app.paste_equipped_gear_from_clipboard(Some(slot));
         } else {
-            // Top bar "Paste Gear (Ctrl+V)" uses the same smart slot-direct routing.
             match (app.clipboard_reader)() {
                 Ok(text) => {
-                    let parsed = nem_poe2_core::parse_poe2_clipboard_items(&text);
-                    if parsed.items.len() == 1 {
-                        let item = &parsed.items[0];
-                        let selected = app.selected_paper_doll_slot;
-                        let compatible = item.gear_slot == selected.to_gear_slot()
-                            || (item.is_weapon_class && selected == EquippedSlot::Offhand);
-                        if compatible {
-                            let _ = app.paste_equipped_gear_from_text(text, Some(selected));
-                        } else {
-                            let outcome = app.paste_equipped_gear_from_text(text, None);
-                            if let Some(&(routed_slot, _)) = outcome.equipped_slots.first() {
-                                app.selected_paper_doll_slot = routed_slot;
-                            }
-                        }
-                    } else {
-                        let outcome = app.paste_equipped_gear_from_text(text, None);
-                        if outcome.equipped_slots.len() == 1 {
-                            app.selected_paper_doll_slot = outcome.equipped_slots[0].0;
-                        }
-                    }
+                    let _ = app.paste_equipped_gear_smart_on_paper_doll(text);
                 }
                 Err(err) => {
                     app.last_gear_paste_feedback = Some((err.clone(), true));
@@ -504,10 +738,495 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, _ctx: &egu
         app.dispatch_session_event(SessionEvent::ClearAllEquippedGear);
         app.set_toast("Cleared all equipped gear for this build.", false);
     } else if let Some(slot) = do_trade_slot {
-        app.launch_trade2_slot_search(slot);
+        app.launch_trade2_equipped_slot_search(slot);
+    } else if let Some(slot) = do_copy_trade_url {
+        let _ = app.copy_trade2_url_for_equipped_slot(ctx, slot);
     } else if let Some(uniq) = do_trade_unique {
         app.launch_trade2_unique_search(&uniq);
     }
+}
+
+fn render_weapon_set_tabs(
+    ui: &mut Ui,
+    id_prefix: &str,
+    tab_rects: [Rect; 2],
+    active_set: WeaponSet,
+    set1_equipped: bool,
+    set2_equipped: bool,
+    switch_req: &mut Option<WeaponSet>,
+) {
+    let entries = [
+        (WeaponSet::Set1, tab_rects[0], set1_equipped),
+        (WeaponSet::Set2, tab_rects[1], set2_equipped),
+    ];
+    for (ws, rect, has_item) in entries {
+        let is_active = ws == active_set;
+        let fill = if is_active { GOLD_SOFT } else { BG_OBSIDIAN };
+        let stroke_col = if is_active { GOLD } else { BORDER_STRONG };
+        let text_col = if is_active {
+            GOLD
+        } else if has_item {
+            INK_SECONDARY
+        } else {
+            INK_DIM
+        };
+
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(2), fill);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(2),
+            Stroke::new(if is_active { 1.5 } else { 1.0 }, stroke_col),
+            StrokeKind::Inside,
+        );
+        let label = if has_item && !is_active {
+            format!("{}·", ws.label())
+        } else {
+            ws.label().to_string()
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::monospace(11.0),
+            text_col,
+        );
+
+        let resp = ui
+            .interact(rect, ui.scope_id().with((id_prefix, ws)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!(
+                "Switch both Main Hand & Off Hand to Weapon Set {}",
+                ws.label()
+            ));
+        if resp.clicked() {
+            *switch_req = Some(ws);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_positioned_doll_slot(
+    ui: &mut Ui,
+    slot_rect: Rect,
+    slot: EquippedSlot,
+    is_selected: bool,
+    equipped: Option<&EquippedItem>,
+    eval: Option<&EquippedSlotEvaluation>,
+    priority: Option<&GearSlotPriority>,
+    select_slot_req: &mut Option<EquippedSlot>,
+    do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
+    do_trade_slot: &mut Option<EquippedSlot>,
+) {
+    let (border_color, border_w) = if is_selected {
+        (CYAN, 2.0)
+    } else if let Some(ev) = eval {
+        match ev.grade {
+            SlotUpgradeGrade::UpgradePriority => (RED, 1.5),
+            SlotUpgradeGrade::Strong => (GREEN, 1.35),
+            SlotUpgradeGrade::Ok => (rarity_color(ev.item.rarity), 1.25),
+        }
+    } else if let Some(item) = equipped {
+        (rarity_color(item.rarity), 1.25)
+    } else if slot == EquippedSlot::LifeFlask {
+        (Color32::from_rgb(0x6E, 0x2C, 0x33), 1.0)
+    } else if slot == EquippedSlot::ManaFlask {
+        (Color32::from_rgb(0x28, 0x4E, 0x7A), 1.0)
+    } else {
+        (BORDER_STRONG, 1.0)
+    };
+
+    let fill = if is_selected {
+        BG_PLATE_ALT
+    } else if let Some(ev) = eval {
+        match ev.grade {
+            SlotUpgradeGrade::UpgradePriority => Color32::from_rgb(0x2A, 0x16, 0x1A),
+            SlotUpgradeGrade::Strong => Color32::from_rgb(0x13, 0x24, 0x1C),
+            SlotUpgradeGrade::Ok => BG_OBSIDIAN,
+        }
+    } else if equipped.is_some() {
+        BG_OBSIDIAN
+    } else {
+        BG_STAGE
+    };
+
+    let painter = ui.painter();
+    painter.rect_filled(slot_rect, CornerRadius::same(3), fill);
+    painter.rect_stroke(
+        slot_rect,
+        CornerRadius::same(3),
+        Stroke::new(border_w, border_color),
+        StrokeKind::Inside,
+    );
+
+    let is_compact_jewel = matches!(
+        slot,
+        EquippedSlot::Amulet | EquippedSlot::Ring1 | EquippedSlot::Ring2
+    );
+    let is_wide_belt = slot == EquippedSlot::Belt;
+    let is_tall_slot = slot_rect.height() >= 110.0;
+    let is_flask = slot.is_flask();
+    let is_charm = slot.is_charm();
+    let show_inline_paste = slot_rect.width() >= 106.0 && slot_rect.height() >= 64.0;
+
+    let pad_x = if slot_rect.width() < 92.0 { 4.0 } else { 5.0 };
+    let pad_y = if is_compact_jewel || is_wide_belt {
+        2.5
+    } else {
+        4.0
+    };
+    let inner_rect = slot_rect.shrink2(vec2(pad_x, pad_y));
+    let btn_bar_h = if is_compact_jewel { 16.0_f32 } else { 17.0_f32 };
+    let body_rect = Rect::from_min_max(
+        inner_rect.min,
+        pos2(
+            inner_rect.max.x,
+            (inner_rect.max.y - btn_bar_h - 1.0).max(inner_rect.min.y + 12.0),
+        ),
+    );
+    let action_rect = Rect::from_min_max(
+        pos2(
+            inner_rect.min.x,
+            (inner_rect.max.y - btn_bar_h).max(body_rect.max.y),
+        ),
+        inner_rect.max,
+    );
+
+    // Selectable slot body (strictly clipped to body_rect and disjoint from action_rect).
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(body_rect)
+            .id_salt(("doll_slot_body", slot)),
+        |ui| {
+            ui.set_clip_rect(body_rect.intersect(ui.clip_rect()));
+            let bw = body_rect.width().max(30.0);
+            ui.set_width(bw);
+            ui.set_max_width(bw);
+            ui.spacing_mut().item_spacing.y = if is_compact_jewel {
+                1.0
+            } else if is_wide_belt {
+                1.5
+            } else {
+                2.0
+            };
+
+            let display_title = if is_compact_jewel && bw < 84.0 {
+                match slot {
+                    EquippedSlot::Ring1 => "L. Ring",
+                    EquippedSlot::Ring2 => "R. Ring",
+                    _ => slot.short_label(),
+                }
+            } else {
+                slot.short_label()
+            };
+
+            let icon_color = if is_selected {
+                CYAN
+            } else if let Some(item) = equipped {
+                rarity_color(item.rarity)
+            } else if slot == EquippedSlot::LifeFlask {
+                RED
+            } else if slot == EquippedSlot::ManaFlask {
+                BLUE
+            } else if is_charm {
+                GOLD
+            } else {
+                INK_DIM
+            };
+
+            if is_tall_slot {
+                // Tall Main Hand / Off Hand / Body Armour silhouette layout.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(display_title)
+                                .strong()
+                                .size(10.0)
+                                .color(if is_selected { CYAN } else { INK }),
+                        )
+                        .truncate(),
+                    );
+                    if let Some(ev) = eval {
+                        let (lbl, fg, _) = short_grade_badge(ev.grade);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(lbl).monospace().strong().size(8.0).color(fg));
+                        });
+                    }
+                });
+
+                // Centered iconic vector silhouette.
+                let sil_h = if slot_rect.height() >= 165.0 {
+                    44.0
+                } else {
+                    26.0
+                };
+                let sil_w = (bw * 0.54).clamp(24.0, 52.0);
+                ui.vertical_centered(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(sil_w, sil_h), Sense::hover());
+                    draw_slot_silhouette(ui.painter(), icon_rect, slot, icon_color);
+                });
+
+                if let Some(item) = equipped {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(&item.item_name, 18))
+                                .strong()
+                                .size(10.0)
+                                .color(rarity_color(item.rarity)),
+                        )
+                        .truncate(),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(compact_item_metric_line(item))
+                                .monospace()
+                                .size(8.5)
+                                .color(INK_MUTED),
+                        )
+                        .truncate(),
+                    );
+                } else {
+                    let hint = priority
+                        .and_then(|gp| gp.recommended_base.as_deref())
+                        .unwrap_or("Empty · Ctrl+V");
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(hint, 18))
+                                .size(9.0)
+                                .color(BRONZE),
+                        )
+                        .truncate(),
+                    );
+                    if slot_rect.height() >= 150.0
+                        && let Some(top_stat) = priority.and_then(|gp| gp.ranked_stats.first())
+                    {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(truncate_chars(top_stat, 20))
+                                    .size(8.5)
+                                    .color(INK_DIM),
+                            )
+                            .truncate(),
+                        );
+                    }
+                }
+            } else if is_compact_jewel || is_wide_belt {
+                // Compact 1x1 Amulet / Left Ring / Right Ring OR wide 2x1 Belt tile.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let icon_sz = if is_compact_jewel { 13.0 } else { 14.0 };
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(vec2(icon_sz, icon_sz), Sense::hover());
+                    draw_slot_silhouette(ui.painter(), icon_rect, slot, icon_color);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(display_title)
+                                .strong()
+                                .size(9.5)
+                                .color(if is_selected { CYAN } else { INK }),
+                        )
+                        .truncate(),
+                    );
+                    if is_wide_belt && let Some(ev) = eval {
+                        let (lbl, fg, _) = short_grade_badge(ev.grade);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(lbl).monospace().strong().size(8.0).color(fg));
+                        });
+                    }
+                });
+                if let Some(item) = equipped {
+                    let badge_txt = if is_wide_belt {
+                        format!(
+                            "{} · {}",
+                            truncate_chars(&item.item_name, 14),
+                            compact_item_metric_line(item)
+                        )
+                    } else {
+                        item.requires_level
+                            .map(|lv| format!("Lv{lv} {}", item.item_name))
+                            .or_else(|| {
+                                item.item_level
+                                    .map(|lv| format!("i{lv} {}", item.item_name))
+                            })
+                            .unwrap_or_else(|| item.item_name.clone())
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(
+                                &badge_txt,
+                                if is_wide_belt { 24 } else { 15 },
+                            ))
+                            .size(9.0)
+                            .color(rarity_color(item.rarity)),
+                        )
+                        .truncate(),
+                    );
+                } else {
+                    let cue = if is_wide_belt {
+                        priority
+                            .and_then(|gp| gp.recommended_base.as_deref())
+                            .unwrap_or("Empty Belt")
+                    } else {
+                        "Empty"
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(cue, 20))
+                                .size(8.5)
+                                .color(if is_wide_belt { BRONZE } else { INK_DIM }),
+                        )
+                        .truncate(),
+                    );
+                }
+            } else {
+                // Standard Helmet / Gloves / Boots / Flasks / Charms tile.
+                let icon_dim = if is_flask {
+                    vec2(15.0, 20.0)
+                } else if is_charm {
+                    vec2(14.0, 14.0)
+                } else {
+                    vec2(16.0, 16.0)
+                };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (icon_rect, _) = ui.allocate_exact_size(icon_dim, Sense::hover());
+                    draw_slot_silhouette(ui.painter(), icon_rect, slot, icon_color);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(display_title)
+                                .strong()
+                                .size(if is_charm { 9.5 } else { 10.0 })
+                                .color(if is_selected { CYAN } else { INK }),
+                        )
+                        .truncate(),
+                    );
+                    if let Some(ev) = eval
+                        && !is_charm
+                    {
+                        let (lbl, fg, _) = short_grade_badge(ev.grade);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(lbl).monospace().strong().size(8.0).color(fg));
+                        });
+                    }
+                });
+
+                if let Some(item) = equipped {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(&item.item_name, 17))
+                                .strong()
+                                .size(9.5)
+                                .color(rarity_color(item.rarity)),
+                        )
+                        .truncate(),
+                    );
+                    if is_flask || slot_rect.height() >= 76.0 {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(compact_item_metric_line(item))
+                                    .monospace()
+                                    .size(8.5)
+                                    .color(INK_MUTED),
+                            )
+                            .truncate(),
+                        );
+                    }
+                } else {
+                    let hint = if slot == EquippedSlot::LifeFlask {
+                        "Paste Life Flask"
+                    } else if slot == EquippedSlot::ManaFlask {
+                        "Paste Mana Flask"
+                    } else if is_charm {
+                        "Paste Charm"
+                    } else {
+                        priority
+                            .and_then(|gp| gp.recommended_base.as_deref())
+                            .unwrap_or("Click + Ctrl+V")
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(hint, 18))
+                                .size(9.0)
+                                .color(BRONZE),
+                        )
+                        .truncate(),
+                    );
+                }
+            }
+        },
+    );
+
+    let hover_detail = if let Some(item) = equipped {
+        let eval_note = eval.map(|e| format!(" · {}", e.reason)).unwrap_or_default();
+        format!(
+            "{} — {} ({}){eval_note}\nClick to inspect · Ctrl+V to replace",
+            slot.display_name(),
+            item.item_name,
+            item.base_type
+        )
+    } else {
+        format!(
+            "{} (Empty)\nClick to inspect & launch Trade2 · Ctrl+V to paste",
+            slot.display_name()
+        )
+    };
+    let select_resp = ui
+        .interact(
+            body_rect,
+            ui.scope_id().with(("paper_doll_card", slot)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hover_detail);
+    if select_resp.clicked() {
+        *select_slot_req = Some(slot);
+    }
+
+    // Disjoint Direct Trade2 (+ Paste on wider tiles) bottom strip on EVERY slot.
+    ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(action_rect)
+            .id_salt(("doll_slot_actions", slot)),
+        |ui| {
+            ui.set_clip_rect(action_rect.intersect(ui.clip_rect()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.spacing_mut().button_padding = vec2(4.0, 1.0);
+                ui.spacing_mut().interact_size = vec2(20.0, 16.0);
+                if show_inline_paste
+                    && ui
+                        .add(
+                            egui::Button::new(RichText::new("Paste").size(9.0).strong().color(INK))
+                                .fill(BG_ELEVATED)
+                                .stroke(Stroke::new(1.0, BORDER_STRONG))
+                                .corner_radius(CornerRadius::same(2)),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(format!("Paste clipboard item into {}", slot.display_name()))
+                        .clicked()
+                {
+                    *do_paste_clipboard = Some(Some(slot));
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Trade2").size(9.0).strong().color(CYAN))
+                            .fill(CYAN_SOFT)
+                            .stroke(Stroke::new(1.0, CYAN))
+                            .corner_radius(CornerRadius::same(2)),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!(
+                        "Open official pathofexile.com/trade2 search for {}",
+                        slot.display_name()
+                    ))
+                    .clicked()
+                {
+                    *do_trade_slot = Some(slot);
+                }
+            });
+        },
+    );
 }
 
 fn render_resistance_tile(ui: &mut Ui, width: f32, label: &str, value: i32, is_chaos: bool) {
@@ -529,9 +1248,9 @@ fn render_resistance_tile(ui: &mut Ui, width: f32, label: &str, value: i32, is_c
                 .fill(BG_OBSIDIAN)
                 .stroke(Stroke::new(1.0, BORDER))
                 .corner_radius(CornerRadius::same(3))
-                .inner_margin(Margin::symmetric(8, 6))
+                .inner_margin(Margin::symmetric(7, 3))
                 .show(ui, |ui| {
-                    let inner_w = (width - 20.0).max(50.0);
+                    let inner_w = (width - 18.0).max(50.0);
                     ui.set_width(inner_w);
                     ui.set_max_width(inner_w);
                     ui.horizontal(|ui| {
@@ -539,7 +1258,7 @@ fn render_resistance_tile(ui: &mut Ui, width: f32, label: &str, value: i32, is_c
                             RichText::new(label)
                                 .monospace()
                                 .strong()
-                                .size(10.5)
+                                .size(9.5)
                                 .color(INK_MUTED),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -547,13 +1266,13 @@ fn render_resistance_tile(ui: &mut Ui, width: f32, label: &str, value: i32, is_c
                                 RichText::new(format!("{value}% / 75%"))
                                     .monospace()
                                     .strong()
-                                    .size(11.0)
+                                    .size(10.0)
                                     .color(color),
                             );
                         });
                     });
-                    ui.add_space(3.0);
-                    let (bar_rect, _) = ui.allocate_exact_size(vec2(inner_w, 6.0), Sense::hover());
+                    ui.add_space(2.0);
+                    let (bar_rect, _) = ui.allocate_exact_size(vec2(inner_w, 4.0), Sense::hover());
                     let painter = ui.painter();
                     painter.rect_filled(bar_rect, CornerRadius::same(2), BG_VOID);
                     let frac = (value.clamp(0, 75) as f32) / 75.0;
@@ -575,7 +1294,11 @@ fn render_resistance_tile(ui: &mut Ui, width: f32, label: &str, value: i32, is_c
     );
 }
 
-fn render_attribute_and_dps_strip(ui: &mut Ui, totals: &EquippedGearTotals) {
+fn render_attribute_and_dps_strip(
+    ui: &mut Ui,
+    totals: &EquippedGearTotals,
+    active_weapon_set: WeaponSet,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -588,7 +1311,12 @@ fn render_attribute_and_dps_strip(ui: &mut Ui, totals: &EquippedGearTotals) {
             totals.max_life.to_string()
         };
         stat_chip(ui, "MAX LIFE", &life_str, GREEN);
-        stat_chip(ui, "WPN DPS", &totals.weapon_total_dps.to_string(), BRAND);
+        stat_chip(
+            ui,
+            &format!("WPN DPS ({})", active_weapon_set.label()),
+            &totals.weapon_total_dps.to_string(),
+            BRAND,
+        );
         if totals.total_spirit > 0 {
             stat_chip(ui, "SPIRIT", &totals.total_spirit.to_string(), CYAN);
         }
@@ -620,45 +1348,11 @@ fn stat_chip(ui: &mut Ui, label: &str, value: &str, accent: Color32) {
                     RichText::new(value)
                         .monospace()
                         .strong()
-                        .size(11.0)
+                        .size(10.5)
                         .color(accent),
                 );
             });
         });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_doll_slot_row(
-    ui: &mut Ui,
-    col_w: f32,
-    col_gap: f32,
-    slots: [EquippedSlot; 3],
-    selected_slot: EquippedSlot,
-    equipped_map: &BTreeMap<EquippedSlot, EquippedItem>,
-    evaluations: &[EquippedSlotEvaluation],
-    gear_priorities: &[GearSlotPriority],
-    select_slot_req: &mut Option<EquippedSlot>,
-    do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
-    do_trade_slot: &mut Option<GearSlot>,
-) {
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = col_gap;
-        for slot in slots {
-            let gear_slot = slot.to_gear_slot();
-            render_doll_slot_card(
-                ui,
-                col_w,
-                slot,
-                selected_slot == slot,
-                equipped_map.get(&slot),
-                evaluations.iter().find(|e| e.slot == slot),
-                gear_priorities.iter().find(|gp| gp.slot == gear_slot),
-                select_slot_req,
-                do_paste_clipboard,
-                do_trade_slot,
-            );
-        }
-    });
 }
 
 fn rarity_color(rarity: ItemRarity) -> Color32 {
@@ -697,198 +1391,6 @@ fn truncate_chars(raw: &str, max_chars: usize) -> String {
     format!("{prefix}..")
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_doll_slot_card(
-    ui: &mut Ui,
-    col_w: f32,
-    slot: EquippedSlot,
-    is_selected: bool,
-    equipped: Option<&EquippedItem>,
-    eval: Option<&EquippedSlotEvaluation>,
-    priority: Option<&GearSlotPriority>,
-    select_slot_req: &mut Option<EquippedSlot>,
-    do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
-    do_trade_slot: &mut Option<GearSlot>,
-) {
-    let (border_color, border_w) = if is_selected {
-        (CYAN, 2.0)
-    } else if let Some(item) = equipped {
-        (rarity_color(item.rarity), 1.25)
-    } else {
-        (BORDER, 1.0)
-    };
-    let fill = if is_selected {
-        BG_PLATE_ALT
-    } else if equipped.is_some() {
-        BG_OBSIDIAN
-    } else {
-        BG_STAGE
-    };
-
-    ui.allocate_ui_with_layout(
-        vec2(col_w, 0.0),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            Frame::new()
-                .fill(fill)
-                .stroke(Stroke::new(border_w, border_color))
-                .corner_radius(CornerRadius::same(3))
-                .inner_margin(Margin::symmetric(7, 6))
-                .show(ui, |ui| {
-                    let inner_w = (col_w - 20.0).max(50.0);
-                    ui.set_width(inner_w);
-                    ui.set_max_width(inner_w);
-                    ui.spacing_mut().item_spacing.y = 4.0;
-
-                    // Selectable body region (strictly disjoint from Paste/Trade2 buttons below).
-                    let body_resp = ui.vertical(|ui| {
-                        ui.set_width(inner_w);
-                        ui.set_max_width(inner_w);
-                        ui.set_min_height(66.0);
-
-                        // Top header: Pure vector silhouette + Slot Name + Grade badge.
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            let (icon_rect, _) =
-                                ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                            let icon_color = if is_selected {
-                                CYAN
-                            } else if let Some(item) = equipped {
-                                rarity_color(item.rarity)
-                            } else {
-                                INK_DIM
-                            };
-                            draw_slot_silhouette(ui.painter(), icon_rect, slot, icon_color);
-
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                let name_w = (inner_w - 26.0).max(36.0);
-                                ui.set_max_width(name_w);
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(slot.display_name())
-                                            .strong()
-                                            .size(11.0)
-                                            .color(if is_selected { CYAN } else { INK }),
-                                    )
-                                    .truncate(),
-                                );
-                                if let Some(ev) = eval {
-                                    let (lbl, fg, _) = short_grade_badge(ev.grade);
-                                    ui.label(
-                                        RichText::new(lbl).monospace().strong().size(9.0).color(fg),
-                                    );
-                                } else {
-                                    ui.label(
-                                        RichText::new("EMPTY").monospace().size(9.0).color(INK_DIM),
-                                    );
-                                }
-                            });
-                        });
-
-                        if let Some(item) = equipped {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(truncate_chars(&item.item_name, 22))
-                                        .strong()
-                                        .size(11.0)
-                                        .color(rarity_color(item.rarity)),
-                                )
-                                .truncate(),
-                            );
-                            let metric_line = compact_item_metric_line(item);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(metric_line)
-                                        .monospace()
-                                        .size(9.5)
-                                        .color(INK_MUTED),
-                                )
-                                .truncate(),
-                            );
-                        } else {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new("Click + Ctrl+V").size(10.0).color(INK_MUTED),
-                                )
-                                .truncate(),
-                            );
-                            let base_hint = priority
-                                .and_then(|gp| gp.recommended_base.as_deref())
-                                .unwrap_or("Any upgrade base");
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(truncate_chars(base_hint, 22))
-                                        .size(9.5)
-                                        .color(BRONZE),
-                                )
-                                .truncate(),
-                            );
-                        }
-                    });
-
-                    let select_resp = ui
-                        .interact(
-                            body_resp.response.rect,
-                            ui.scope_id().with(("paper_doll_card", slot)),
-                            Sense::click(),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!(
-                            "Select {} · Press Ctrl+V to paste directly",
-                            slot.display_name()
-                        ));
-                    if select_resp.clicked() {
-                        *select_slot_req = Some(slot);
-                    }
-
-                    // Compact disjoint per-slot Paste + Trade2 action buttons.
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.spacing_mut().button_padding = vec2(5.0, 2.0);
-                        ui.spacing_mut().interact_size = vec2(24.0, 20.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Paste").size(10.0).strong().color(INK),
-                                )
-                                .fill(BG_ELEVATED)
-                                .stroke(Stroke::new(1.0, BORDER_STRONG))
-                                .corner_radius(CornerRadius::same(2)),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(format!(
-                                "Paste copied PoE 2 item into {}",
-                                slot.display_name()
-                            ))
-                            .clicked()
-                        {
-                            *do_paste_clipboard = Some(Some(slot));
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Trade2").size(10.0).strong().color(CYAN),
-                                )
-                                .fill(CYAN_SOFT)
-                                .stroke(Stroke::new(1.0, CYAN))
-                                .corner_radius(CornerRadius::same(2)),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(format!(
-                                "Open official Trade2 search for {}",
-                                slot.display_name()
-                            ))
-                            .clicked()
-                        {
-                            *do_trade_slot = Some(slot.to_gear_slot());
-                        }
-                    });
-                });
-        },
-    );
-}
-
 fn compact_item_metric_line(item: &EquippedItem) -> String {
     let mut parts = Vec::new();
     if let Some(req) = item.requires_level {
@@ -922,39 +1424,54 @@ fn render_selected_slot_inspector(
     bracket: &nem_poe2_core::LevelBracket,
     equipped_map: &BTreeMap<EquippedSlot, EquippedItem>,
     gear_eval: &nem_poe2_core::GearEvaluationSummary,
-    select_slot_req: &mut Option<EquippedSlot>,
+    active_weapon_set: WeaponSet,
+    switch_weapon_set_req: &mut Option<WeaponSet>,
     do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
     do_clear_slot: &mut Option<EquippedSlot>,
-    do_trade_slot: &mut Option<GearSlot>,
+    do_trade_slot: &mut Option<EquippedSlot>,
+    do_copy_trade_url: &mut Option<EquippedSlot>,
     do_trade_unique: &mut Option<String>,
 ) {
     let slot = app.selected_paper_doll_slot;
-    let gear_slot = slot.to_gear_slot();
     let equipped = equipped_map.get(&slot);
     let eval = gear_eval.evaluations.iter().find(|e| e.slot == slot);
-    let priority = bracket
-        .gear_priorities
-        .iter()
-        .find(|gp| gp.slot == gear_slot);
+    let priority = slot
+        .to_gear_slot()
+        .and_then(|gs| bracket.gear_priorities.iter().find(|gp| gp.slot == gs));
 
     theme::card_frame().show(ui, |ui| {
         let inner_w = (right_w - 32.0).max(180.0);
         ui.set_width(inner_w);
         ui.set_max_width(inner_w);
-        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.spacing_mut().item_spacing.y = 7.0;
 
-        // Inspector header: Silhouette + Slot Title + Grade & Rarity tags.
+        // Inspector header: Silhouette + Slot Title + Grade & Rarity tags + Set swap toggle when on weapons.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let (icon_rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-            let icon_color = equipped.map(|i| rarity_color(i.rarity)).unwrap_or(CYAN);
+            let icon_color = equipped
+                .map(|i| rarity_color(i.rarity))
+                .unwrap_or_else(|| match slot {
+                    EquippedSlot::LifeFlask => RED,
+                    EquippedSlot::ManaFlask => BLUE,
+                    EquippedSlot::Charm1 | EquippedSlot::Charm2 | EquippedSlot::Charm3 => GOLD,
+                    _ => CYAN,
+                });
             draw_slot_silhouette(ui.painter(), icon_rect, slot, icon_color);
             ui.label(
                 RichText::new(slot.display_name())
                     .strong()
-                    .size(15.0)
+                    .size(14.5)
                     .color(INK),
             );
+            if slot.weapon_set().is_some() {
+                if theme::seg_button(ui, "Set I", active_weapon_set == WeaponSet::Set1, GOLD) {
+                    *switch_weapon_set_req = Some(WeaponSet::Set1);
+                }
+                if theme::seg_button(ui, "Set II", active_weapon_set == WeaponSet::Set2, GOLD) {
+                    *switch_weapon_set_req = Some(WeaponSet::Set2);
+                }
+            }
             if let Some(ev) = eval {
                 let (lbl, fg, bg) = short_grade_badge(ev.grade);
                 theme::tag_badge(ui, lbl, fg, bg, fg);
@@ -965,18 +1482,18 @@ fn render_selected_slot_inspector(
             }
         });
 
-        // Primary Centerpiece CTA: Full-width Brand-Orange Find Upgrade on Trade2.
+        // Primary Centerpiece CTA: Direct Official Trade2 Search for EVERY slot (including Flasks, Charms & Set II).
         let cta_label = format!("Find Upgrade on Trade2 — {}", slot.display_name());
         let cta_btn = egui::Button::new(
             RichText::new(cta_label)
                 .strong()
-                .size(13.0)
+                .size(12.5)
                 .color(theme::BG_BASE),
         )
         .fill(BRAND)
         .stroke(Stroke::new(1.5, BRAND))
         .corner_radius(CornerRadius::same(3))
-        .min_size(vec2(inner_w, 34.0));
+        .min_size(vec2(inner_w, 32.0));
         if ui
             .add(cta_btn)
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -985,63 +1502,40 @@ fn render_selected_slot_inspector(
             )
             .clicked()
         {
-            *do_trade_slot = Some(gear_slot);
+            *do_trade_slot = Some(slot);
         }
 
-        // Live query preview underneath CTA.
-        if let Some(gp) = priority {
-            let plan = build_trade2_slot_search(
-                gp,
-                bracket,
-                &app.session.local_status,
-                &app.session.trade2_settings,
-            );
-            let mut preview_parts = vec![app.session.trade2_settings.effective_league().to_string()];
-            if let Some(cat) = plan.category_option {
-                preview_parts.push(cat.to_string());
-            }
-            if let Some(lvl) = plan.req_level_max {
-                preview_parts.push(format!("Lv <= {lvl}"));
-            }
-            preview_parts.push(format!("{} stats", plan.mapped_stats.len()));
-            ui.add(
-                egui::Label::new(
-                    RichText::new(preview_parts.join(" · "))
-                        .monospace()
-                        .size(10.0)
-                        .color(INK_DIM),
-                )
-                .wrap(),
-            );
-
-            // Optional Gold Unique CTA when active bracket lists a leveling unique.
-            if let Some(uniq) = &gp.leveling_unique {
-                let uniq_btn = egui::Button::new(
-                    RichText::new(format!("Search Unique: {uniq}"))
-                        .strong()
-                        .size(11.5)
-                        .color(GOLD),
-                )
-                .fill(GOLD_SOFT)
-                .stroke(Stroke::new(1.0, GOLD))
-                .corner_radius(CornerRadius::same(3))
-                .min_size(vec2(inner_w, 26.0));
-                if ui
-                    .add(uniq_btn)
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    *do_trade_unique = Some(uniq.clone());
-                }
-            }
-        }
-
-        // Slot direct Paste & Clear actions.
+        // Copy Trade2 URL + Paste + Clear action row.
+        let recently_copied = app
+            .trade2_url_copied_until
+            .is_some_and(|until| app.current_ui_time <= until);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
+            let copy_lbl = if recently_copied {
+                "Copied Trade2 URL!"
+            } else {
+                "Copy Trade2 URL"
+            };
             if theme::accent_button(
                 ui,
-                &format!("Paste to {}", slot.display_name()),
+                copy_lbl,
+                if recently_copied { GREEN } else { CYAN },
+                if recently_copied {
+                    GREEN_SOFT
+                } else {
+                    CYAN_SOFT
+                },
+                if recently_copied { GREEN } else { CYAN },
+                true,
+            )
+            .on_hover_text("Copy official pathofexile.com/trade2 search URL to clipboard")
+            .clicked()
+            {
+                *do_copy_trade_url = Some(slot);
+            }
+            if theme::accent_button(
+                ui,
+                &format!("Paste to {}", slot.short_label()),
                 CYAN,
                 CYAN_SOFT,
                 CYAN,
@@ -1051,19 +1545,57 @@ fn render_selected_slot_inspector(
             {
                 *do_paste_clipboard = Some(Some(slot));
             }
-            if theme::accent_button(
-                ui,
-                "Clear Slot",
-                RED,
-                RED_SOFT,
-                RED,
-                equipped.is_some(),
-            )
-            .clicked()
+            if theme::accent_button(ui, "Clear Slot", RED, RED_SOFT, RED, equipped.is_some())
+                .clicked()
             {
                 *do_clear_slot = Some(slot);
             }
         });
+
+        // Live query preview line for EVERY slot (including flask.life, flask.mana, flask.charm, Set II).
+        let plan = app.build_trade2_plan_for_equipped_slot(slot);
+        let mut preview_parts = vec![app.session.trade2_settings.effective_league().to_string()];
+        if let Some(cat) = plan.category_option {
+            preview_parts.push(cat.to_string());
+        }
+        if let Some(lvl) = plan.req_level_max {
+            preview_parts.push(format!("Lv <= {lvl}"));
+        }
+        if !plan.mapped_stats.is_empty() {
+            preview_parts.push(format!("{} stats", plan.mapped_stats.len()));
+        } else {
+            preview_parts.push("category filter".to_string());
+        }
+        ui.add(
+            egui::Label::new(
+                RichText::new(preview_parts.join(" · "))
+                    .monospace()
+                    .size(10.0)
+                    .color(INK_DIM),
+            )
+            .wrap(),
+        );
+
+        // Optional Gold Unique CTA when active bracket lists a leveling unique.
+        if let Some(uniq) = priority.and_then(|gp| gp.leveling_unique.as_ref()) {
+            let uniq_btn = egui::Button::new(
+                RichText::new(format!("Search Unique: {uniq}"))
+                    .strong()
+                    .size(11.5)
+                    .color(GOLD),
+            )
+            .fill(GOLD_SOFT)
+            .stroke(Stroke::new(1.0, GOLD))
+            .corner_radius(CornerRadius::same(3))
+            .min_size(vec2(inner_w, 26.0));
+            if ui
+                .add(uniq_btn)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                *do_trade_unique = Some(uniq.clone());
+            }
+        }
 
         // Equipped Item Detail Card OR Empty Onboarding Plate.
         if let Some(item) = equipped {
@@ -1149,10 +1681,7 @@ fn render_selected_slot_inspector(
                             .color(INK_DIM),
                     );
                     for m in item.mods.iter().take(8) {
-                        ui.add(
-                            egui::Label::new(RichText::new(m).size(11.0).color(BLUE))
-                                .wrap(),
-                        );
+                        ui.add(egui::Label::new(RichText::new(m).size(11.0).color(BLUE)).wrap());
                     }
                     if item.mods.len() > 8 {
                         ui.label(
@@ -1180,7 +1709,7 @@ fn render_selected_slot_inspector(
                         RichText::new(format!(
                             "Hover your {} in PoE 2, press Ctrl+C, then press Ctrl+V here (or click 'Paste to {}').",
                             slot.display_name(),
-                            slot.display_name()
+                            slot.short_label()
                         ))
                         .size(11.0)
                         .color(INK_MUTED),
@@ -1190,7 +1719,7 @@ fn render_selected_slot_inspector(
             });
         }
 
-        // Build Alignment Checklist against active bracket's ranked_stats.
+        // Build Alignment Checklist OR PoE 2 Flask/Charm Guidance Plate.
         if let Some(gp) = priority {
             theme::plate_frame(BORDER).show(ui, |ui| {
                 let plate_w = (inner_w - 24.0).max(140.0);
@@ -1245,91 +1774,52 @@ fn render_selected_slot_inspector(
                     ui.add(egui::Label::new(job).wrap());
                 }
             });
-        }
-
-        // Compact Top Upgrades Right Now jump list (up to 3 flagged slots).
-        if !gear_eval.top_upgrades.is_empty() {
-            Frame::new()
-                .fill(RED_SOFT)
-                .stroke(Stroke::new(1.0, RED))
-                .corner_radius(CornerRadius::same(3))
-                .inner_margin(Margin::symmetric(8, 6))
-                .show(ui, |ui| {
-                    let list_w = (inner_w - 20.0).max(140.0);
-                    ui.set_width(list_w);
-                    ui.set_max_width(list_w);
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(
-                        RichText::new("TOP UPGRADES RIGHT NOW")
-                            .monospace()
-                            .strong()
-                            .size(10.0)
-                            .color(RED),
+        } else if slot.is_flask_or_charm() {
+            theme::plate_frame(BORDER).show(ui, |ui| {
+                let plate_w = (inner_w - 24.0).max(140.0);
+                ui.set_width(plate_w);
+                ui.set_max_width(plate_w);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let (title, tips) = match slot {
+                    EquippedSlot::LifeFlask => (
+                        "LIFE FLASK UPGRADE TIPS",
+                        [
+                            "Keep base tier current with your character level (Lesser -> Ultimate).",
+                            "Look for % of Recovery applied Instantly and Charges gained per Second.",
+                            "Click Find Upgrade on Trade2 above to browse flask.life listings.",
+                        ],
+                    ),
+                    EquippedSlot::ManaFlask => (
+                        "MANA FLASK UPGRADE TIPS",
+                        [
+                            "Upgrade tier when skills outpace regen or boss fights drain mana.",
+                            "Look for increased Amount Recovered, increased Charges, or Charges/sec.",
+                            "Click Find Upgrade on Trade2 above to browse flask.mana listings.",
+                        ],
+                    ),
+                    _ => (
+                        "POE 2 CHARM SLOT TIPS",
+                        [
+                            "Charms trigger automatically on Stun, Freeze, Bleed, Ignite, or Ele hits.",
+                            "Belt implicit grants 1–3 active Charm slots; prioritize Freeze/Stun first.",
+                            "Click Find Upgrade on Trade2 above to browse flask.charm listings.",
+                        ],
+                    ),
+                };
+                ui.label(
+                    RichText::new(title)
+                        .monospace()
+                        .strong()
+                        .size(10.0)
+                        .color(BRONZE),
+                );
+                for tip in tips {
+                    ui.add(
+                        egui::Label::new(RichText::new(format!("• {tip}")).size(10.5).color(INK_MUTED))
+                            .wrap(),
                     );
-                    for ev in gear_eval.top_upgrades.iter().take(3) {
-                        Frame::new()
-                            .fill(BG_OBSIDIAN)
-                            .stroke(Stroke::new(1.0, BORDER))
-                            .corner_radius(CornerRadius::same(2))
-                            .inner_margin(Margin::symmetric(6, 4))
-                            .show(ui, |ui| {
-                                let row_w = (list_w - 16.0).max(120.0);
-                                ui.set_width(row_w);
-                                ui.set_max_width(row_w);
-                                ui.horizontal(|ui| {
-                                    let btn_w = 56.0;
-                                    let label_w = (row_w - btn_w - 6.0).max(60.0);
-                                    let row_resp = ui
-                                        .allocate_ui_with_layout(
-                                            vec2(label_w, 18.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.set_max_width(label_w);
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(format!(
-                                                            "{}: {}",
-                                                            ev.slot.display_name(),
-                                                            truncate_chars(&ev.item.item_name, 20)
-                                                        ))
-                                                        .size(11.0)
-                                                        .color(INK),
-                                                    )
-                                                    .truncate()
-                                                    .sense(Sense::click()),
-                                                )
-                                            },
-                                        )
-                                        .inner
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    if row_resp.clicked() {
-                                        *select_slot_req = Some(ev.slot);
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Trade2")
-                                                            .size(10.0)
-                                                            .strong()
-                                                            .color(CYAN),
-                                                    )
-                                                    .fill(CYAN_SOFT)
-                                                    .stroke(Stroke::new(1.0, CYAN))
-                                                    .corner_radius(CornerRadius::same(2)),
-                                                )
-                                                .clicked()
-                                            {
-                                                *do_trade_slot = Some(ev.gear_slot);
-                                            }
-                                        },
-                                    );
-                                });
-                            });
-                    }
-                });
+                }
+            });
         }
     });
 }
@@ -1359,13 +1849,13 @@ pub fn draw_slot_silhouette(
         |fx: f32, fy: f32| -> Pos2 { pos2(r.left() + r.width() * fx, r.top() + r.height() * fy) };
 
     match slot {
-        EquippedSlot::Weapon => {
-            // Diagonal blade + crossguard + hilt.
+        EquippedSlot::Weapon | EquippedSlot::Weapon2 => {
+            // Diagonal blade + crossguard + pommel.
             painter.line_segment([p(0.18, 0.84), p(0.84, 0.16)], Stroke::new(2.0, color));
             painter.line_segment([p(0.24, 0.56), p(0.48, 0.78)], stroke);
             painter.circle_filled(p(0.15, 0.87), 1.6, color);
         }
-        EquippedSlot::Offhand => {
+        EquippedSlot::Offhand | EquippedSlot::Offhand2 => {
             // Heater shield silhouette.
             let pts = vec![
                 p(0.20, 0.14),
@@ -1444,7 +1934,7 @@ pub fn draw_slot_silhouette(
         EquippedSlot::Ring1 | EquippedSlot::Ring2 => {
             // Ring band circle + top gem diamond.
             let center = p(0.50, 0.58);
-            let rad = (r.width().min(r.height()) * 0.28).max(3.0);
+            let rad = (r.width().min(r.height()) * 0.28).max(2.5);
             painter.circle_stroke(center, rad, stroke);
             let gem = vec![p(0.50, 0.12), p(0.64, 0.26), p(0.50, 0.40), p(0.36, 0.26)];
             painter.add(Shape::convex_polygon(gem.clone(), fill, stroke));
@@ -1458,6 +1948,50 @@ pub fn draw_slot_silhouette(
             let buckle = Rect::from_min_max(p(0.36, 0.28), p(0.64, 0.72));
             painter.rect_filled(buckle, CornerRadius::same(1), BG_VOID);
             painter.rect_stroke(buckle, CornerRadius::same(1), stroke, StrokeKind::Inside);
+        }
+        EquippedSlot::LifeFlask => {
+            // Crimson apothecary flask bottle with stopper + liquid fill.
+            let stopper = Rect::from_min_max(p(0.38, 0.08), p(0.62, 0.22));
+            painter.rect_filled(stopper, CornerRadius::same(1), color);
+            let neck = Rect::from_min_max(p(0.40, 0.22), p(0.60, 0.34));
+            painter.rect_stroke(neck, CornerRadius::same(1), stroke, StrokeKind::Inside);
+            let body = Rect::from_min_max(p(0.20, 0.34), p(0.80, 0.90));
+            let liquid = Rect::from_min_max(p(0.23, 0.46), p(0.77, 0.87));
+            painter.rect_filled(
+                liquid,
+                CornerRadius::same(2),
+                Color32::from_rgba_unmultiplied(RED.r(), RED.g(), RED.b(), 145),
+            );
+            painter.rect_stroke(body, CornerRadius::same(2), stroke, StrokeKind::Inside);
+        }
+        EquippedSlot::ManaFlask => {
+            // Sapphire rounded phial with stopper + liquid fill.
+            let stopper = Rect::from_min_max(p(0.38, 0.08), p(0.62, 0.22));
+            painter.rect_filled(stopper, CornerRadius::same(1), color);
+            let neck = Rect::from_min_max(p(0.40, 0.22), p(0.60, 0.34));
+            painter.rect_stroke(neck, CornerRadius::same(1), stroke, StrokeKind::Inside);
+            let body = Rect::from_min_max(p(0.22, 0.34), p(0.78, 0.90));
+            let liquid = Rect::from_min_max(p(0.25, 0.46), p(0.75, 0.87));
+            painter.rect_filled(
+                liquid,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(BLUE.r(), BLUE.g(), BLUE.b(), 145),
+            );
+            painter.rect_stroke(body, CornerRadius::same(4), stroke, StrokeKind::Inside);
+        }
+        EquippedSlot::Charm1 | EquippedSlot::Charm2 | EquippedSlot::Charm3 => {
+            // Ornate talisman charm medallion with top clasp ring.
+            painter.circle_stroke(p(0.50, 0.20), (r.width() * 0.14).max(2.0), stroke);
+            let medallion = vec![
+                p(0.50, 0.32),
+                p(0.78, 0.56),
+                p(0.64, 0.88),
+                p(0.36, 0.88),
+                p(0.22, 0.56),
+            ];
+            painter.add(Shape::convex_polygon(medallion.clone(), fill, stroke));
+            painter.add(Shape::closed_line(medallion, stroke));
+            painter.circle_filled(p(0.50, 0.60), (r.width() * 0.10).max(1.5), color);
         }
     }
 }

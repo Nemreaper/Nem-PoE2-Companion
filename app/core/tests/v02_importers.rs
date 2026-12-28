@@ -807,7 +807,18 @@ fn f5_and_f6_preserves_late_intervals_and_slices_universal_passives_with_spirit_
         .iter()
         .map(|b| (b.min_level, b.max_level))
         .collect();
-    assert_eq!(sw_ranges, vec![(1, 5), (6, 14), (15, 30), (31, 65)]);
+    assert_eq!(
+        sw_ranges,
+        vec![
+            (1, 5),
+            (6, 14),
+            (15, 30),
+            (31, 45),
+            (46, 53),
+            (54, 60),
+            (61, 65),
+        ]
+    );
 
     let counts: Vec<usize> = sw_pack
         .brackets
@@ -815,10 +826,10 @@ fn f5_and_f6_preserves_late_intervals_and_slices_universal_passives_with_spirit_
         .map(|b| b.passive_node_ids.len())
         .collect();
     assert!(
-        counts[0] < counts[1] && counts[1] < counts[2] && counts[2] < counts[3],
-        "F6: universal [1,100] passives must prefix-slice progressively (got {counts:?})"
+        counts[0] < counts[1] && counts[1] < counts[2] && counts.windows(2).all(|w| w[0] <= w[1]),
+        "F6/v0.3.1: universal [1,100] passives must prefix-slice progressively and repeat full set once exhausted (got {counts:?})"
     );
-    assert_eq!(counts[3], sw_out_of_order.len());
+    assert_eq!(*counts.last().unwrap(), sw_out_of_order.len());
 
     // Every single sliced prefix MUST pass strict connected-prefix validation for Spirit Walker!
     for (idx, b) in sw_pack.brackets.iter().enumerate() {

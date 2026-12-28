@@ -873,10 +873,197 @@ fn order_passives_bfs_connected(
     ordered
 }
 
+/// Exact locked `v0.2.6` / `v0.3.1` gapless PoE 2 `1.0` Act + Mapping table:
+/// Act 1 (`1-15`), Act 2 (`16-32`), Act 3 (`33-45`), Act 4 (`46-53`),
+/// Act 5 (`54-60`), Act 6 (`61-65`), Mapping (`66-100`).
+const LOCKED_ACT_RANGES: &[(u8, u8, &str)] = &[
+    (1, 15, "Act 1"),
+    (16, 32, "Act 2"),
+    (33, 45, "Act 3"),
+    (46, 53, "Act 4"),
+    (54, 60, "Act 5"),
+    (61, 65, "Act 6"),
+    (66, 100, "Mapping"),
+];
+
+/// Returns the single-Act (or `"Mapping"`) display label for a level range
+/// aligned to the locked PoE 2 `1.0` Act table.
+fn single_act_label_for_range(min_level: u8, max_level: u8) -> Option<&'static str> {
+    if min_level >= 66 {
+        return Some("Mapping");
+    }
+    if max_level <= 15 {
+        return Some("Act 1");
+    }
+    if min_level >= 14 && max_level <= 32 {
+        return Some("Act 2");
+    }
+    if min_level >= 30 && max_level <= 45 {
+        return Some("Act 3");
+    }
+    if min_level >= 44 && max_level <= 53 {
+        return Some("Act 4");
+    }
+    if min_level >= 52 && max_level <= 60 {
+        return Some("Act 5");
+    }
+    if min_level >= 60 && max_level <= 65 {
+        return Some("Act 6");
+    }
+    None
+}
+
+/// Splits a level range `(lo, hi)` along the locked PoE 2 `1.0` Act + Mapping
+/// boundaries, keeping purely-Mapping ranges (`lo >= 66`) intact and absorbing
+/// narrow leading campaign boundary slivers (`<= 3` levels, e.g. `15..15` in
+/// `15..30`, `31..32` in `31..65`, or `52..53` in `52..74`) into the next Act.
+fn split_range_into_locked_acts(lo: u8, hi: u8) -> Vec<(u8, u8)> {
+    if lo >= 66 {
+        return vec![(lo, hi)];
+    }
+    let mut pieces: Vec<(u8, u8)> = LOCKED_ACT_RANGES
+        .iter()
+        .filter_map(|&(a_lo, a_hi, _)| {
+            let s = lo.max(a_lo);
+            let e = hi.min(a_hi);
+            (s <= e).then_some((s, e))
+        })
+        .collect();
+    if pieces.is_empty() {
+        return vec![(lo, hi)];
+    }
+    if pieces.len() >= 2 && pieces[0].1 < 65 && pieces[0].1.saturating_sub(pieces[0].0) < 3 {
+        let leading_lo = pieces[0].0;
+        pieces.remove(0);
+        pieces[0].0 = leading_lo;
+    }
+    pieces
+}
+
+/// Orders `passives` (subset given by `candidate_indices`) using deterministic
+/// branch-first DFS (`branch_first_order_new_nodes`) split into `(main, asc, unresolved)`.
+/// Any nodes in `prev_anchor_nodes` are kept at the front in their existing order so
+/// consecutive Act brackets never suffer prefix breaks.
+fn order_ggg_passives_branch_first(
+    passives: &[ParsedGggPassive],
+    candidate_indices: &[usize],
+    prev_main_indices: &[usize],
+    prev_asc_indices: &[usize],
+    tree: Option<&PassiveTreeGraph>,
+    accepted_class_names: &[String],
+    ascendancy: Option<&str>,
+) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    let Some(g) = tree else {
+        return (candidate_indices.to_vec(), Vec::new(), Vec::new());
+    };
+
+    let class_start_idx = accepted_class_names
+        .iter()
+        .find_map(|c| g.class_start_id(c))
+        .or_else(|| {
+            ascendancy.and_then(|asc| {
+                g.ascendancy_internal_ids
+                    .iter()
+                    .find(|e| e.ascendancy_name.eq_ignore_ascii_case(asc))
+                    .and_then(|e| g.class_start_id(&e.base_class))
+            })
+        })
+        .and_then(|id| g.index_by_skill_id(id));
+
+    let asc_start_idx = ascendancy
+        .and_then(|asc| g.ascendancy_start_id(asc))
+        .and_then(|id| g.index_by_skill_id(id));
+
+    if class_start_idx.is_none() && asc_start_idx.is_none() {
+        return (candidate_indices.to_vec(), Vec::new(), Vec::new());
+    }
+
+    let mut idx_to_orig_list: std::collections::HashMap<usize, Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut current_set: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut unresolved: Vec<usize> = Vec::new();
+
+    for &orig_idx in candidate_indices {
+        let p = &passives[orig_idx];
+        if let Some(node) = g.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref())
+            && let Some(node_idx) = g.index_by_skill_id(node.skill_id)
+        {
+            current_set.insert(node_idx);
+            idx_to_orig_list.entry(node_idx).or_default().push(orig_idx);
+        } else {
+            unresolved.push(orig_idx);
+        }
+    }
+
+    let mut prev_kept: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut main_order: Vec<usize> = Vec::new();
+    let mut asc_order: Vec<usize> = Vec::new();
+    let mut emitted_nodes: std::collections::HashSet<usize> = std::collections::HashSet::new();
+
+    for &orig_idx in prev_main_indices {
+        let p = &passives[orig_idx];
+        if let Some(node) = g.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref())
+            && let Some(node_idx) = g.index_by_skill_id(node.skill_id)
+            && current_set.contains(&node_idx)
+            && emitted_nodes.insert(node_idx)
+        {
+            prev_kept.insert(node_idx);
+            if let Some(list) = idx_to_orig_list.get(&node_idx) {
+                main_order.extend_from_slice(list);
+            }
+        }
+    }
+    for &orig_idx in prev_asc_indices {
+        let p = &passives[orig_idx];
+        if let Some(node) = g.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref())
+            && let Some(node_idx) = g.index_by_skill_id(node.skill_id)
+            && current_set.contains(&node_idx)
+            && emitted_nodes.insert(node_idx)
+        {
+            prev_kept.insert(node_idx);
+            if let Some(list) = idx_to_orig_list.get(&node_idx) {
+                asc_order.extend_from_slice(list);
+            }
+        }
+    }
+
+    let new_set: std::collections::HashSet<usize> = current_set
+        .iter()
+        .copied()
+        .filter(|idx| !prev_kept.contains(idx))
+        .collect();
+
+    let ordered_new = branch_first_order_new_nodes(
+        g,
+        &current_set,
+        &prev_kept,
+        &new_set,
+        class_start_idx,
+        asc_start_idx,
+    );
+    for node_idx in ordered_new {
+        if let Some(list) = idx_to_orig_list.get(&node_idx) {
+            if g.nodes[node_idx].ascendancy.is_none() {
+                main_order.extend_from_slice(list);
+            } else {
+                asc_order.extend_from_slice(list);
+            }
+        }
+    }
+
+    (main_order, asc_order, unresolved)
+}
+
 /// Realistic PoE 2 `1.0` campaign main-tree passive point budget for `max_level`:
-/// `(max_level - 1) + campaign_quest_points`, calibrated to the exact gapless Act
-/// monster-level table (Act 1 `1-15`: up to 4 [2 early at Lv <= 5], Act 2 `16-32`: 8,
-/// Act 3 `33-45`: 12, Act 4 `46-53`: 16, Act 5 `54-60`: 20, Act 6 `61-65`: 24).
+/// `(max_level - 1) + campaign_quest_points`, calibrated to the exact locked gapless
+/// Act monster-level table:
+/// - Act 1 (`1-15`): `14 + 4 = 18` (`6` at Lv 5)
+/// - Act 2 (`16-32`): `31 + 8 = 39`
+/// - Act 3 (`33-45`): `44 + 12 = 56`
+/// - Act 4 (`46-53`): `52 + 16 = 68`
+/// - Act 5 (`54-60`): `59 + 20 = 79`
+/// - Act 6 (`61-65`): `64 + 24 = 88`
+/// - Mapping (`66-100`): `99 + 24 = 123` max
 pub fn realistic_campaign_main_passive_budget(max_level: u8) -> usize {
     let level_pts = max_level.saturating_sub(1) as usize;
     let quest_pts = match max_level {
@@ -893,7 +1080,7 @@ pub fn realistic_campaign_main_passive_budget(max_level: u8) -> usize {
 
 /// Realistic PoE 2 `1.0` campaign ascendancy point cap for `max_level` (kept separate
 /// from the main-tree passive budget): `0` before Lv 22, `<= 2` in Act 2 (`22-32`),
-/// `<= 4` in Act 3 (`33-45`), `<= 6` in Acts 4-6 (`46-65`), and full `8` in endgame (`66+`).
+/// `<= 4` in Act 3 (`33-45`), `<= 6` in Acts 4-6 (`46-65`), and full `8` in Mapping (`66+`).
 pub fn realistic_campaign_ascendancy_budget(max_level: u8) -> usize {
     match max_level {
         0..=21 => 0,
@@ -911,18 +1098,13 @@ fn compute_prefix_cutpoints(ranges: &[(u8, u8)], total_main: usize) -> Vec<usize
     }
     let mut cuts = Vec::with_capacity(n);
     for (idx, &(_, max_lvl)) in ranges.iter().enumerate() {
-        if idx + 1 == n {
-            cuts.push(total_main);
+        let target = if max_lvl >= 66 || (idx + 1 == n && max_lvl < 65) {
+            total_main
         } else {
-            let proportional = ((total_main * (idx + 1)) / n).max(1);
-            let level_cap = realistic_campaign_main_passive_budget(max_lvl).max(1);
-            let max_allowed = total_main.saturating_sub(n - 1 - idx).max(1);
-            let mut cut = proportional.min(level_cap).min(max_allowed);
-            if let Some(&prev) = cuts.last() {
-                cut = cut.max((prev + 1).min(total_main));
-            }
-            cuts.push(cut);
-        }
+            realistic_campaign_main_passive_budget(max_lvl).min(total_main)
+        };
+        let prev = cuts.last().copied().unwrap_or(0);
+        cuts.push(target.max(prev));
     }
     cuts
 }
@@ -931,13 +1113,13 @@ fn compute_ascendancy_cutpoints(ranges: &[(u8, u8)], total_asc: usize) -> Vec<us
     let n = ranges.len();
     let mut cuts = Vec::with_capacity(n);
     for (idx, &(_, max_lvl)) in ranges.iter().enumerate() {
-        if idx + 1 == n {
-            cuts.push(total_asc);
+        let cap = if max_lvl >= 66 || (idx + 1 == n && max_lvl < 65) {
+            total_asc
         } else {
-            let cap = realistic_campaign_ascendancy_budget(max_lvl).min(total_asc);
-            let prev = cuts.last().copied().unwrap_or(0);
-            cuts.push(cap.max(prev));
-        }
+            realistic_campaign_ascendancy_budget(max_lvl).min(total_asc)
+        };
+        let prev = cuts.last().copied().unwrap_or(0);
+        cuts.push(cap.max(prev));
     }
     cuts
 }
@@ -997,17 +1179,57 @@ fn build_ggg_brackets_and_steps(
     all_specific_intervals.dedup();
     let stripped_all_intervals = strip_wrapper_intervals(&all_specific_intervals);
 
-    let ranges: Vec<(u8, u8)> = if is_disjoint_intervals(&primary_skill_intervals) {
+    let count_resolved_main_overlapping = |span: (u8, u8)| -> usize {
+        let Some(g) = tree else {
+            return 0;
+        };
+        let mut seen = std::collections::HashSet::new();
+        for p in passives {
+            if !interval_overlaps(p.interval, span) {
+                continue;
+            }
+            if let Some(node) = g.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref())
+                && node.ascendancy.is_none()
+            {
+                seen.insert(node.skill_id);
+            }
+        }
+        seen.len()
+    };
+
+    let count_resolved_asc_overlapping = |span: (u8, u8)| -> usize {
+        let Some(g) = tree else {
+            return 0;
+        };
+        let mut seen = std::collections::HashSet::new();
+        for p in passives {
+            if !interval_overlaps(p.interval, span) {
+                continue;
+            }
+            if let Some(node) = g.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref())
+                && node.ascendancy.is_some()
+            {
+                seen.insert(node.skill_id);
+            }
+        }
+        seen.len()
+    };
+
+    let raw_ranges: Vec<(u8, u8)> = if is_disjoint_intervals(&primary_skill_intervals) {
         append_uncovered_spans(&primary_skill_intervals, &all_specific_intervals)
     } else if is_disjoint_intervals(&stripped_all_intervals) {
         append_uncovered_spans(&stripped_all_intervals, &all_specific_intervals)
     } else if all_specific_intervals.is_empty() {
-        vec![(1, 65)]
+        let total_main = count_resolved_main_overlapping((1, 100));
+        if total_main > 18 {
+            vec![(1, 100)]
+        } else {
+            vec![(1, 65)]
+        }
     } else {
-        const STANDARD_TIERS: &[(u8, u8)] = &[(1, 14), (15, 28), (29, 45), (46, 65), (66, 100)];
-        let populated: Vec<(u8, u8)> = STANDARD_TIERS
+        let populated: Vec<(u8, u8)> = LOCKED_ACT_RANGES
             .iter()
-            .copied()
+            .map(|&(lo, hi, _)| (lo, hi))
             .filter(|&tier| {
                 skills.iter().any(|s| interval_overlaps(s.interval, tier))
                     || passives.iter().any(|p| interval_overlaps(p.interval, tier))
@@ -1023,10 +1245,61 @@ fn build_ggg_brackets_and_steps(
         }
     };
 
+    struct ExpandedBracketRange {
+        piece: (u8, u8),
+        source: (u8, u8),
+        was_split: bool,
+    }
+
+    // v0.3.1 Per-Act Slicing (F1 + F2 + N1): expand EVERY campaign progression range that
+    // spans multiple locked Acts (e.g. [31, 65], [30, 51], [52, 74], or universal [1, 100])
+    // into every individual Act bracket in the span whenever overlapping resolved main passives
+    // exceed 18 nodes (repeating the full available node set once passives run out rather
+    // than merging Acts back together). Whenever a range ends at Lv 65 with passives exceeding
+    // the Act 6 cap (88 main / 6 asc) — whether or not it was multi-Act split — append a
+    // synthetic Mapping (66..=mapping_hi) bracket ONLY when NO later raw range covers Lv 66+.
+    let mut expanded_ranges: Vec<ExpandedBracketRange> = Vec::new();
+    for (raw_idx, &(lo, hi)) in raw_ranges.iter().enumerate() {
+        let pieces = split_range_into_locked_acts(lo, hi);
+        let overlap_main = count_resolved_main_overlapping((lo, hi));
+        let overlap_asc = count_resolved_asc_overlapping((lo, hi));
+        let mut kept_pieces = if pieces.len() > 1 && overlap_main > 18 {
+            pieces
+        } else {
+            vec![(lo, hi)]
+        };
+        let later_covers_66 = raw_ranges[raw_idx + 1..]
+            .iter()
+            .any(|&(r_lo, r_hi)| r_lo <= 66 && r_hi >= 66);
+        if !later_covers_66
+            && kept_pieces.last().is_some_and(|&(_, e)| e == 65)
+            && (overlap_main > realistic_campaign_main_passive_budget(65) || overlap_asc > 6)
+        {
+            let mapping_hi = raw_ranges[raw_idx + 1..]
+                .iter()
+                .map(|&(r_lo, _)| r_lo.saturating_sub(1))
+                .min()
+                .unwrap_or(100);
+            if mapping_hi >= 66 {
+                kept_pieces.push((66, mapping_hi));
+            }
+        }
+        let was_split = kept_pieces.len() > 1;
+        for piece in kept_pieces {
+            expanded_ranges.push(ExpandedBracketRange {
+                piece,
+                source: (lo, hi),
+                was_split,
+            });
+        }
+    }
+
+    let ranges: Vec<(u8, u8)> = expanded_ranges.iter().map(|e| e.piece).collect();
+
     // F6: When leveling skills split into multiple disjoint brackets (`ranges[0].0 < 66`)
     // and ALL passives span the entire union of `ranges` (e.g. universal `[1, 100]` or `[20, 100]`),
-    // BFS-order passives for connected prefixes and slice progressively across brackets instead
-    // of dumping all 99 nodes into Lv 1-5.
+    // branch-first order passives for connected prefixes and slice progressively across brackets
+    // using the locked per-Act mechanical budgets instead of dumping all nodes into Lv 1-5.
     let min_span = ranges.first().map(|r| r.0).unwrap_or(1);
     let max_span = ranges.last().map(|r| r.1).unwrap_or(100);
     let all_passives_span_all_brackets = ranges.len() > 1
@@ -1034,30 +1307,34 @@ fn build_ggg_brackets_and_steps(
         && passives.len() >= ranges.len()
         && passives.iter().all(|p| match p.interval {
             None => true,
-            Some((lo, hi)) => lo <= min_span && hi >= max_span,
+            Some((lo, hi)) => lo <= min_span && hi >= max_span.min(65),
         });
 
-    let (connected_main_order, connected_asc_order): (Vec<usize>, Vec<usize>) =
-        if all_passives_span_all_brackets {
-            let ordered =
+    let all_indices: Vec<usize> = (0..passives.len()).collect();
+    let (connected_main_order, connected_asc_order, connected_unresolved): (
+        Vec<usize>,
+        Vec<usize>,
+        Vec<usize>,
+    ) = if all_passives_span_all_brackets {
+        let (bf_main, bf_asc, bf_unres) = order_ggg_passives_branch_first(
+            passives,
+            &all_indices,
+            &[],
+            &[],
+            tree,
+            accepted_class_names,
+            ascendancy,
+        );
+        if bf_main.is_empty() && bf_asc.is_empty() {
+            let fallback =
                 order_passives_bfs_connected(passives, tree, accepted_class_names, ascendancy);
-            let mut main_order = Vec::with_capacity(ordered.len());
-            let mut asc_order = Vec::new();
-            for idx in ordered {
-                let p = &passives[idx];
-                let is_asc = tree
-                    .and_then(|g| g.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref()))
-                    .is_some_and(|n| n.ascendancy.is_some());
-                if is_asc {
-                    asc_order.push(idx);
-                } else {
-                    main_order.push(idx);
-                }
-            }
-            (main_order, asc_order)
+            (fallback, Vec::new(), Vec::new())
         } else {
-            ((0..passives.len()).collect(), Vec::new())
-        };
+            (bf_main, bf_asc, bf_unres)
+        }
+    } else {
+        (all_indices, Vec::new(), Vec::new())
+    };
     let prefix_cuts: Option<(Vec<usize>, Vec<usize>)> = if all_passives_span_all_brackets {
         Some((
             compute_prefix_cutpoints(&ranges, connected_main_order.len()),
@@ -1067,25 +1344,107 @@ fn build_ggg_brackets_and_steps(
         None
     };
 
+    // Precompute per-bracket passive slices for stage-scoped ranges that were split into
+    // multiple individual Acts (when `!all_passives_span_all_brackets`).
+    let mut split_stage_slices: Vec<Option<Vec<usize>>> = vec![None; ranges.len()];
+    if prefix_cuts.is_none() {
+        let mut prev_emitted_main: Vec<usize> = Vec::new();
+        let mut prev_emitted_asc: Vec<usize> = Vec::new();
+        let mut idx = 0usize;
+        while idx < expanded_ranges.len() {
+            let entry = &expanded_ranges[idx];
+            if !entry.was_split {
+                // Record resolved passives from non-split bracket as prefix anchors for later splits.
+                let overlapping: Vec<usize> = (0..passives.len())
+                    .filter(|&i| interval_overlaps(passives[i].interval, entry.piece))
+                    .collect();
+                let (m_ord, a_ord, _) = order_ggg_passives_branch_first(
+                    passives,
+                    &overlapping,
+                    &prev_emitted_main,
+                    &prev_emitted_asc,
+                    tree,
+                    accepted_class_names,
+                    ascendancy,
+                );
+                prev_emitted_main = m_ord;
+                prev_emitted_asc = a_ord;
+                idx += 1;
+                continue;
+            }
+            // Collect contiguous group split from the same `source`.
+            let src_span = entry.source;
+            let group_start = idx;
+            while idx < expanded_ranges.len()
+                && expanded_ranges[idx].source == src_span
+                && expanded_ranges[idx].was_split
+            {
+                idx += 1;
+            }
+            let group_end = idx;
+            let group_ranges: Vec<(u8, u8)> = expanded_ranges[group_start..group_end]
+                .iter()
+                .map(|e| e.piece)
+                .collect();
+            let overlapping: Vec<usize> = (0..passives.len())
+                .filter(|&i| interval_overlaps(passives[i].interval, src_span))
+                .collect();
+            let (m_ord, a_ord, unres) = order_ggg_passives_branch_first(
+                passives,
+                &overlapping,
+                &prev_emitted_main,
+                &prev_emitted_asc,
+                tree,
+                accepted_class_names,
+                ascendancy,
+            );
+            let m_cuts = compute_prefix_cutpoints(&group_ranges, m_ord.len());
+            let a_cuts = compute_ascendancy_cutpoints(&group_ranges, a_ord.len());
+            for (offset, b_idx) in (group_start..group_end).enumerate() {
+                let mut slice = Vec::with_capacity(m_cuts[offset] + a_cuts[offset] + unres.len());
+                slice.extend_from_slice(&m_ord[..m_cuts[offset]]);
+                slice.extend_from_slice(&a_ord[..a_cuts[offset]]);
+                if b_idx + 1 == group_end {
+                    slice.extend_from_slice(&unres);
+                }
+                split_stage_slices[b_idx] = Some(slice);
+            }
+            prev_emitted_main = m_ord;
+            prev_emitted_asc = a_ord;
+        }
+    }
+
     let multi = ranges.len() > 1;
-    let mut brackets = Vec::with_capacity(ranges.len());
-    let mut tree_steps = Vec::with_capacity(ranges.len());
+    let total_brackets = ranges.len();
+    let mut brackets = Vec::with_capacity(total_brackets);
+    let mut tree_steps = Vec::with_capacity(total_brackets);
     let mut any_resolved_step_nodes = false;
 
     for (b_idx, (min_level, max_level)) in ranges.into_iter().enumerate() {
         let bracket_range = (min_level, max_level);
+        let source_range = expanded_ranges[b_idx].source;
+        let query_range = if expanded_ranges[b_idx].was_split {
+            // Skills/gear on a split source span still overlap the sub-bracket; use sub-bracket
+            // first and fall back to source_range if needed (e.g. appended Mapping tail for >88 pts).
+            if min_level >= 66 && source_range.1 < 66 {
+                source_range
+            } else {
+                bracket_range
+            }
+        } else {
+            bracket_range
+        };
 
         let mut skill_links = Vec::new();
         let mut spirit_gems = Vec::new();
         let mut spirit_gem_entries = Vec::new();
         for s in skills {
-            if !interval_overlaps(s.interval, bracket_range) {
+            if !interval_overlaps(s.interval, query_range) {
                 continue;
             }
             let mut support_gems = Vec::new();
             for sup in &s.supports {
-                if interval_overlaps(sup.interval, bracket_range)
-                    && !support_gems.contains(&sup.name)
+                if interval_overlaps(sup.interval, query_range) && !support_gems.contains(&sup.name)
                 {
                     support_gems.push(sup.name.clone());
                 }
@@ -1120,21 +1479,29 @@ fn build_ggg_brackets_and_steps(
         let mut resolved_snapshot_nodes: Vec<u32> = Vec::new();
         let mut weapon_set_nodes: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
 
-        let passive_slice_indices: Vec<usize> = match &prefix_cuts {
+        let (passive_slice_indices, prefiltered_passives): (Vec<usize>, bool) = match &prefix_cuts {
             Some((main_cuts, asc_cuts)) => {
                 let main_slice = &connected_main_order[..main_cuts[b_idx]];
                 let asc_slice = &connected_asc_order[..asc_cuts[b_idx]];
-                let mut combined = Vec::with_capacity(main_slice.len() + asc_slice.len());
+                let mut combined = Vec::with_capacity(
+                    main_slice.len() + asc_slice.len() + connected_unresolved.len(),
+                );
                 combined.extend_from_slice(main_slice);
                 combined.extend_from_slice(asc_slice);
-                combined
+                if b_idx + 1 == total_brackets {
+                    combined.extend_from_slice(&connected_unresolved);
+                }
+                (combined, true)
             }
-            None => connected_main_order.clone(),
+            None => match &split_stage_slices[b_idx] {
+                Some(slice) => (slice.clone(), true),
+                None => (connected_main_order.clone(), false),
+            },
         };
 
         for &orig_idx in &passive_slice_indices {
             let p = &passives[orig_idx];
-            if prefix_cuts.is_none() && !interval_overlaps(p.interval, bracket_range) {
+            if !prefiltered_passives && !interval_overlaps(p.interval, query_range) {
                 continue;
             }
             if let Some(g) = tree
@@ -1242,13 +1609,13 @@ fn build_ggg_brackets_and_steps(
         let mut gear_stats = Vec::new();
         let mut gear_by_slot: BTreeMap<GearSlot, GearSlotPriority> = BTreeMap::new();
         let bracket_has_explicit_offhand1 = inventory.iter().any(|inv| {
-            interval_overlaps(inv.interval, bracket_range) && {
+            interval_overlaps(inv.interval, query_range) && {
                 let low = inv.raw_slot.trim().to_ascii_lowercase();
                 low == "offhand1" || low == "offhand" || low == "offhand 1"
             }
         });
         for inv in inventory {
-            if !interval_overlaps(inv.interval, bracket_range) {
+            if !interval_overlaps(inv.interval, query_range) {
                 continue;
             }
             if inv.is_weapon_or_offhand && !weapon_bases.contains(&inv.summary) {
@@ -1298,10 +1665,16 @@ fn build_ggg_brackets_and_steps(
             .filter_map(|slot| gear_by_slot.remove(&slot))
             .collect();
 
-        let act_hint = if multi {
-            format!("Imported GGG Build (Lv {min_level}-{max_level})")
-        } else {
-            "Imported GGG Build Planner".to_string()
+        let act_label = single_act_label_for_range(min_level, max_level);
+        let act_hint = match (multi, act_label) {
+            (true, Some(lbl)) => format!("Imported GGG · {lbl}"),
+            (true, None) => format!("Imported GGG Build (Lv {min_level}-{max_level})"),
+            (false, Some("Mapping")) => "Imported GGG · Mapping".to_string(),
+            (false, _) => "Imported GGG Build Planner".to_string(),
+        };
+        let step_label = match act_label {
+            Some(lbl) => format!("Lv {min_level}-{max_level} ({lbl})"),
+            None => format!("Lv {min_level}-{max_level}"),
         };
 
         if !resolved_snapshot_nodes.is_empty() {
@@ -1309,7 +1682,7 @@ fn build_ggg_brackets_and_steps(
         }
         tree_steps.push(PassiveTreeStep {
             id: format!("ggg_{slug}_step_{}", b_idx + 1),
-            label: format!("Lv {min_level}-{max_level}"),
+            label: step_label,
             min_level: Some(min_level),
             max_level: Some(max_level),
             nodes: resolved_snapshot_nodes.clone(),
@@ -2452,17 +2825,19 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
     })
 }
 
-/// Deterministic Act 1–6 campaign checkpoints for single-tree PoB2 level-budget
-/// slicing (`v0.3.0` Pillar 3, aligned with the `v0.2.6` gapless act table).
-/// Main-tree caps come strictly from [`realistic_campaign_main_passive_budget`].
+/// Deterministic Act 1–6 + Mapping checkpoints for single-tree PoB2 level-budget
+/// slicing (`v0.3.1`, aligned with the locked gapless PoE 2 `1.0` Act table).
+/// Main-tree caps come strictly from [`realistic_campaign_main_passive_budget`]:
+/// `18, 39, 56, 68, 79, 88`, and `Mapping (Lv 66-100)` carries the remaining points
+/// (`123` max for standard 100-level trees).
 const POB2_SINGLE_TREE_CHECKPOINTS: &[(u8, u8, &str, Option<usize>)] = &[
     (1, 15, "Imported PoB2 · Act 1", Some(0)),
     (16, 32, "Imported PoB2 · Act 2", Some(2)),
     (33, 45, "Imported PoB2 · Act 3", Some(4)),
-    (46, 53, "Imported PoB2 · Act 4", Some(4)),
+    (46, 53, "Imported PoB2 · Act 4", Some(6)),
     (54, 60, "Imported PoB2 · Act 5", Some(6)),
     (61, 65, "Imported PoB2 · Act 6", Some(6)),
-    (66, 100, "Imported PoB2 · Endgame", None),
+    (66, 100, "Imported PoB2 · Mapping", None),
 ];
 
 #[allow(clippy::too_many_arguments)]
@@ -2544,12 +2919,16 @@ fn slice_single_tree_pob2_brackets(
         }
     }
 
-    let mut brackets: Vec<LevelBracket> = Vec::new();
-    let mut tree_steps: Vec<PassiveTreeStep> = Vec::new();
-    let mut prev_len: Option<usize> = None;
+    let mut brackets: Vec<LevelBracket> = Vec::with_capacity(POB2_SINGLE_TREE_CHECKPOINTS.len());
+    let mut tree_steps: Vec<PassiveTreeStep> =
+        Vec::with_capacity(POB2_SINGLE_TREE_CHECKPOINTS.len());
 
+    // F2 + F4: Always emit every individual Act 1..6 + Mapping (Lv 66-100) checkpoint.
+    // Once available passive nodes run out on early/mid-campaign trees, subsequent Act
+    // brackets cleanly repeat the full available node set rather than merging or dropping Acts.
     for &(min_lvl, max_lvl, act_hint, asc_override) in POB2_SINGLE_TREE_CHECKPOINTS {
-        let main_take = if asc_override.is_none() {
+        let is_mapping = asc_override.is_none();
+        let main_take = if is_mapping {
             ordered_main.len()
         } else {
             realistic_campaign_main_passive_budget(max_lvl).min(ordered_main.len())
@@ -2561,12 +2940,13 @@ fn slice_single_tree_pob2_brackets(
             None => ordered_asc.len(),
         };
 
-        let is_final = main_take >= ordered_main.len() && asc_take >= ordered_asc.len();
+        let include_unresolved =
+            is_mapping || (main_take >= ordered_main.len() && asc_take >= ordered_asc.len());
 
         let mut slice_nodes = Vec::with_capacity(
             main_take
                 + asc_take
-                + if is_final {
+                + if include_unresolved {
                     trailing_unresolved.len()
                 } else {
                     0
@@ -2574,34 +2954,15 @@ fn slice_single_tree_pob2_brackets(
         );
         slice_nodes.extend_from_slice(&ordered_main[..main_take]);
         slice_nodes.extend_from_slice(&ordered_asc[..asc_take]);
-        if is_final {
+        if include_unresolved {
             slice_nodes.extend_from_slice(&trailing_unresolved);
         }
 
-        let effective_max = if is_final {
-            if min_lvl >= 66 {
-                build_level.max(100)
-            } else {
-                build_level.max(65).max(max_lvl)
-            }
+        let effective_max = if is_mapping {
+            build_level.max(100)
         } else {
             max_lvl
         };
-
-        // Avoid emitting a duplicate unchanged slice (e.g., if main tree already hit
-        // 100% and ascendancy cap stayed equal across Acts 3 and 4) while keeping
-        // level bounds gapless.
-        if !is_final && prev_len == Some(slice_nodes.len()) {
-            if let Some(prev_b) = brackets.last_mut() {
-                prev_b.max_level = effective_max;
-            }
-            if let Some(prev_s) = tree_steps.last_mut() {
-                prev_s.max_level = Some(effective_max);
-                let start = prev_s.min_level.unwrap_or(1);
-                prev_s.label = format!("Lv {start}-{effective_max}");
-            }
-            continue;
-        }
 
         let idx = brackets.len() + 1;
         let short_act = act_hint
@@ -2645,12 +3006,6 @@ fn slice_single_tree_pob2_brackets(
             weapon_set_nodes: BTreeMap::new(),
             note: None,
         });
-
-        prev_len = Some(brackets.last().map_or(0, |b| b.passive_node_ids.len()));
-
-        if is_final {
-            break;
-        }
     }
 
     (brackets, tree_steps)

@@ -129,8 +129,8 @@ fn all_21_bundled_brackets_across_all_9_slots_generate_valid_bounded_regexes() {
         }
     }
 
-    assert_eq!(total_brackets, 21);
-    assert_eq!(total_slots, 21 * 9);
+    assert_eq!(total_brackets, 28);
+    assert_eq!(total_slots, 28 * 9);
 }
 
 #[test]
@@ -525,7 +525,7 @@ fn f3_multibyte_char_limit_boundary_250_vs_251_and_bundled_tooltip_matches() {
         .iter()
         .find(|p| p.id == "minion_army_spirit_walker")
         .unwrap();
-    let sw_offhand = sw.brackets[6]
+    let sw_offhand = sw.brackets[8]
         .gear_priorities
         .iter()
         .find(|g| g.slot == GearSlot::Offhand)

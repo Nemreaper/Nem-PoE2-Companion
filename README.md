@@ -19,7 +19,8 @@ Local-first desktop companion for **Path of Exile 2 (`1.0` — *Conquerors of Wr
    - Embedded offline PoE 2 `1.0` vector passive tree (`5,023` nodes, curved PoB2 orbit arcs, cursor-anchored zoom/pan, node search, and camera presets).
    - Connected branch-first step numbering (`1 -> 2 -> 3...`), bright Cyan **Next Up** frontier highlights, live `Client.txt` allocate/unallocate tracking, 1-click **Mark Path Taken up to Here**, and **Sync Count**.
 3. **`3. Gear & Trade`**
-   - Visual 10-slot equipped gear Paper-Doll with local `Ctrl+C` / `Alt+Ctrl+C` clipboard paste (single item or batch), live Resistance (`Fire` / `Cold` / `Lightning` / `Chaos` vs `75%` cap) and `STR`/`DEX`/`INT`/Life/Weapon DPS/Spirit totals, staleness grading, and 1-click **Find Upgrade on Trade2** URLs.
+   - Authentic **True PoE 2 Paper Doll** spatial layout matching the in-game inventory silhouette: **Main Hand** & **Off Hand** with synced **`[I]`/`[II]` Weapon Set swap tabs**, **Helmet**, **Body Armour**, **Amulet**, **Left/Right Rings**, **Gloves**, **Belt**, **Boots**, **Life Flask**, **Mana Flask**, and a **3-slot horizontal Charm strip** (`Charm 1`–`Charm 3`).
+   - Dedicated **Upgrade Status** summary bar outside the doll with local `Ctrl+C` / `Alt+Ctrl+C` clipboard paste (single item or batch), live Resistance (`Fire` / `Cold` / `Lightning` / `Chaos` vs `75%` cap) and `STR`/`DEX`/`INT`/Life/Weapon DPS/Spirit totals, Top Upgrades Right Now quick-select pills, and 1-click **Direct Trade2 Search** (plus **Copy Trade2 URL**) on every slot.
 4. **`4. Campaign Bonuses`**
    - Complete 16-row Acts 1–6 permanent campaign bonus tracker isolated per build (`24` Weapon Set Passives, `+100` Max Spirit, `+30%` Elemental Resists, `+20` Flat Life, `+5%` Max Life) with optional read-only LAN partner completion badges.
 5. **`5. Co-Op Loot Filter`**
@@ -33,10 +34,10 @@ Local-first desktop companion for **Path of Exile 2 (`1.0` — *Conquerors of Wr
 
 Download the latest release from [GitHub Releases](https://github.com/Nemreaper/Nem-PoE2-Companion/releases/latest):
 
-- **Windows Installer (Recommended):** `Nem-PoE2-Companion-v0.3.0-windows-x64-setup.exe`
+- **Windows Installer (Recommended):** `Nem-PoE2-Companion-v0.3.2-windows-x64-setup.exe`
   - Per-user install into `%LOCALAPPDATA%\Programs\Nem PoE2 Companion` (no administrator prompt required).
   - Automatically upgrades prior versions while preserving your saved settings and builds in `%LOCALAPPDATA%\NemPoE2Companion`.
-- **Windows Portable ZIP:** `Nem-PoE2-Companion-v0.3.0-windows-x64.zip` — extract anywhere and run `NemPoE2Companion.exe`.
+- **Windows Portable ZIP:** `Nem-PoE2-Companion-v0.3.2-windows-x64.zip` — extract anywhere and run `NemPoE2Companion.exe`.
 
 ### Verify `SHA256SUMS.txt`
 
@@ -44,7 +45,7 @@ Every release publishes a `SHA256SUMS.txt` file covering all `.zip` and `.exe` a
 
 ```powershell
 # Windows (PowerShell) — compare the printed Hash against the matching line in SHA256SUMS.txt
-Get-FileHash .\Nem-PoE2-Companion-v0.3.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Nem-PoE2-Companion-v0.3.2-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Build From Source

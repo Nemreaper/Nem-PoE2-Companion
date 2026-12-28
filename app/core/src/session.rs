@@ -13,8 +13,8 @@ use crate::bundled_packs::{
     is_shipped_bundled_default_notes, is_shipped_bundled_default_regex, is_starter_build_id,
 };
 use crate::gear_paste::{
-    EquippedItem, EquippedSlot, GearEvaluationSummary, evaluate_equipped_gear,
-    parse_poe2_clipboard_items, resolve_target_slot,
+    EquippedItem, EquippedSlot, GearEvaluationSummary, WeaponSet,
+    evaluate_equipped_gear_for_weapon_set, parse_poe2_clipboard_items, resolve_target_slot_in_set,
 };
 use crate::log_parser::LogEvent;
 use crate::model::{
@@ -212,6 +212,8 @@ pub enum SessionEvent {
     ClearEquippedSlot { slot: EquippedSlot },
     /// Clear all equipped gear slots on the active build (`v0.2.3`).
     ClearAllEquippedGear,
+    /// Switch active PoE 2 Weapon Set (`[I]` / `[II]`) on the active build (`v0.3.2`).
+    SetActiveWeaponSet { weapon_set: WeaponSet },
     /// Dismiss the active zone prompt card.
     DismissZonePrompt,
 }
@@ -260,9 +262,14 @@ pub struct CompanionSession {
     #[serde(default)]
     pub trade2_settings: Trade2Settings,
     /// Persisted equipped gear snapshots keyed by `build_id` -> `EquippedSlot`
-    /// (`v0.2.3`, backward-compatible under `STATE_SCHEMA_VERSION = 1`).
+    /// (`v0.2.3`, expanded in `v0.3.2` for Weapon Set I/II, Flasks & Charms;
+    /// backward-compatible under `STATE_SCHEMA_VERSION = 1`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub equipped_gear: BTreeMap<String, BTreeMap<EquippedSlot, EquippedItem>>,
+    /// Persisted active Weapon Set (`I` or `II`) per `build_id` (`v0.3.2`,
+    /// backward-compatible under `STATE_SCHEMA_VERSION = 1`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub active_weapon_set: BTreeMap<String, WeaponSet>,
     /// Per-build permanent campaign bonus completions (`build_id` -> set of
     /// `bonus_id`s) (`v0.2.4`, backward-compatible under `STATE_SCHEMA_VERSION = 1`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -321,6 +328,7 @@ impl CompanionSession {
             client_log_watermark: None,
             trade2_settings: Trade2Settings::default(),
             equipped_gear: BTreeMap::new(),
+            active_weapon_set: BTreeMap::new(),
             bonuses_by_build: BTreeMap::new(),
             bonuses_migrated_v024: true,
             local_player_name: None,
@@ -474,6 +482,23 @@ impl CompanionSession {
         }
         self.equipped_gear = canonical_gear;
 
+        // Remap active_weapon_set (canonical takes precedence).
+        let old_weapon_sets = std::mem::take(&mut self.active_weapon_set);
+        let mut canonical_ws: BTreeMap<String, WeaponSet> = BTreeMap::new();
+        let mut legacy_ws: Vec<(String, WeaponSet)> = Vec::new();
+        for (key, ws) in old_weapon_sets {
+            let canonical = canonicalize_legacy_build_id(&key);
+            if canonical == key {
+                canonical_ws.insert(key, ws);
+            } else {
+                legacy_ws.push((canonical.to_string(), ws));
+            }
+        }
+        for (canonical_key, ws) in legacy_ws {
+            canonical_ws.entry(canonical_key).or_insert(ws);
+        }
+        self.active_weapon_set = canonical_ws;
+
         // Remap live_allocated_passives (union node sets on collision).
         let old_live = std::mem::take(&mut self.live_allocated_passives);
         for (key, nodes) in old_live {
@@ -557,6 +582,9 @@ impl CompanionSession {
             .map(|p| (p.id.clone(), p))
             .collect();
 
+        let embedded_tree = load_embedded_tree().ok();
+        let mut carried_milestone_overrides: Vec<(String, u32)> = Vec::new();
+
         for existing in &mut self.builds {
             if existing.source != BuildSource::BundledPreset {
                 continue;
@@ -588,10 +616,14 @@ impl CompanionSession {
                 upgraded.user_renamed = true;
             }
 
-            // F3: Map each custom user `vendor_regex` / `notes` edit to the new bracket
-            // with the largest level-range overlap (instead of positional index `b_idx`).
-            let mut best_regex_overlap: Vec<u16> = vec![0; upgraded.brackets.len()];
-            let mut best_notes_overlap: Vec<u16> = vec![0; upgraded.brackets.len()];
+            // F3: Propagate each user custom `vendor_regex` / `notes` edit to EVERY
+            // substantially overlapping new bracket (plus its single best-overlapping target),
+            // and deterministically merge multiple old customized brackets overlapping the
+            // same new bracket instead of silently overwriting earlier edits.
+            let mut target_custom_regexes: Vec<Vec<String>> =
+                vec![Vec::new(); upgraded.brackets.len()];
+            let mut target_custom_notes: Vec<Vec<String>> =
+                vec![Vec::new(); upgraded.brackets.len()];
 
             for old_bracket in &existing.brackets {
                 let old_regex = old_bracket.vendor_regex.as_str();
@@ -607,22 +639,46 @@ impl CompanionSession {
                 }
 
                 let old_span = (old_bracket.min_level, old_bracket.max_level);
-                if let Some((target_idx, overlap)) =
-                    best_overlapping_bracket_index(old_span, &upgraded.brackets)
-                {
-                    let score = overlap.max(1);
-                    if has_custom_regex && score > best_regex_overlap[target_idx] {
-                        upgraded.brackets[target_idx].vendor_regex =
-                            old_bracket.vendor_regex.clone();
-                        best_regex_overlap[target_idx] = score;
+                for target_idx in overlapping_target_bracket_indices(old_span, &upgraded.brackets) {
+                    if has_custom_regex {
+                        target_custom_regexes[target_idx].push(old_bracket.vendor_regex.clone());
                     }
-                    if has_custom_notes && score > best_notes_overlap[target_idx] {
-                        upgraded.brackets[target_idx].notes = old_bracket.notes.clone();
-                        best_notes_overlap[target_idx] = score;
+                    if has_custom_notes {
+                        target_custom_notes[target_idx].push(old_bracket.notes.clone());
                     }
                 }
             }
 
+            for (target_idx, bracket) in upgraded.brackets.iter_mut().enumerate() {
+                let mut overflow_regex_note: Option<String> = None;
+                if !target_custom_regexes[target_idx].is_empty() {
+                    let (merged_rx, overflow_terms) =
+                        merge_custom_vendor_regexes(&target_custom_regexes[target_idx]);
+                    bracket.vendor_regex = merged_rx;
+                    if !overflow_terms.is_empty() {
+                        overflow_regex_note = Some(format!(
+                            "Preserved overflow vendor regex: {}",
+                            overflow_terms.join("|")
+                        ));
+                    }
+                }
+                if !target_custom_notes[target_idx].is_empty() {
+                    bracket.notes = merge_custom_notes(&target_custom_notes[target_idx]);
+                }
+                if let Some(overflow_note) = overflow_regex_note
+                    && !bracket
+                        .notes
+                        .lines()
+                        .any(|line| line.trim() == overflow_note)
+                {
+                    if !bracket.notes.is_empty() {
+                        bracket.notes.push('\n');
+                    }
+                    bracket.notes.push_str(&overflow_note);
+                }
+            }
+
+            let mut matched_milestone_pids: HashSet<u32> = HashSet::new();
             for fresh_bracket in &mut upgraded.brackets {
                 for milestone in &mut fresh_bracket.passive_priority {
                     if !milestone.passive_ids.is_empty()
@@ -632,11 +688,35 @@ impl CompanionSession {
                             .any(|pid| saved_allocated_passive_ids.contains(pid))
                     {
                         milestone.allocated = true;
+                        for &pid in &milestone.passive_ids {
+                            if saved_allocated_passive_ids.contains(&pid) {
+                                matched_milestone_pids.insert(pid);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // F5: Any previously ticked real PoE 2 1.0 graph passive milestone not matched
+            // by a refreshed milestone list is carried losslessly into manual_passive_overrides.
+            if let Some(graph) = embedded_tree {
+                for &pid in &saved_allocated_passive_ids {
+                    if !matched_milestone_pids.contains(&pid)
+                        && graph.index_by_skill_id(pid).is_some()
+                    {
+                        carried_milestone_overrides.push((existing.id.clone(), pid));
                     }
                 }
             }
 
             *existing = upgraded;
+        }
+
+        for (build_id, pid) in carried_milestone_overrides {
+            let ov = self.manual_passive_overrides.entry(build_id).or_default();
+            if !ov.removed.contains(&pid) {
+                ov.added.insert(pid);
+            }
         }
 
         if let Some(active) = self.builds.iter().find(|b| b.id == self.active_build_id) {
@@ -921,8 +1001,16 @@ impl CompanionSession {
         self.equipped_gear.get(&self.active_build_id)
     }
 
+    /// Returns the active [`WeaponSet`] (`Set1` or `Set2`) for the active build.
+    pub fn active_weapon_set(&self) -> WeaponSet {
+        self.active_weapon_set
+            .get(&self.active_build_id)
+            .copied()
+            .unwrap_or(WeaponSet::Set1)
+    }
+
     /// Evaluates equipped gear for the active build against `bracket_index`
-    /// (or the live level bracket when `None`).
+    /// (or the live level bracket when `None`) scoped to the active Weapon Set.
     pub fn evaluate_active_equipped_gear(
         &self,
         bracket_index: Option<usize>,
@@ -943,7 +1031,12 @@ impl CompanionSession {
         let Some(bracket) = bracket else {
             return GearEvaluationSummary::default();
         };
-        evaluate_equipped_gear(equipped, bracket, &self.local_status)
+        evaluate_equipped_gear_for_weapon_set(
+            equipped,
+            self.active_weapon_set(),
+            bracket,
+            &self.local_status,
+        )
     }
 
     fn active_has_equipped_gear(&self) -> bool {
@@ -957,12 +1050,14 @@ impl CompanionSession {
     }
 
     /// Parses and routes pasted PoE 2 item tooltips into the active build's
-    /// equipped gear map, returning both a user-facing [`GearPasteOutcome`] and
-    /// the deterministic [`SessionEffect`] list.
-    pub fn apply_paste_equipped_gear(
+    /// equipped gear map (using active Weapon Set and optional selected slot),
+    /// returning both a user-facing [`GearPasteOutcome`] and deterministic
+    /// [`SessionEffect`]s.
+    pub fn apply_paste_equipped_gear_with_context(
         &mut self,
         raw_text: &str,
         target_slot: Option<EquippedSlot>,
+        selected_slot: Option<EquippedSlot>,
         now_ms: u64,
     ) -> (GearPasteOutcome, Vec<SessionEffect>) {
         let parsed = parse_poe2_clipboard_items(raw_text);
@@ -979,6 +1074,7 @@ impl CompanionSession {
         }
 
         let active_bracket = self.active_bracket().cloned();
+        let active_ws = self.active_weapon_set();
         let build_id = self.active_build_id.clone();
         if build_id.is_empty() || self.active_build().is_none() {
             outcome
@@ -987,12 +1083,21 @@ impl CompanionSession {
             return (outcome, Vec::new());
         }
         let mut changed = false;
+        let is_single_item = parsed.items.len() == 1;
 
         {
             let map = self.equipped_gear.entry(build_id).or_default();
             for (idx, item) in parsed.items.into_iter().enumerate() {
                 let ts = now_ms.saturating_add(idx as u64);
-                match resolve_target_slot(&item, target_slot, map, active_bracket.as_ref()) {
+                let sel_hint = if is_single_item { selected_slot } else { None };
+                match resolve_target_slot_in_set(
+                    &item,
+                    target_slot,
+                    active_ws,
+                    sel_hint,
+                    map,
+                    active_bracket.as_ref(),
+                ) {
                     Ok(slot) => {
                         let name = item.item_name.clone();
                         map.insert(slot, item.into_equipped(slot, ts));
@@ -1027,6 +1132,18 @@ impl CompanionSession {
             Vec::new()
         };
         (outcome, effects)
+    }
+
+    /// Parses and routes pasted PoE 2 item tooltips into the active build's
+    /// equipped gear map, returning both a user-facing [`GearPasteOutcome`] and
+    /// the deterministic [`SessionEffect`] list.
+    pub fn apply_paste_equipped_gear(
+        &mut self,
+        raw_text: &str,
+        target_slot: Option<EquippedSlot>,
+        now_ms: u64,
+    ) -> (GearPasteOutcome, Vec<SessionEffect>) {
+        self.apply_paste_equipped_gear_with_context(raw_text, target_slot, None, now_ms)
     }
 
     /// Pure deterministic reducer returning explicit side-effect descriptions.
@@ -1325,6 +1442,25 @@ impl CompanionSession {
                     Vec::new()
                 }
             }
+            SessionEvent::SetActiveWeaponSet { weapon_set } => {
+                if self.active_build_id.is_empty() || self.active_build().is_none() {
+                    return Vec::new();
+                }
+                if self.active_weapon_set() == weapon_set {
+                    return Vec::new();
+                }
+                if weapon_set == WeaponSet::Set1 {
+                    self.active_weapon_set.remove(&self.active_build_id);
+                } else {
+                    self.active_weapon_set
+                        .insert(self.active_build_id.clone(), weapon_set);
+                }
+                let upgrade_count = self.active_upgrade_priority_count();
+                vec![
+                    SessionEffect::PersistSnapshot,
+                    SessionEffect::EquippedGearReevaluated { upgrade_count },
+                ]
+            }
             SessionEvent::DismissZonePrompt => {
                 self.active_zone_prompt = None;
                 Vec::new()
@@ -1387,6 +1523,7 @@ impl CompanionSession {
 
         self.bonuses_by_build.remove(&removed.id);
         self.equipped_gear.remove(&removed.id);
+        self.active_weapon_set.remove(&removed.id);
         self.live_allocated_passives.remove(&removed.id);
         self.manual_passive_overrides.remove(&removed.id);
         if self.last_local_log_build_id.as_deref() == Some(removed.id.as_str()) {
@@ -1918,6 +2055,127 @@ fn best_overlapping_bracket_index(
         }
     }
     best.map(|(idx, ov, _)| (idx, ov))
+}
+
+/// Returns every upgraded bracket index that substantially overlaps `old_span`
+/// (covering at least 1/3 of the upgraded bracket's level span, plus the single
+/// best-overlapping fallback bracket) so custom edits from split multi-Act
+/// brackets propagate cleanly to every split Act without bleeding across tiny
+/// 1–3 level boundary slivers (`v0.3.1 F3`).
+fn overlapping_target_bracket_indices(old_span: (u8, u8), brackets: &[LevelBracket]) -> Vec<usize> {
+    if brackets.is_empty() {
+        return Vec::new();
+    }
+    let mut targets = Vec::new();
+    for (idx, b) in brackets.iter().enumerate() {
+        let ov = level_range_overlap(old_span, (b.min_level, b.max_level));
+        let width = (b.max_level.saturating_sub(b.min_level) as u16) + 1;
+        if ov > 0 && ov.saturating_mul(3) >= width {
+            targets.push(idx);
+        }
+    }
+    if let Some((best_idx, _)) = best_overlapping_bracket_index(old_span, brackets)
+        && !targets.contains(&best_idx)
+    {
+        targets.push(best_idx);
+    }
+    targets.sort_unstable();
+    targets
+}
+
+/// Deterministically merges custom bracket notes targeting the same upgraded
+/// bracket (`v0.3.1 F3 + N2`):
+/// - A single custom note is returned verbatim (preserving blank lines, whitespace,
+///   and repeated lines untouched).
+/// - Multiple overlapping custom notes are deduplicated as whole notes (preserving
+///   every distinct note's internal lines and formatting intact) and joined by `\n`.
+fn merge_custom_notes(notes: &[String]) -> String {
+    if notes.is_empty() {
+        return String::new();
+    }
+    if notes.len() == 1 {
+        return notes[0].clone();
+    }
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut distinct: Vec<&str> = Vec::new();
+    for note in notes {
+        if seen.insert(note.as_str()) {
+            distinct.push(note.as_str());
+        }
+    }
+    distinct.join("\n")
+}
+
+/// Splits a PoE 2 vendor regex string on top-level `|` delimiters outside quotes.
+fn split_top_level_regex_terms(raw: &str) -> Vec<&str> {
+    let mut terms = Vec::new();
+    let mut start = 0usize;
+    let mut in_quotes = false;
+    for (i, ch) in raw.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            '|' if !in_quotes => {
+                let piece = raw[start..i].trim();
+                if !piece.is_empty() {
+                    terms.push(piece);
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = raw[start..].trim();
+    if !tail.is_empty() {
+        terms.push(tail);
+    }
+    terms
+}
+
+/// Deterministically merges multiple custom `vendor_regex` strings targeting the
+/// same upgraded bracket without silently overwriting earlier edits, deduplicating
+/// top-level `|` clauses and respecting PoE 2's 250-character search cap (`v0.3.1 F3 + N3`).
+/// Returns `(merged_regex, overflow_terms)` so any terms exceeding 250 chars are
+/// preserved verbatim in the bracket's `notes`.
+fn merge_custom_vendor_regexes(regexes: &[String]) -> (String, Vec<String>) {
+    let mut unique_full: Vec<&str> = Vec::new();
+    for r in regexes {
+        let trimmed = r.trim();
+        if !trimmed.is_empty() && !unique_full.contains(&trimmed) {
+            unique_full.push(trimmed);
+        }
+    }
+    if unique_full.is_empty() {
+        return (String::new(), Vec::new());
+    }
+    if unique_full.len() == 1 {
+        return (unique_full[0].to_string(), Vec::new());
+    }
+
+    let mut seen_lower: HashSet<String> = HashSet::new();
+    let mut combined = String::new();
+    let mut overflow = Vec::new();
+    for raw in &unique_full {
+        for term in split_top_level_regex_terms(raw) {
+            let key = term.to_ascii_lowercase();
+            if !seen_lower.insert(key) {
+                continue;
+            }
+            let extra_len = if combined.is_empty() {
+                term.chars().count()
+            } else {
+                1 + term.chars().count()
+            };
+            if combined.chars().count() + extra_len <= 250 {
+                if !combined.is_empty() {
+                    combined.push('|');
+                }
+                combined.push_str(term);
+            } else {
+                overflow.push(term.to_string());
+            }
+        }
+    }
+    (combined, overflow)
 }
 
 /// Sanitizes a user-supplied display or build name: trims surrounding

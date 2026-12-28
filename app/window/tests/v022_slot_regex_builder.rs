@@ -34,6 +34,7 @@ fn build_isolated_app(temp: &tempfile::TempDir) -> (egui::Context, CompanionApp)
 
 fn collect_shape_metrics(
     shape: &egui::Shape,
+    clip_rect: Rect,
     max_right: &mut f32,
     max_right_desc: &mut String,
     blue_support_max_right: &mut f32,
@@ -44,6 +45,7 @@ fn collect_shape_metrics(
             for child in children {
                 collect_shape_metrics(
                     child,
+                    clip_rect,
                     max_right,
                     max_right_desc,
                     blue_support_max_right,
@@ -53,7 +55,7 @@ fn collect_shape_metrics(
         }
         egui::Shape::Noop => {}
         egui::Shape::Text(text_shape) => {
-            let rect = shape.visual_bounding_rect();
+            let rect = shape.visual_bounding_rect().intersect(clip_rect);
             if rect.is_finite() && rect.width() > 0.0 {
                 if rect.max.x > *max_right {
                     *max_right = rect.max.x;
@@ -67,7 +69,7 @@ fn collect_shape_metrics(
             }
         }
         egui::Shape::Rect(rect_shape) => {
-            let rect = shape.visual_bounding_rect();
+            let rect = shape.visual_bounding_rect().intersect(clip_rect);
             if rect.is_finite() && rect.width() > 0.0 {
                 if rect.max.x > *max_right {
                     *max_right = rect.max.x;
@@ -81,7 +83,7 @@ fn collect_shape_metrics(
             }
         }
         other => {
-            let rect = other.visual_bounding_rect();
+            let rect = other.visual_bounding_rect().intersect(clip_rect);
             if rect.is_finite() && rect.width() > 0.0 && rect.max.x > *max_right {
                 *max_right = rect.max.x;
                 *max_right_desc = format!("Other(rect={rect:?})");
@@ -113,6 +115,7 @@ fn render_frame_and_collect(
     for clipped in &output.shapes {
         collect_shape_metrics(
             &clipped.shape,
+            clipped.clip_rect,
             &mut max_right,
             &mut max_right_desc,
             &mut blue_max_right,
@@ -342,7 +345,7 @@ fn all_21_bundled_brackets_with_active_upgrade_regex_builder_have_zero_overflow_
         }
     }
 
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
     app.release_background_workers();
 }
 
@@ -404,9 +407,9 @@ fn f3_window_clipboard_copy_typed_edits_base_unique_pills_bracket_switch_and_ove
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
 
-    // Spirit Walker Mid CI (bracket 6) Weapon has both Base ("Runemastered Ironhead Spear") and Unique ("Tyranny's Grip").
+    // Spirit Walker Mid CI (bracket 8) Weapon has both Base ("Runemastered Ironhead Spear") and Unique ("Tyranny's Grip").
     app.select_build_and_sync("minion_army_spirit_walker".to_string());
-    app.select_bracket_and_sync_step(6);
+    app.select_bracket_and_sync_step(8);
     app.select_gear_slot_for_regex(GearSlot::Weapon);
     app.active_tab = AppTab::LevelingGuide;
 

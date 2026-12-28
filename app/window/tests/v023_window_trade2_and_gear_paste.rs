@@ -239,9 +239,9 @@ fn headless_trade2_buttons_do_not_double_trigger_slot_selection_and_emit_exact_u
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
 
-    // Spirit Walker bracket 6 Weapon has leveling_unique = "Tyranny's Grip".
+    // Spirit Walker Mid CI (bracket 8) Weapon has leveling_unique = "Tyranny's Grip".
     app.select_build_and_sync("minion_army_spirit_walker".to_string());
-    app.select_bracket_and_sync_step(6);
+    app.select_bracket_and_sync_step(8);
     app.select_gear_slot_for_regex(GearSlot::Weapon);
     app.active_tab = AppTab::LevelingGuide;
 
@@ -456,6 +456,6 @@ fn all_21_bundled_brackets_with_top_upgrades_trade2_and_live_act_have_zero_overf
         }
     }
 
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
     app.release_background_workers();
 }

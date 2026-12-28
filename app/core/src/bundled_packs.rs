@@ -222,7 +222,119 @@ pub(crate) const V020_BUNDLED_BRACKET_DEFAULTS: &[(&str, usize, &str, &str)] = &
     ),
 ];
 
-/// Returns `true` if `regex` matches any shipped `v0.1.0` or `v0.2.0` default
+/// Exact verbatim `v0.2.1`–`v0.3.0` shipped defaults `(pack_id, vendor_regex, notes)`
+/// used by [`crate::session::CompanionSession::refresh_bundled_presets`] to upgrade
+/// untouched persisted defaults cleanly to `v0.3.1` per-Act brackets while preserving
+/// genuinely customized user vendor regexes and notes.
+pub(crate) const V030_BUNDLED_BRACKET_DEFAULTS: &[(&str, &str, &str)] = &[
+    (
+        "ice_shot_deadeye",
+        "bow|quiver|cold|attack speed|movespeed",
+        "Opener: Escape Shot, Lightning Arrow, Frost Bomb.",
+    ),
+    (
+        "ice_shot_deadeye",
+        "bow|quiver|cold|proj|movespeed",
+        "Adds Freezing Salvo, Herald of Ice, Snipe, Stormcaller Arrow, Ice-Tipped Arrows.",
+    ),
+    (
+        "ice_shot_deadeye",
+        "bow|quiver|cold|proj|crit",
+        "Ice Shot core unlocks alongside Barrage and Freezing Mark.",
+    ),
+    (
+        "ice_shot_deadeye",
+        "bow|quiver|cold|evasion|life",
+        "Full Campaign tree with Tornado Shot, Wind Dancer, Projected Mirage, and Mirage Deadeye.",
+    ),
+    (
+        "ice_shot_deadeye",
+        "guardian bow|volant|cold|crit|deflect",
+        "Transitions into Hyrri's Ire, Guardian Bow, and Volant Quiver.",
+    ),
+    (
+        "ice_shot_deadeye",
+        "warmonger|cold|crit|proj|evasion",
+        "Final Warmonger Bow, Cadiro's Gambit, and Rakiata's Flow setup.",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "dagger|phys|attack speed|crit|movespeed",
+        "Early Game Act 1 opener links.",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "dagger|phys|crit|melee|movespeed",
+        "Early Game Act 2 links.",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "dagger|phys|crit|evasion|life",
+        "Mid-campaign links before Lv 52 transition.",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "dagger|phys|crit|melee|life",
+        "Full Early Game tree (90 nodes) from Lv 52 into early maps.",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "plate piercer|spectral kris|phys|crit|deflect",
+        "Full Midgame tree (123 nodes).",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "plate piercer|energy shield|crit|rarity|deflect",
+        "Full Endgame tree (130 nodes).",
+    ),
+    (
+        "eclipse_blade_assassin",
+        "crescent dagger|crit|accuracy|evasion|deflect",
+        "Full Aspirational tree (128 nodes) including Weapon2 swap Runic Shortsword.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "crossbow|sceptre|phys|lightning|movespeed",
+        "Active links shown for Lv 8-12; see Campaign Crossbow file for Lv 1 and Lv 2-7 starter links.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "crossbow|sceptre|minion|spirit|movespeed",
+        "Full Campaign Crossbow tree (28 nodes) right before Lv 22 minion swap.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "sceptre|minion|spirit|block|movespeed",
+        "Combines [20,27] and [28,29] minion swap setups; Weapon2 holds swap club.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "sceptre|minion|spirit|life|resist",
+        "Combines [30,34] and [35,39] minion setups.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "sceptre|minion|spirit|energy shield|resist",
+        "Combines [40,49] and [50,100] setups; full 84-node Campaign Minions tree.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "sceptre|minion|energy shield|spirit|movespeed",
+        "Full 116-node Early Mapping tree with Tyranny's Grip and Rattling Sceptre.",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "sceptre|minion|energy shield|spirit|chaos",
+        "Full 132-node CI transition tree (note: Mid CI file tags skills/gear [90,100] with passives [85,100]).",
+    ),
+    (
+        "minion_army_spirit_walker",
+        "sceptre|minion|energy shield|deflect|30% movement",
+        "Uses [92,100] Min-Max links/gear and full 132-node Late tree (file also includes [90,91] Late step).",
+    ),
+];
+
+/// Returns `true` if `regex` matches any shipped `v0.1.0`–`v0.3.0` default
 /// vendor regex for `pack_id` (so `refresh_bundled_presets()` upgrades it cleanly
 /// while preserving genuinely customized user regex strings).
 pub(crate) fn is_shipped_bundled_default_regex(pack_id: &str, regex: &str) -> bool {
@@ -231,6 +343,9 @@ pub(crate) fn is_shipped_bundled_default_regex(pack_id: &str, regex: &str) -> bo
         .iter()
         .chain(V020_BUNDLED_BRACKET_DEFAULTS.iter())
         .any(|(id, _, def_regex, _)| *id == canonical && *def_regex == regex)
+        || V030_BUNDLED_BRACKET_DEFAULTS
+            .iter()
+            .any(|(id, def_regex, _)| *id == canonical && *def_regex == regex)
 }
 
 /// Exact verbatim `v0.2.1`–`v0.2.5` shipped default bracket notes that were updated
@@ -247,9 +362,9 @@ pub(crate) const V025_SUPERSEDED_BUNDLED_NOTES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Returns `true` if `notes` matches any shipped `v0.1.0`, `v0.2.0`, or superseded
-/// `v0.2.1`–`v0.2.5` default bracket note for `pack_id` (so `refresh_bundled_presets()`
-/// upgrades it cleanly while preserving genuinely customized user notes).
+/// Returns `true` if `notes` matches any shipped `v0.1.0`–`v0.3.0` default bracket
+/// note for `pack_id` (so `refresh_bundled_presets()` upgrades it cleanly while
+/// preserving genuinely customized user notes).
 pub(crate) fn is_shipped_bundled_default_notes(pack_id: &str, notes: &str) -> bool {
     let canonical = canonicalize_legacy_build_id(pack_id);
     V01_BUNDLED_BRACKET_DEFAULTS
@@ -259,12 +374,15 @@ pub(crate) fn is_shipped_bundled_default_notes(pack_id: &str, notes: &str) -> bo
         || V025_SUPERSEDED_BUNDLED_NOTES
             .iter()
             .any(|(id, def_notes)| *id == canonical && *def_notes == notes)
+        || V030_BUNDLED_BRACKET_DEFAULTS
+            .iter()
+            .any(|(id, _, def_notes)| *id == canonical && *def_notes == notes)
 }
 
-/// Returns the three embedded live Maxroll PoE 2 `1.0` starter build packs (`21` brackets total):
-/// 1. `eclipse_blade_assassin` (`milkybk_`, `7` brackets)
-/// 2. `minion_army_spirit_walker` (`Helm Breaker`, `8` brackets)
-/// 3. `ice_shot_deadeye` (`aer0`, `6` brackets)
+/// Returns the three embedded live Maxroll PoE 2 `1.0` starter build packs (`28` brackets total):
+/// 1. `eclipse_blade_assassin` (`milkybk_`, `9` brackets: Acts 1–6 + 3 Mapping)
+/// 2. `minion_army_spirit_walker` (`Helm Breaker`, `10` brackets: Acts 1–6 incl. Lv 22 Swap + 3 Mapping)
+/// 3. `ice_shot_deadeye` (`aer0`, `9` brackets: Act 1 Start/Late + Acts 2–6 + 2 Mapping)
 pub fn bundled_build_packs() -> Vec<BuildPack> {
     [
         ECLIPSE_BLADE_ASSASSIN_JSON,

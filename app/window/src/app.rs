@@ -13,9 +13,10 @@ use eframe::egui;
 use nem_poe2_core::{
     AppPaths, BuildImportInput, CompanionSession, DiscoveredBuildFile, EquippedSlot,
     GearPasteOutcome, GearSlot, GearSlotPriority, LanDeltaPayload, MAX_GGG_BUILD_BYTES, PlayerSlot,
-    RegexMatchMode, SessionEffect, SessionEvent, SlotRegexSelection, Trade2Settings, TreeHitIndex,
-    build_slot_regex, build_trade2_slot_search, build_trade2_unique_search,
-    canonicalize_legacy_build_id, detect_default_client_log_path, export_ggg_build, import_build,
+    RegexMatchMode, SessionEffect, SessionEvent, SlotRegexSelection, Trade2SearchPlan,
+    Trade2Settings, TreeHitIndex, WeaponSet, build_slot_regex, build_trade2_equipped_slot_search,
+    build_trade2_slot_search, build_trade2_unique_search, canonicalize_legacy_build_id,
+    detect_default_client_log_path, export_ggg_build, import_build,
     load_session_with_migration_flag, parse_poe2_clipboard_items, sanitize_display_name,
     save_session_atomic, scan_build_planner_dir, warm_embedded_tree_async, write_ggg_build_export,
 };
@@ -366,6 +367,7 @@ pub struct CompanionApp {
     pub gear_paste_drawer_text: String,
     pub gear_paste_target_slot: Option<EquippedSlot>,
     pub last_gear_paste_feedback: Option<(String, bool)>,
+    pub trade2_url_copied_until: Option<f64>,
     pub settings_trade_league_input: String,
     pub settings_trade_max_buyout_input: String,
 
@@ -544,6 +546,7 @@ impl CompanionApp {
             }
         }
 
+        let initial_paper_doll_slot = session.active_weapon_set().main_hand_slot();
         let mut app = Self {
             paths,
             cli_data_dir,
@@ -565,7 +568,7 @@ impl CompanionApp {
             cached_hit_index: None,
             discovered_build_files: Vec::new(),
             cli_forced_size: None,
-            selected_paper_doll_slot: EquippedSlot::Weapon,
+            selected_paper_doll_slot: initial_paper_doll_slot,
             filter_mode,
             filter_tier_choice: FilterTierChoice::Auto,
             filter_sound_mode: SoundMode::ChimesOnly,
@@ -598,6 +601,7 @@ impl CompanionApp {
             gear_paste_drawer_text: String::new(),
             gear_paste_target_slot: None,
             last_gear_paste_feedback: None,
+            trade2_url_copied_until: None,
             settings_trade_league_input,
             settings_trade_max_buyout_input,
             settings_client_log_input,
@@ -805,6 +809,7 @@ impl CompanionApp {
         self.selected_bracket_idx = self.session.active_bracket_index().unwrap_or(0);
         self.selected_tree_step_idx = self.selected_bracket_idx;
         self.clamp_selected_indices();
+        self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.tree_needs_fit = true;
         self.tree_focus_node = None;
         self.tree_selected_node = None;
@@ -826,6 +831,7 @@ impl CompanionApp {
         self.selected_bracket_idx = self.session.active_bracket_index().unwrap_or(0);
         self.selected_tree_step_idx = self.selected_bracket_idx;
         self.clamp_selected_indices();
+        self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.tree_needs_fit = true;
         self.sync_edit_buffers_from_selected_bracket();
         self.refresh_slot_regex_builder_for_current_bracket(true);
@@ -916,6 +922,7 @@ impl CompanionApp {
         self.confirm_delete_build_id = None;
         let bracket_idx = self.session.active_bracket_index().unwrap_or(0);
         self.select_bracket_and_sync_step(bracket_idx);
+        self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.refresh_slot_regex_builder_for_current_bracket(true);
         self.tree_focus_node = None;
         self.tree_selected_node = None;
@@ -1268,6 +1275,102 @@ impl CompanionApp {
         self.dispatch_session_event(SessionEvent::UpdateTradeSettings(settings));
     }
 
+    /// Returns the active PoE 2 [`WeaponSet`] (`Set1` or `Set2`) for the active build.
+    pub fn active_weapon_set(&self) -> WeaponSet {
+        self.session.active_weapon_set()
+    }
+
+    /// Ensures `selected_paper_doll_slot` never remains pinned to an inactive
+    /// Weapon Set after switching, deleting, or restoring builds (`v0.3.2 F1`).
+    pub fn sync_selected_paper_doll_slot_to_active_weapon_set(&mut self) {
+        let ws = self.session.active_weapon_set();
+        if self.selected_paper_doll_slot.is_main_hand() {
+            self.selected_paper_doll_slot = ws.main_hand_slot();
+        } else if self.selected_paper_doll_slot.is_off_hand() {
+            self.selected_paper_doll_slot = ws.off_hand_slot();
+        }
+    }
+
+    /// Atomically swaps the active Weapon Set (`[I]` <-> `[II]`) for both Main Hand
+    /// and Off Hand, keeping the Paper Doll selection synced when a weapon or offhand
+    /// slot is currently focused (`v0.3.2`).
+    pub fn set_active_weapon_set(&mut self, weapon_set: WeaponSet) {
+        self.dispatch_session_event(SessionEvent::SetActiveWeaponSet { weapon_set });
+        self.sync_selected_paper_doll_slot_to_active_weapon_set();
+    }
+
+    /// Builds a deterministic official Trade2 search plan for ANY of the 17 logical
+    /// [`EquippedSlot`]s (Weapon Set I/II, all armor/jewelry, Life/Mana Flasks, Charms).
+    pub fn build_trade2_plan_for_equipped_slot(&self, slot: EquippedSlot) -> Trade2SearchPlan {
+        let bracket = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let equipped_item = self
+            .session
+            .active_equipped_gear()
+            .and_then(|map| map.get(&slot));
+        build_trade2_equipped_slot_search(
+            slot,
+            bracket,
+            equipped_item,
+            &self.session.local_status,
+            &self.session.trade2_settings,
+        )
+    }
+
+    /// Constructs a 1-click official Trade2 search URL for ANY [`EquippedSlot`]
+    /// (including Weapon Set I/II, Life Flask, Mana Flask, and Charms 1–3) and opens
+    /// it via `self.trade_url_launcher`.
+    pub fn launch_trade2_equipped_slot_search(&mut self, slot: EquippedSlot) {
+        let plan = self.build_trade2_plan_for_equipped_slot(slot);
+        match (self.trade_url_launcher)(&plan.url) {
+            Ok(()) => {
+                let detail = if !plan.mapped_stats.is_empty() {
+                    format!("{} priority stats", plan.mapped_stats.len())
+                } else if let Some(cat) = plan.category_option {
+                    format!("{cat} + level filter")
+                } else {
+                    "level filter".to_string()
+                };
+                self.set_toast(
+                    format!(
+                        "Opened Trade2 search for {} ({detail}).",
+                        slot.display_name()
+                    ),
+                    false,
+                );
+            }
+            Err(err) => {
+                self.set_toast(format!("Trade2 search blocked: {err}"), true);
+            }
+        }
+    }
+
+    /// Copies the verified official Trade2 URL for `slot` to the system clipboard.
+    pub fn copy_trade2_url_for_equipped_slot(
+        &mut self,
+        ctx: &egui::Context,
+        slot: EquippedSlot,
+    ) -> Option<String> {
+        let plan = self.build_trade2_plan_for_equipped_slot(slot);
+        match crate::updater::validate_trade2_url(&plan.url) {
+            Ok(valid) => {
+                ctx.copy_text(valid.clone());
+                self.trade2_url_copied_until = Some(self.current_ui_time + 2.0);
+                self.set_toast(
+                    format!("Copied Trade2 URL for {}!", slot.display_name()),
+                    false,
+                );
+                Some(valid)
+            }
+            Err(err) => {
+                self.set_toast(format!("Trade2 URL rejected: {err}"), true);
+                None
+            }
+        }
+    }
+
     /// Constructs a 1-click official Trade2 search URL for `slot` in the active
     /// bracket and opens it via `self.trade_url_launcher`.
     pub fn launch_trade2_slot_search(&mut self, slot: GearSlot) {
@@ -1336,15 +1439,20 @@ impl CompanionApp {
         }
     }
 
-    /// Parses and equips single-item or batch PoE 2 tooltip text into the active build.
-    pub fn paste_equipped_gear_from_text(
+    /// Parses and equips single-item or batch PoE 2 tooltip text into the active build
+    /// with optional selected-slot hint for Rings / Charms / active Weapon Set routing.
+    pub fn paste_equipped_gear_from_text_with_selected(
         &mut self,
         raw_text: String,
         target_slot: Option<EquippedSlot>,
+        selected_slot: Option<EquippedSlot>,
     ) -> GearPasteOutcome {
-        let (outcome, effects) =
-            self.session
-                .apply_paste_equipped_gear(&raw_text, target_slot, now_unix_ms());
+        let (outcome, effects) = self.session.apply_paste_equipped_gear_with_context(
+            &raw_text,
+            target_slot,
+            selected_slot,
+            now_unix_ms(),
+        );
         self.apply_session_effects(effects);
 
         let (msg, is_error) = if !outcome.equipped_slots.is_empty() {
@@ -1395,6 +1503,15 @@ impl CompanionApp {
         outcome
     }
 
+    /// Parses and equips single-item or batch PoE 2 tooltip text into the active build.
+    pub fn paste_equipped_gear_from_text(
+        &mut self,
+        raw_text: String,
+        target_slot: Option<EquippedSlot>,
+    ) -> GearPasteOutcome {
+        self.paste_equipped_gear_from_text_with_selected(raw_text, target_slot, None)
+    }
+
     /// Reads text via `self.clipboard_reader` and equips parsed PoE 2 items.
     pub fn paste_equipped_gear_from_clipboard(&mut self, target_slot: Option<EquippedSlot>) {
         match (self.clipboard_reader)() {
@@ -1410,7 +1527,7 @@ impl CompanionApp {
 
     /// Smart slot-direct `egui::Event::Paste` handler active on Tab 1 (`LevelingGuide`)
     /// and Tab 3 (`GearAndTrade`) whenever no `TextEdit`, modal, or minibar is active
-    /// and the pasted text contains `"Item Class:"` (`v0.2.5 F2`).
+    /// and the pasted text contains `"Item Class:"` (`v0.2.5 F2`, expanded `v0.3.2`).
     pub fn handle_gear_paste_event(&mut self, ctx: &egui::Context) -> bool {
         if !matches!(
             self.active_tab,
@@ -1433,30 +1550,52 @@ impl CompanionApp {
         };
 
         if self.active_tab == AppTab::GearAndTrade {
-            let parsed = parse_poe2_clipboard_items(&text);
-            if parsed.items.len() == 1 {
-                let item = &parsed.items[0];
-                let selected = self.selected_paper_doll_slot;
-                let compatible = item.gear_slot == selected.to_gear_slot()
-                    || (item.is_weapon_class && selected == EquippedSlot::Offhand);
-                if compatible {
-                    let _ = self.paste_equipped_gear_from_text(text, Some(selected));
-                } else {
-                    let outcome = self.paste_equipped_gear_from_text(text, None);
-                    if let Some(&(routed_slot, _)) = outcome.equipped_slots.first() {
-                        self.selected_paper_doll_slot = routed_slot;
-                    }
-                }
-            } else {
-                let outcome = self.paste_equipped_gear_from_text(text, None);
-                if outcome.equipped_slots.len() == 1 {
-                    self.selected_paper_doll_slot = outcome.equipped_slots[0].0;
-                }
-            }
+            self.paste_equipped_gear_smart_on_paper_doll(text);
         } else {
             let _ = self.paste_equipped_gear_from_text(text, None);
         }
         true
+    }
+
+    /// Smart Paper-Doll paste helper shared by `Ctrl+V` and the Tab 3
+    /// `Paste Equipped Item (Ctrl+V)` button:
+    /// - Single item compatible with the currently selected slot equips directly
+    ///   into that slot (respecting Weapon Set I/II, Left/Right Ring, Charm 1–3).
+    /// - Single item for a different slot routes cleanly into the active Weapon Set
+    ///   or matching slot (first empty Ring/Charm) and focuses that slot.
+    /// - Multi-item batch pastes route every item into the active Weapon Set.
+    pub fn paste_equipped_gear_smart_on_paper_doll(&mut self, text: String) -> GearPasteOutcome {
+        // Defense-in-depth (`v0.3.2 F1`): normalize any stale out-of-sync weapon/offhand
+        // selection onto the active Weapon Set so Ctrl+V can NEVER route into an inactive set.
+        let active_ws = self.active_weapon_set();
+        self.sync_selected_paper_doll_slot_to_active_weapon_set();
+        let selected = self.selected_paper_doll_slot;
+
+        let parsed = parse_poe2_clipboard_items(&text);
+        if parsed.items.len() == 1 {
+            let item = &parsed.items[0];
+            let explicit = if item.is_compatible_with_slot(selected)
+                && selected.weapon_set().is_none_or(|ws| ws == active_ws)
+            {
+                Some(selected)
+            } else {
+                None
+            };
+            let outcome =
+                self.paste_equipped_gear_from_text_with_selected(text, explicit, Some(selected));
+            if explicit.is_none()
+                && let Some(&(routed_slot, _)) = outcome.equipped_slots.first()
+            {
+                self.selected_paper_doll_slot = routed_slot;
+            }
+            outcome
+        } else {
+            let outcome = self.paste_equipped_gear_from_text_with_selected(text, None, None);
+            if outcome.equipped_slots.len() == 1 {
+                self.selected_paper_doll_slot = outcome.equipped_slots[0].0;
+            }
+            outcome
+        }
     }
 
     /// Backward-compatible alias for [`Self::handle_gear_paste_event`].

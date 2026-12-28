@@ -15,8 +15,8 @@
     {
       "id": "eclipse_blade_assassin_b1",
       "min_level": 1,
-      "max_level": 13,
-      "act_hint": "Early Game · Act 1",
+      "max_level": 15,
+      "act_hint": "Act 1",
       "skill_links": [
         {
           "primary_gem": "Blade of Night",
@@ -98,7 +98,9 @@
         53938,
         36931,
         24647,
-        30634
+        30634,
+        63064,
+        11604
       ],
       "vendor_regex": "dagger|phys|attack speed|crit|movespeed",
       "weapon_bases": [
@@ -197,13 +199,13 @@
           "recommended_base": "Plate Belt"
         }
       ],
-      "notes": "Early Game Act 1 opener links."
+      "notes": "Early Game Act 1 opener links; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
     },
     {
       "id": "eclipse_blade_assassin_b2",
-      "min_level": 14,
-      "max_level": 29,
-      "act_hint": "Early Game · Act 2",
+      "min_level": 16,
+      "max_level": 32,
+      "act_hint": "Act 2",
       "skill_links": [
         {
           "primary_gem": "Blade of Night",
@@ -299,6 +301,9 @@
         30634,
         63064,
         11604,
+        29408,
+        31888,
+        34300,
         17088,
         42750,
         37691,
@@ -309,14 +314,14 @@
         47009,
         37250,
         1420,
-        29408,
-        31888,
-        34300,
         16387,
         51741,
         57230,
         52695,
         60138,
+        57821,
+        60184,
+        2802,
         10414,
         19530
       ],
@@ -417,13 +422,252 @@
           "recommended_base": "Plate Belt"
         }
       ],
-      "notes": "Early Game Act 2 links."
+      "notes": "Early Game Act 2 links with Bloodstalker and 1st Trial (First Blood); cap Lightning Res."
     },
     {
       "id": "eclipse_blade_assassin_b3",
-      "min_level": 30,
-      "max_level": 51,
-      "act_hint": "Early Game · Acts 3-4",
+      "min_level": 33,
+      "max_level": 45,
+      "act_hint": "Act 3",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Momentum",
+            "Brutality II",
+            "Close Combat I"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Concentrated Area",
+            "Brutality II",
+            "Crescendo I"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        },
+        {
+          "primary_gem": "Viper Strike",
+          "support_gems": [
+            "Escalating Poison",
+            "Deadly Poison I",
+            "Swift Affliction I"
+          ]
+        },
+        {
+          "primary_gem": "Ethereal Knives",
+          "support_gems": [
+            "Retreat I",
+            "Brutality II"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Grim Bargain"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Grim Bargain"
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p5",
+          "label": "A Debt to Darkness",
+          "passive_ids": [
+            47569
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p6",
+          "label": "Dissimulation",
+          "passive_ids": [
+            5207
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        36778,
+        36479,
+        12925,
+        61196,
+        56045,
+        38676,
+        27910,
+        53938,
+        36931,
+        24647,
+        30634,
+        63064,
+        11604,
+        29408,
+        31888,
+        34300,
+        17088,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        7054,
+        47009,
+        37250,
+        1420,
+        16387,
+        51741,
+        57230,
+        52695,
+        60138,
+        57821,
+        60184,
+        2802,
+        162,
+        47569,
+        31765,
+        31840,
+        14715,
+        63084,
+        5207,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
+        24958,
+        41877,
+        33463,
+        31286,
+        10414,
+        19530,
+        49159,
+        12799
+      ],
+      "vendor_regex": "dagger|phys|crit|fire res|life",
+      "weapon_bases": [
+        "Mail Breaker (Dex/Int Base)",
+        "Phantom Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "# to maximum Life",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Mail Breaker (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "# to Maximum Darkness"
+          ],
+          "recommended_base": "Phantom Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Narrow Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Smuggler Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills"
+          ],
+          "recommended_base": "Swift Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Lightning Resistance",
+            "Look for Rings with Physical or Elemental Damage added to Attacks"
+          ],
+          "recommended_base": "Ruby Ring / Sapphire Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Plate Belt"
+        }
+      ],
+      "notes": "2nd Trial unlocks Reaper's Touch; claim Azak Bog (+30 Spirit) and Jiquani's Machinarium (+10% Fire Res)."
+    },
+    {
+      "id": "eclipse_blade_assassin_b4",
+      "min_level": 46,
+      "max_level": 53,
+      "act_hint": "Act 4",
       "skill_links": [
         {
           "primary_gem": "Blade of Night",
@@ -481,7 +725,7 @@
       ],
       "passive_priority": [
         {
-          "id": "da_p5",
+          "id": "da_p7",
           "label": "Staggering Palm",
           "passive_ids": [
             39881
@@ -489,7 +733,7 @@
           "allocated": false
         },
         {
-          "id": "da_p6",
+          "id": "da_p8",
           "label": "Deceptive Coin",
           "passive_ids": [
             19206
@@ -516,26 +760,40 @@
         30634,
         63064,
         11604,
+        29408,
+        31888,
+        34300,
         17088,
         42750,
         37691,
         56453,
         50635,
         25971,
-        10414,
-        19530,
         7054,
         47009,
         37250,
         1420,
-        29408,
-        31888,
-        34300,
         16387,
         51741,
         57230,
         52695,
         60138,
+        57821,
+        60184,
+        2802,
+        162,
+        47569,
+        31765,
+        31840,
+        14715,
+        63084,
+        5207,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
         24958,
         41877,
         33463,
@@ -547,25 +805,15 @@
         52533,
         7207,
         19206,
-        57821,
-        31765,
-        31840,
-        14715,
-        63084,
-        5207,
+        49996,
+        65437,
+        48198,
+        32183,
+        12253,
+        10414,
+        19530,
         49159,
-        12799,
-        60184,
-        2802,
-        162,
-        47569,
-        722,
-        3419,
-        20429,
-        28797,
-        632,
-        56366,
-        49996
+        12799
       ],
       "vendor_regex": "dagger|phys|crit|evasion|life",
       "weapon_bases": [
@@ -664,13 +912,13 @@
           "recommended_base": "Plate Belt"
         }
       ],
-      "notes": "Mid-campaign links before Lv 52 transition."
+      "notes": "Upgrade supports to Tier II (Crescendo II, Swift Affliction II, Retreat II); prepare for Lv 52 Nightmare and Eclipse."
     },
     {
-      "id": "eclipse_blade_assassin_b4",
-      "min_level": 52,
-      "max_level": 74,
-      "act_hint": "Early Game · Acts 5-6",
+      "id": "eclipse_blade_assassin_b5",
+      "min_level": 54,
+      "max_level": 60,
+      "act_hint": "Act 5",
       "skill_links": [
         {
           "primary_gem": "Blade of Night",
@@ -750,7 +998,7 @@
       ],
       "passive_priority": [
         {
-          "id": "da_p7",
+          "id": "da_p9",
           "label": "Material Solidification",
           "passive_ids": [
             27513
@@ -758,7 +1006,7 @@
           "allocated": false
         },
         {
-          "id": "da_p8",
+          "id": "da_p10",
           "label": "Honed Blade",
           "passive_ids": [
             53150
@@ -785,26 +1033,40 @@
         30634,
         63064,
         11604,
+        29408,
+        31888,
+        34300,
         17088,
         42750,
         37691,
         56453,
         50635,
         25971,
-        10414,
-        19530,
         7054,
         47009,
         37250,
         1420,
-        29408,
-        31888,
-        34300,
         16387,
         51741,
         57230,
         52695,
         60138,
+        57821,
+        60184,
+        2802,
+        162,
+        47569,
+        31765,
+        31840,
+        14715,
+        63084,
+        5207,
+        722,
+        3419,
+        20429,
+        28797,
+        632,
+        56366,
         24958,
         41877,
         33463,
@@ -816,37 +1078,303 @@
         52533,
         7207,
         19206,
+        49996,
+        65437,
+        48198,
+        32183,
+        12253,
+        41017,
+        45012,
+        64462,
+        53150,
+        7294,
+        39307,
+        37026,
+        27513,
+        16705,
+        42379,
+        3463,
+        10414,
+        19530,
+        49159,
+        12799
+      ],
+      "vendor_regex": "dagger|phys|crit|chaos res|life",
+      "weapon_bases": [
+        "Mail Breaker (Dex/Int Base)",
+        "Phantom Kris (Dex/Int Base)"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "# to maximum Life",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Mail Breaker (Dex/Int Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "# to Maximum Darkness"
+          ],
+          "recommended_base": "Phantom Kris (Dex/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Narrow Hood (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance"
+          ],
+          "recommended_base": "Smuggler Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "# to Level of all Melee Skills"
+          ],
+          "recommended_base": "Swift Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Melee Skills",
+            "# to all Attributes"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Lightning Resistance",
+            "Look for Rings with Physical or Elemental Damage added to Attacks"
+          ],
+          "recommended_base": "Ruby Ring / Sapphire Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
+          ],
+          "recommended_base": "Plate Belt"
+        }
+      ],
+      "notes": "Nightmare and Eclipse come online; claim Blighted Crypt (+40 Spirit) for Grim Bargain + Jagged Edge and The Cistern (+5% Max Life)."
+    },
+    {
+      "id": "eclipse_blade_assassin_b6",
+      "min_level": 61,
+      "max_level": 65,
+      "act_hint": "Act 6",
+      "skill_links": [
+        {
+          "primary_gem": "Blade of Night",
+          "support_gems": [
+            "Momentum",
+            "Brutality II",
+            "Close Combat I",
+            "Heavy Swing"
+          ]
+        },
+        {
+          "primary_gem": "Shadow Assault",
+          "support_gems": [
+            "Concentrated Area",
+            "Brutality II",
+            "Crescendo II",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Shroud",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I",
+            "Efficiency II"
+          ]
+        },
+        {
+          "primary_gem": "Viper Strike",
+          "support_gems": [
+            "Escalating Poison",
+            "Swift Affliction II",
+            "Deadly Poison II"
+          ]
+        },
+        {
+          "primary_gem": "Ethereal Knives",
+          "support_gems": [
+            "Retreat II",
+            "Brutality II"
+          ]
+        },
+        {
+          "primary_gem": "Bloodstalker",
+          "support_gems": [
+            "Conceal",
+            "Second Wind I"
+          ]
+        },
+        {
+          "primary_gem": "Nightmare",
+          "support_gems": [
+            "Impale",
+            "Brutality II",
+            "Prolonged Duration II"
+          ]
+        },
+        {
+          "primary_gem": "Eclipse",
+          "support_gems": [
+            "Rapid Casting II",
+            "Glorious Carnage"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Grim Bargain",
+        "Jagged Edge"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Grim Bargain"
+        },
+        {
+          "name": "Jagged Edge"
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "da_p11",
+          "label": "Deep Trance",
+          "passive_ids": [
+            40166
+          ],
+          "allocated": false
+        },
+        {
+          "id": "da_p12",
+          "label": "The Soul Meridian",
+          "passive_ids": [
+            52971
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        10364,
+        42857,
+        7576,
+        33866,
+        49220,
+        36778,
+        36479,
+        12925,
+        61196,
+        56045,
+        38676,
+        27910,
+        53938,
+        36931,
+        24647,
+        30634,
+        63064,
+        11604,
+        29408,
+        31888,
+        34300,
+        17088,
+        42750,
+        37691,
+        56453,
+        50635,
+        25971,
+        7054,
+        47009,
+        37250,
+        1420,
+        16387,
+        51741,
+        57230,
+        52695,
+        60138,
         57821,
+        60184,
+        2802,
+        162,
+        47569,
         31765,
         31840,
         14715,
         63084,
         5207,
-        49159,
-        12799,
-        60184,
-        2802,
-        162,
-        47569,
         722,
         3419,
         20429,
         28797,
         632,
         56366,
+        24958,
+        41877,
+        33463,
+        31286,
+        1599,
+        35173,
+        39881,
+        46442,
+        52533,
+        7207,
+        19206,
         49996,
+        65437,
+        48198,
         32183,
         12253,
         41017,
+        45012,
+        64462,
+        53150,
         7294,
         39307,
         37026,
         27513,
-        45012,
-        64462,
-        53150,
-        65437,
-        48198,
         16705,
         42379,
         3463,
@@ -856,7 +1384,11 @@
         40166,
         32399,
         22613,
-        52971
+        52971,
+        10414,
+        19530,
+        49159,
+        12799
       ],
       "vendor_regex": "dagger|phys|crit|melee|life",
       "weapon_bases": [
@@ -955,13 +1487,13 @@
           "recommended_base": "Plate Belt"
         }
       ],
-      "notes": "Full Early Game tree (90 nodes) from Lv 52 into early maps."
+      "notes": "Full Early Game campaign tree (86 main + 4 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping."
     },
     {
-      "id": "eclipse_blade_assassin_b5",
-      "min_level": 75,
+      "id": "eclipse_blade_assassin_b7",
+      "min_level": 66,
       "max_level": 84,
-      "act_hint": "Midgame (Waystones)",
+      "act_hint": "Mapping · Waystones",
       "skill_links": [
         {
           "primary_gem": "Blade of Night",
@@ -1057,7 +1589,7 @@
       ],
       "passive_priority": [
         {
-          "id": "da_p9",
+          "id": "da_p13",
           "label": "Careful Planning",
           "passive_ids": [
             34233
@@ -1065,7 +1597,7 @@
           "allocated": false
         },
         {
-          "id": "da_p10",
+          "id": "da_p14",
           "label": "Mindful Awareness",
           "passive_ids": [
             62984
@@ -1314,10 +1846,10 @@
       "notes": "Full Midgame tree (123 nodes)."
     },
     {
-      "id": "eclipse_blade_assassin_b6",
+      "id": "eclipse_blade_assassin_b8",
       "min_level": 85,
       "max_level": 94,
-      "act_hint": "Endgame (Belmund's)",
+      "act_hint": "Mapping · Belmund's",
       "skill_links": [
         {
           "primary_gem": "Shadow Assault",
@@ -1418,7 +1950,7 @@
       ],
       "passive_priority": [
         {
-          "id": "da_p11",
+          "id": "da_p15",
           "label": "Lasting Anguish",
           "passive_ids": [
             63365
@@ -1426,8 +1958,8 @@
           "allocated": false
         },
         {
-          "id": "da_p12",
-          "label": "Shuriken ",
+          "id": "da_p16",
+          "label": "Shuriken",
           "passive_ids": [
             37742
           ],
@@ -1689,10 +2221,10 @@
       "notes": "Full Endgame tree (130 nodes)."
     },
     {
-      "id": "eclipse_blade_assassin_b7",
+      "id": "eclipse_blade_assassin_b9",
       "min_level": 95,
       "max_level": 100,
-      "act_hint": "Aspirational (Mageblood)",
+      "act_hint": "Mapping · Aspirational",
       "skill_links": [
         {
           "primary_gem": "Bloodstalker",
@@ -1799,7 +2331,7 @@
       ],
       "passive_priority": [
         {
-          "id": "da_p13",
+          "id": "da_p17",
           "label": "Reaper's Touch",
           "passive_ids": [
             12799
@@ -1807,7 +2339,7 @@
           "allocated": false
         },
         {
-          "id": "da_p14",
+          "id": "da_p18",
           "label": "Soul Collector",
           "passive_ids": [
             29307

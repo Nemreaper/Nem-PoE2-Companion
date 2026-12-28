@@ -396,11 +396,11 @@ fn f6_start_nodes_are_excluded_from_bfs_order_badges_and_point_totals() {
             .all(|n| n.kind != NodeKind::Start),
         "free Start nodes must never consume #1..N badges in ordered_new_nodes"
     );
-    assert_eq!(diff0.new_count, 15);
-    assert_eq!(diff0.total_allocated_count, 15);
+    assert_eq!(diff0.new_count, 18);
+    assert_eq!(diff0.total_allocated_count, 18);
     assert_eq!(diff0.ordered_new_nodes[0].order, 1);
 
-    // Step 1 expands Crossbow tree to 28 real passives (+13 new); Start remains excluded.
+    // Step 1 expands Crossbow tree to 28 real passives (+10 new); Start remains excluded.
     let diff1 = project_step_diff(graph, &huntress, 1, &empty_live);
     assert!(
         diff1
@@ -416,7 +416,7 @@ fn f6_start_nodes_are_excluded_from_bfs_order_badges_and_point_totals() {
             .all(|n| n.kind != NodeKind::Start),
         "free Start nodes must not appear in previous_nodes point list"
     );
-    assert_eq!(diff1.new_count, 13);
+    assert_eq!(diff1.new_count, 10);
     assert_eq!(diff1.total_allocated_count, 28);
 
     // Even when a pack explicitly includes Start node ID 50459 and Ascendancy Start 63493 inside
@@ -429,8 +429,8 @@ fn f6_start_nodes_are_excluded_from_bfs_order_badges_and_point_totals() {
         .passive_node_ids
         .insert(0, 63493);
     let diff_explicit = project_step_diff(graph, &with_explicit_starts, 0, &empty_live);
-    assert_eq!(diff_explicit.total_allocated_count, 15);
-    assert_eq!(diff_explicit.new_count, 15);
+    assert_eq!(diff_explicit.total_allocated_count, 18);
+    assert_eq!(diff_explicit.new_count, 18);
     let diff_explicit_asc = project_step_diff(graph, &with_explicit_starts, 2, &empty_live);
     assert!(
         diff_explicit_asc
@@ -438,5 +438,5 @@ fn f6_start_nodes_are_excluded_from_bfs_order_badges_and_point_totals() {
             .iter()
             .all(|n| n.kind != NodeKind::Start)
     );
-    assert_eq!(diff_explicit_asc.total_allocated_count, 30);
+    assert_eq!(diff_explicit_asc.total_allocated_count, 41);
 }

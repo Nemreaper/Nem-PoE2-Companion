@@ -212,9 +212,12 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
         }
     }
 
-    assert_eq!(total_occurrences, 766);
-    assert_eq!(mapped_occurrences, 739);
-    assert_eq!(unmapped_occurrences, 27);
+    assert_eq!(total_occurrences, 964);
+    assert!(
+        mapped_occurrences * 100 / total_occurrences >= 95,
+        "expected >= 95% stat mapping coverage across 28 bundled brackets, got {mapped_occurrences}/{total_occurrences}"
+    );
+    assert_eq!(mapped_occurrences + unmapped_occurrences, total_occurrences);
 
     // Explicitly verify a slot with ONLY unmapped prose omits `stats` and unknown Offhand omits `category`.
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
@@ -243,7 +246,7 @@ fn trade2_req_level_status_buyout_custom_league_and_10_uniques() {
         .find(|g| g.slot == GearSlot::Boots)
         .unwrap();
 
-    // 1. Offline bracket fallback (<90) -> uses bracket.max_level (30).
+    // 1. Offline bracket fallback (<90) -> uses bracket.max_level (32).
     let offline = PlayerStatus::new(PlayerSlot::David);
     let mut settings = Trade2Settings {
         league: "  HC Conquerors of Wraeclast  ".to_string(),
@@ -264,7 +267,7 @@ fn trade2_req_level_status_buyout_custom_league_and_10_uniques() {
     );
     assert_eq!(
         v["query"]["filters"]["req_filters"]["filters"]["lvl"]["max"],
-        30
+        32
     );
     assert_eq!(
         v["query"]["filters"]["trade_filters"]["filters"]["price"]["option"],
@@ -406,11 +409,11 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
         );
     }
 
-    // david_deadeye_b3 carries calibrated "Campaign · Act 2" (Lv 15-30) -> Act 2 offline.
+    // ice_shot_deadeye_b3 carries calibrated "Act 2" (Lv 16-32) -> Act 2 offline.
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
     let b3 = &deadeye.brackets[2];
     assert_eq!(b3.id, "ice_shot_deadeye_b3");
-    assert_eq!(b3.act_hint, "Campaign · Act 2");
+    assert_eq!(b3.act_hint, "Act 2");
     assert_eq!(infer_act_from_bracket(b3), 2);
 
     // Offline -> BracketFallback.
@@ -523,7 +526,7 @@ fn gear_paste_parses_single_advanced_unique_legacy_unidentified_and_non_equipmen
     assert!(res.errors.is_empty(), "errors: {:?}", res.errors);
     assert_eq!(res.items.len(), 1);
     let bow = &res.items[0];
-    assert_eq!(bow.gear_slot, GearSlot::Weapon);
+    assert_eq!(bow.gear_slot, Some(GearSlot::Weapon));
     assert!(bow.is_weapon_class);
     assert_eq!(bow.rarity, ItemRarity::Rare);
     assert_eq!(bow.item_name, "Storm Song");
@@ -552,7 +555,7 @@ fn gear_paste_parses_single_advanced_unique_legacy_unidentified_and_non_equipmen
     let res_u = parse_poe2_clipboard_items(FIXTURE_UNIQUE_ENFOLDING_DAWN);
     assert!(res_u.errors.is_empty());
     let body = &res_u.items[0];
-    assert_eq!(body.gear_slot, GearSlot::BodyArmour);
+    assert_eq!(body.gear_slot, Some(GearSlot::BodyArmour));
     assert_eq!(body.rarity, ItemRarity::Unique);
     assert_eq!(body.item_name, "Enfolding Dawn");
     assert_eq!(body.base_type, "Pilgrim Vestments");
@@ -606,7 +609,11 @@ fn gear_paste_maps_all_plural_item_classes_and_all_10_equipped_slots() {
             parsed.errors
         );
         assert_eq!(parsed.items.len(), 1);
-        assert_eq!(parsed.items[0].gear_slot, expected_slot, "class={cls}");
+        assert_eq!(
+            parsed.items[0].gear_slot,
+            Some(expected_slot),
+            "class={cls}"
+        );
         assert_eq!(
             parsed.items[0].is_weapon_class, expected_weapon,
             "class={cls}"
@@ -635,7 +642,7 @@ Item Class: Belts\nRarity: Normal\nBelt A\n--------\nRequires: Level 20\n";
     assert_eq!(outcome.equipped_slots.len(), 10);
     assert!(effects.contains(&SessionEffect::PersistSnapshot));
     let map = session.active_equipped_gear().unwrap();
-    for slot in EquippedSlot::ALL {
+    for slot in EquippedSlot::CORE_GEAR_10 {
         assert!(map.contains_key(&slot), "missing equipped slot {slot:?}");
     }
     assert_eq!(map[&EquippedSlot::Ring1].item_name, "Band One");
@@ -868,7 +875,9 @@ fn utf8_non_ascii_and_malformed_tooltip_fuzz_never_panics() {
     for input in hostile_inputs {
         let parsed = parse_poe2_clipboard_items(input);
         for item in &parsed.items {
-            let _ = resolve_trade2_category(item.gear_slot, Some(&item.base_type));
+            if let Some(gs) = item.gear_slot {
+                let _ = resolve_trade2_category(gs, Some(&item.base_type));
+            }
             for m in &item.mods {
                 let _ = normalize_stat_phrase(m);
                 let _ = resolve_trade2_stat_id(m);

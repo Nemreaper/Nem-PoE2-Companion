@@ -283,6 +283,6 @@ fn headless_1280x820_zero_overflow_across_all_21_bundled_brackets() {
         }
     }
 
-    assert_eq!(total_brackets, 21, "expected all 21/21 bundled brackets");
+    assert_eq!(total_brackets, 28, "expected all 28/28 bundled brackets");
     app.release_background_workers();
 }

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::gear_paste::{EquippedItem, EquippedSlot};
 use crate::model::{GearSlot, GearSlotPriority, LevelBracket, PlayerStatus};
 
 /// Default active PoE 2 `1.0` Trade2 league (verified 2026-12-27).
@@ -217,7 +218,11 @@ const WEAPON_SUBTYPE_KEYWORDS: &[(&str, &str)] = &[
     ("two-handed sword", "weapon.twosword"),
     ("two-handed mace", "weapon.twomace"),
     ("two-handed axe", "weapon.twoaxe"),
+    ("two hand sword", "weapon.twosword"),
+    ("two hand mace", "weapon.twomace"),
+    ("two hand axe", "weapon.twoaxe"),
     ("quarterstaff", "weapon.warstaff"),
+    ("greathammer", "weapon.twomace"),
     ("greatsword", "weapon.twosword"),
     ("greatclub", "weapon.twomace"),
     ("crossbow", "weapon.crossbow"),
@@ -308,6 +313,141 @@ pub fn resolve_trade2_category(
             }
             match_longest_keyword(&cleaned, WEAPON_SUBTYPE_KEYWORDS)
         }
+    }
+}
+
+/// Maps an exact PoE 2 `1.0` clipboard `Item Class:` string directly to its
+/// live-verified official `pathofexile.com/trade2` category slug (`v0.3.2 F2`).
+///
+/// Always preferred over base-type keyword matching so Two-Handed bases such as
+/// `Greathammer` (`Item Class: Two Hand Maces`) never collide with 1H keywords.
+pub fn resolve_trade2_category_from_item_class(item_class: &str) -> Option<&'static str> {
+    match item_class.trim().to_ascii_lowercase().as_str() {
+        // Weapons
+        "bows" | "bow" => Some("weapon.bow"),
+        "crossbows" | "crossbow" => Some("weapon.crossbow"),
+        "claws" | "claw" => Some("weapon.claw"),
+        "daggers" | "dagger" => Some("weapon.dagger"),
+        "one hand swords" | "one hand sword" | "one-handed swords" | "one-handed sword" => {
+            Some("weapon.onesword")
+        }
+        "two hand swords" | "two hand sword" | "two-handed swords" | "two-handed sword" => {
+            Some("weapon.twosword")
+        }
+        "one hand axes" | "one hand axe" | "one-handed axes" | "one-handed axe" => {
+            Some("weapon.oneaxe")
+        }
+        "two hand axes" | "two hand axe" | "two-handed axes" | "two-handed axe" => {
+            Some("weapon.twoaxe")
+        }
+        "one hand maces" | "one hand mace" | "one-handed maces" | "one-handed mace" => {
+            Some("weapon.onemace")
+        }
+        "two hand maces" | "two hand mace" | "two-handed maces" | "two-handed mace" => {
+            Some("weapon.twomace")
+        }
+        "quarterstaves" | "quarterstaff" | "warstaves" | "warstaff" => Some("weapon.warstaff"),
+        "staves" | "staff" => Some("weapon.staff"),
+        "wands" | "wand" => Some("weapon.wand"),
+        "sceptres" | "sceptre" => Some("weapon.sceptre"),
+        "spears" | "spear" => Some("weapon.spear"),
+        "flails" | "flail" => Some("weapon.flail"),
+        "talismans" | "talisman" => Some("weapon.talisman"),
+        "fishing rods" | "fishing rod" => Some("weapon.rod"),
+        "traps" | "trap" => Some("weapon.trap"),
+        // Offhands
+        "quivers" | "quiver" => Some("armour.quiver"),
+        "bucklers" | "buckler" => Some("armour.buckler"),
+        "foci" | "focus" | "focuses" => Some("armour.focus"),
+        // Armour & Accessories
+        "helmets" | "helmet" => Some("armour.helmet"),
+        "body armours" | "body armour" => Some("armour.chest"),
+        "gloves" => Some("armour.gloves"),
+        "boots" => Some("armour.boots"),
+        "amulets" | "amulet" => Some("accessory.amulet"),
+        "rings" | "ring" => Some("accessory.ring"),
+        "belts" | "belt" => Some("accessory.belt"),
+        // Flasks & Charms
+        "life flasks" | "life flask" => Some("flask.life"),
+        "mana flasks" | "mana flask" => Some("flask.mana"),
+        "charms" | "charm" => Some("flask.charm"),
+        _ => None,
+    }
+}
+
+fn resolve_equipped_item_category(slot: GearSlot, item: &EquippedItem) -> Option<&'static str> {
+    // 1. Exact PoE 2 `Item Class:` mapping takes strict precedence over base-type keywords.
+    if let Some(slug) = resolve_trade2_category_from_item_class(&item.item_class) {
+        return Some(slug);
+    }
+    // 2. Shields refine to specific shield subtypes via base_type before generic `armour.shield`.
+    if matches!(
+        item.item_class.trim().to_ascii_lowercase().as_str(),
+        "shields" | "shield"
+    ) {
+        let cleaned = strip_balanced_parentheticals(&item.base_type).to_ascii_lowercase();
+        return Some(
+            match_longest_keyword(&cleaned, OFFHAND_SUBTYPE_KEYWORDS).unwrap_or("armour.shield"),
+        );
+    }
+    // 3. Fallback to base-type keyword matching only when `item_class` is absent or unmapped.
+    resolve_trade2_category(slot, Some(&item.base_type))
+}
+
+/// Resolves a verified official PoE 2 `1.0` Trade2 `type_filters.filters.category.option`
+/// slug for any of the 17 logical [`EquippedSlot`]s — including Weapon Set I/II,
+/// all armor/jewelry, `LifeFlask` (`"flask.life"`), `ManaFlask` (`"flask.mana"`),
+/// and `Charm1`–`Charm3` (`"flask.charm"`), verified live against
+/// `pathofexile.com/api/trade2/data/filters`.
+pub fn resolve_trade2_category_for_equipped_slot(
+    slot: EquippedSlot,
+    recommended_base: Option<&str>,
+    equipped_item: Option<&EquippedItem>,
+) -> Option<&'static str> {
+    match slot {
+        EquippedSlot::LifeFlask => Some("flask.life"),
+        EquippedSlot::ManaFlask => Some("flask.mana"),
+        EquippedSlot::Charm1 | EquippedSlot::Charm2 | EquippedSlot::Charm3 => Some("flask.charm"),
+        EquippedSlot::Weapon => {
+            if let Some(base) = recommended_base {
+                let resolved = resolve_trade2_category(GearSlot::Weapon, Some(base));
+                if resolved != Some("weapon") {
+                    return resolved;
+                }
+            }
+            if let Some(item) = equipped_item
+                && let Some(resolved) = resolve_equipped_item_category(GearSlot::Weapon, item)
+            {
+                return Some(resolved);
+            }
+            resolve_trade2_category(GearSlot::Weapon, recommended_base)
+        }
+        EquippedSlot::Weapon2 => {
+            if let Some(item) = equipped_item {
+                let resolved = resolve_equipped_item_category(GearSlot::Weapon, item);
+                if resolved.is_some() && resolved != Some("weapon") {
+                    return resolved;
+                }
+            }
+            resolve_trade2_category(GearSlot::Weapon, recommended_base)
+        }
+        EquippedSlot::Offhand => {
+            if let Some(resolved) = resolve_trade2_category(GearSlot::Offhand, recommended_base) {
+                return Some(resolved);
+            }
+            equipped_item.and_then(|item| resolve_equipped_item_category(GearSlot::Offhand, item))
+        }
+        EquippedSlot::Offhand2 => {
+            if let Some(item) = equipped_item
+                && let Some(resolved) = resolve_equipped_item_category(GearSlot::Offhand, item)
+            {
+                return Some(resolved);
+            }
+            resolve_trade2_category(GearSlot::Offhand, recommended_base)
+        }
+        _ => slot
+            .to_gear_slot()
+            .and_then(|gs| resolve_trade2_category(gs, recommended_base)),
     }
 }
 
@@ -1050,8 +1190,8 @@ fn build_price_filter(settings: &Trade2Settings) -> Option<TradeFiltersBlock<'st
     })
 }
 
-fn resolve_req_level_max(
-    bracket: &LevelBracket,
+fn resolve_req_level_max_opt(
+    bracket: Option<&LevelBracket>,
     status: &PlayerStatus,
     settings: &Trade2Settings,
 ) -> Option<u8> {
@@ -1060,8 +1200,10 @@ fn resolve_req_level_max(
     }
     if status.level > 1 || status.character_name.is_some() {
         Some(status.level.clamp(1, 100))
-    } else if bracket.max_level < 90 {
-        Some(bracket.max_level.max(1))
+    } else if let Some(b) = bracket
+        && b.max_level < 90
+    {
+        Some(b.max_level.max(1))
     } else {
         None
     }
@@ -1073,23 +1215,17 @@ fn assemble_trade2_url(settings: &Trade2Settings, payload_json: &str) -> String 
     format!("{TRADE2_SEARCH_URL_PREFIX}{encoded_league}?q={encoded_query}")
 }
 
-/// Builds a deterministic official Trade2 search URL for one gear slot
-/// priority card in the active bracket.
-pub fn build_trade2_slot_search(
-    priority: &GearSlotPriority,
-    bracket: &LevelBracket,
-    status: &PlayerStatus,
+fn build_trade2_plan_internal(
+    category_option: Option<&'static str>,
+    ranked_stats: &[String],
+    req_level_max: Option<u8>,
     settings: &Trade2Settings,
 ) -> Trade2SearchPlan {
-    let category_option =
-        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
-    let req_level_max = resolve_req_level_max(bracket, status, settings);
-
     let mut mapped_stats = Vec::new();
     let mut unmapped_stats = Vec::new();
     let mut seen_ids: HashSet<&'static str> = HashSet::new();
 
-    for raw_stat in &priority.ranked_stats {
+    for raw_stat in ranked_stats {
         match resolve_trade2_stat_id(raw_stat) {
             Some(stat_id) => {
                 if seen_ids.insert(stat_id) && mapped_stats.len() < MAX_TRADE2_STATS_PER_QUERY {
@@ -1165,6 +1301,63 @@ pub fn build_trade2_slot_search(
         mapped_stats,
         unmapped_stats,
     }
+}
+
+/// Builds a deterministic official Trade2 search URL for one gear slot
+/// priority card in the active bracket.
+pub fn build_trade2_slot_search(
+    priority: &GearSlotPriority,
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+) -> Trade2SearchPlan {
+    let category_option =
+        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
+    let req_level_max = resolve_req_level_max_opt(Some(bracket), status, settings);
+    build_trade2_plan_internal(
+        category_option,
+        &priority.ranked_stats,
+        req_level_max,
+        settings,
+    )
+}
+
+/// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
+/// [`EquippedSlot`]s (Weapon Set I/II, armor/jewelry, `LifeFlask`, `ManaFlask`,
+/// `Charm1`–`Charm3`), even when no bracket gear priority exists for that slot.
+pub fn build_trade2_equipped_slot_search(
+    slot: EquippedSlot,
+    bracket: Option<&LevelBracket>,
+    equipped_item: Option<&EquippedItem>,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+) -> Trade2SearchPlan {
+    let priority = slot
+        .to_gear_slot()
+        .and_then(|gs| bracket.and_then(|b| b.gear_priorities.iter().find(|gp| gp.slot == gs)));
+    let recommended_base = priority.and_then(|gp| gp.recommended_base.as_deref());
+    let category_option =
+        resolve_trade2_category_for_equipped_slot(slot, recommended_base, equipped_item);
+    let req_level_max = resolve_req_level_max_opt(bracket, status, settings);
+
+    // For Weapon Set II, omit Set I build-specific weapon stats if the equipped
+    // Set II weapon is a different category (e.g. Bow build swapping to Wand/Staff)
+    // so the user isn't locked into incompatible weapon-type mods.
+    let use_priority_stats = match (slot, priority) {
+        (EquippedSlot::Weapon2 | EquippedSlot::Offhand2, Some(gp)) => {
+            let set1_cat = resolve_trade2_category(gp.slot, gp.recommended_base.as_deref());
+            equipped_item.is_none() || category_option == set1_cat
+        }
+        (_, Some(_)) => true,
+        _ => false,
+    };
+    let ranked_stats: &[String] = if use_priority_stats {
+        priority.map(|gp| gp.ranked_stats.as_slice()).unwrap_or(&[])
+    } else {
+        &[]
+    };
+
+    build_trade2_plan_internal(category_option, ranked_stats, req_level_max, settings)
 }
 
 /// Builds a deterministic official Trade2 search URL for an exact leveling

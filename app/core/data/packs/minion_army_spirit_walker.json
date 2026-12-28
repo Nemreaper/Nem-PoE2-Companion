@@ -17,7 +17,7 @@
     {
       "id": "minion_army_spirit_walker_b1",
       "min_level": 1,
-      "max_level": 12,
+      "max_level": 15,
       "act_hint": "Crossbow · Act 1",
       "skill_links": [
         {
@@ -93,7 +93,10 @@
         10909,
         33053,
         4844,
-        58013
+        58013,
+        50795,
+        42781,
+        55429
       ],
       "vendor_regex": "crossbow|sceptre|phys|lightning|movespeed",
       "weapon_bases": [
@@ -205,11 +208,11 @@
           "recommended_base": "Fine Belt"
         }
       ],
-      "notes": "Active links shown for Lv 8-12; see Campaign Crossbow file for Lv 1 and Lv 2-7 starter links."
+      "notes": "Campaign Crossbow Act 1 opener through Lv 15; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
     },
     {
       "id": "minion_army_spirit_walker_b2",
-      "min_level": 13,
+      "min_level": 16,
       "max_level": 21,
       "act_hint": "Crossbow · Act 2",
       "skill_links": [
@@ -292,11 +295,11 @@
         4844,
         58013,
         50795,
-        17726,
-        11826,
         42781,
         55429,
         22049,
+        17726,
+        11826,
         61312,
         21280,
         28050,
@@ -415,27 +418,14 @@
           "recommended_base": "Fine Belt"
         }
       ],
-      "notes": "Full Campaign Crossbow tree (28 nodes) right before Lv 22 minion swap."
+      "notes": "Full Campaign Crossbow tree (28 nodes) right before the Lv 22 Minions swap."
     },
     {
       "id": "minion_army_spirit_walker_b3",
       "min_level": 22,
-      "max_level": 29,
-      "act_hint": "Minions · Lv 22 Swap",
+      "max_level": 32,
+      "act_hint": "Minions · Act 2 (Swap)",
       "skill_links": [
-        {
-          "primary_gem": "Pain Offering",
-          "support_gems": [
-            "Meat Shield I",
-            "Danse Macabre"
-          ]
-        },
-        {
-          "primary_gem": "Freezing Mark",
-          "support_gems": [
-            "Mark for Death I"
-          ]
-        },
         {
           "primary_gem": "Pain Offering",
           "support_gems": [
@@ -462,34 +452,6 @@
         "Ravenous Swarm"
       ],
       "spirit_gem_entries": [
-        {
-          "name": "Wild Protector",
-          "support_gems": [
-            "Minion Splash I",
-            "Lightning Attunement"
-          ],
-          "note": "Swap Melee splash with Rage I for bosses"
-        },
-        {
-          "name": "Skeletal Warrior",
-          "support_gems": [
-            "Last Gasp"
-          ]
-        },
-        {
-          "name": "Skeletal Sniper",
-          "support_gems": [
-            "Last Gasp"
-          ]
-        },
-        {
-          "name": "Ravenous Swarm",
-          "support_gems": [
-            "Brutality II",
-            "Overabundance I",
-            "Rapid Attacks I"
-          ]
-        },
         {
           "name": "Wild Protector",
           "support_gems": [
@@ -557,18 +519,29 @@
         34015,
         24287,
         24786,
+        12893,
+        65167,
+        712,
         30657,
         38463,
         20952,
         28142,
         44684,
         5191,
-        37769,
-        62743,
         34702,
-        12893,
-        65167,
-        712
+        55664,
+        31826,
+        63246,
+        33585,
+        48116,
+        2582,
+        41861,
+        27705,
+        39495,
+        46386,
+        39986,
+        37769,
+        62743
       ],
       "vendor_regex": "sceptre|minion|spirit|block|movespeed",
       "weapon_bases": [
@@ -680,32 +653,14 @@
           "recommended_base": "Fine Belt"
         }
       ],
-      "notes": "Combines [20,27] and [28,29] minion swap setups; Weapon2 holds swap club."
+      "notes": "Lv 22 Minions swap with Enfolding Dawn and 1st Trial (Wild Protector); Weapon2 holds swap club."
     },
     {
       "id": "minion_army_spirit_walker_b4",
-      "min_level": 30,
-      "max_level": 39,
+      "min_level": 33,
+      "max_level": 45,
       "act_hint": "Minions · Act 3",
       "skill_links": [
-        {
-          "primary_gem": "Pain Offering",
-          "support_gems": [
-            "Meat Shield I",
-            "Danse Macabre",
-            "Prolonged Duration I"
-          ]
-        },
-        {
-          "primary_gem": "Freezing Mark",
-          "support_gems": [
-            "Mark for Death I"
-          ]
-        },
-        {
-          "primary_gem": "Despair",
-          "support_gems": []
-        },
         {
           "primary_gem": "Pain Offering",
           "support_gems": [
@@ -730,43 +685,13 @@
       ],
       "spirit_gems": [
         "Wild Protector",
-        "Skeletal Warrior",
-        "Skeletal Sniper",
-        "Ravenous Swarm",
         "Tame Beast (Companion)",
-        "Wolf Pack"
+        "Wolf Pack",
+        "Ravenous Swarm",
+        "Skeletal Warrior",
+        "Skeletal Sniper"
       ],
       "spirit_gem_entries": [
-        {
-          "name": "Wild Protector",
-          "support_gems": [
-            "Minion Splash I",
-            "Lightning Attunement",
-            "Feeding Frenzy I"
-          ]
-        },
-        {
-          "name": "Skeletal Warrior",
-          "support_gems": [
-            "Last Gasp",
-            "Meat Shield I"
-          ]
-        },
-        {
-          "name": "Skeletal Sniper",
-          "support_gems": [
-            "Last Gasp",
-            "Maim"
-          ]
-        },
-        {
-          "name": "Ravenous Swarm",
-          "support_gems": [
-            "Brutality II",
-            "Overabundance I",
-            "Rapid Attacks I"
-          ]
-        },
         {
           "name": "Wild Protector",
           "support_gems": [
@@ -784,17 +709,11 @@
           ]
         },
         {
-          "name": "Skeletal Warrior",
+          "name": "Wolf Pack",
           "support_gems": [
+            "Loyalty",
             "Last Gasp",
-            "Meat Shield I"
-          ]
-        },
-        {
-          "name": "Skeletal Sniper",
-          "support_gems": [
-            "Last Gasp",
-            "Maim"
+            "Deathmarch"
           ]
         },
         {
@@ -806,11 +725,17 @@
           ]
         },
         {
-          "name": "Wolf Pack",
+          "name": "Skeletal Warrior",
           "support_gems": [
-            "Loyalty",
             "Last Gasp",
-            "Deathmarch"
+            "Meat Shield I"
+          ]
+        },
+        {
+          "name": "Skeletal Sniper",
+          "support_gems": [
+            "Last Gasp",
+            "Maim"
           ]
         }
       ],
@@ -828,6 +753,22 @@
           "label": "Long Distance Relationship",
           "passive_ids": [
             31826
+          ],
+          "allocated": false
+        },
+        {
+          "id": "sw_p7b",
+          "label": "Bond of the Mamba",
+          "passive_ids": [
+            47853
+          ],
+          "allocated": false
+        },
+        {
+          "id": "sw_p8b",
+          "label": "Sturdy Ally",
+          "passive_ids": [
+            8791
           ],
           "allocated": false
         }
@@ -851,6 +792,9 @@
         34015,
         24287,
         24786,
+        12893,
+        65167,
+        712,
         30657,
         38463,
         20952,
@@ -858,16 +802,13 @@
         44684,
         5191,
         34702,
-        12893,
-        65167,
-        712,
+        55664,
+        31826,
+        63246,
+        33585,
         48116,
-        63192,
-        62096,
-        28414,
-        47853,
-        43064,
         2582,
+        41861,
         27705,
         39495,
         46386,
@@ -876,17 +817,318 @@
         16150,
         44699,
         10315,
-        41861,
-        63246,
-        33585,
-        55664,
-        31826,
+        63192,
+        62096,
+        28414,
+        47853,
+        43064,
         17702,
         51048,
+        33255,
+        30910,
+        59647,
+        8791,
+        23961,
+        32799,
         37769,
         62743,
         45228,
         39887
+      ],
+      "vendor_regex": "sceptre|minion|spirit|fire res|life",
+      "weapon_bases": [
+        "Rattling Sceptre",
+        "Emblem Crest Shield (Str/Int Base)"
+      ],
+      "gear_stats": [
+        "[Required] # to Level of all Minion Skills",
+        "# to maximum Life",
+        "[Required] +100 to Spirit",
+        "Pseudo +#% total Resistance"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "[Required] # to Level of all Minion Skills",
+            "[Optional] Allies in your Presence deal #% increased Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Lightning Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Physical Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
+          ],
+          "recommended_base": "Rattling Sceptre"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% increased Block chance (local)",
+            "Pseudo +#% total Resistance",
+            "#% to Chaos Resistance"
+          ],
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "[Required] # to Level of all Minion Skills",
+            "[Optional] Pseudo +#% total Resistance",
+            "[Optional] # to maximum Life",
+            "[Optional] # to maximum Energy Shield (local)",
+            "[Optional] #% increased Energy Shield (local)",
+            "[Optional] # to Intelligence"
+          ],
+          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "[Required] +100 to Spirit",
+            "[Optional] +(10-20)% to all Elemental Resistances",
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+          ],
+          "recommended_base": "Pilgrim Vestments",
+          "leveling_unique": "Enfolding Dawn"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "# to maximum Energy Shield (local)",
+            "Pseudo +# total Attributes",
+            "#% to Chaos Resistance"
+          ],
+          "recommended_base": "Rope Cuffs (Str/Int Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "Pseudo +# total maximum Life",
+            "Pseudo +#% total Resistance"
+          ],
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "[Required] # to Level of all Minion Skills",
+            "[Optional] # to Spirit",
+            "[Optional] Pseudo +#% total Resistance",
+            "[Optional] # to maximum Life",
+            "[Optional] #% to Chaos Resistance",
+            "[Optional] Pseudo +# total Attributes"
+          ],
+          "recommended_base": "Amber Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% to Chaos Resistance",
+            "Pseudo +# total Attributes"
+          ],
+          "recommended_base": "Sapphire Ring / Ruby Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% to Chaos Resistance",
+            "# to Strength"
+          ],
+          "recommended_base": "Fine Belt"
+        }
+      ],
+      "notes": "2nd Trial adds The Natural Order; Azak Bog (+30 Spirit) brings Tame Beast (Companion) and Wolf Pack online."
+    },
+    {
+      "id": "minion_army_spirit_walker_b5",
+      "min_level": 46,
+      "max_level": 53,
+      "act_hint": "Minions · Act 4",
+      "skill_links": [
+        {
+          "primary_gem": "Pain Offering",
+          "support_gems": [
+            "Meat Shield II",
+            "Danse Macabre",
+            "Prolonged Duration II"
+          ]
+        },
+        {
+          "primary_gem": "Freezing Mark",
+          "support_gems": [
+            "Mark for Death II",
+            "Prolonged Duration I"
+          ]
+        },
+        {
+          "primary_gem": "Despair",
+          "support_gems": [
+            "Cursed Ground",
+            "Efficiency II",
+            "Prolonged Duration I"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Wild Protector",
+        "Tame Beast (Companion)",
+        "Wolf Pack",
+        "Ravenous Swarm",
+        "Skeletal Warrior",
+        "Skeletal Sniper"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Wild Protector",
+          "support_gems": [
+            "Minion Splash I",
+            "Brutality II",
+            "Feeding Frenzy I"
+          ]
+        },
+        {
+          "name": "Tame Beast (Companion)",
+          "support_gems": [
+            "Feeding Frenzy I",
+            "Lightning Attunement",
+            "Rapid Attacks II",
+            "Hulking Minions"
+          ]
+        },
+        {
+          "name": "Wolf Pack",
+          "support_gems": [
+            "Loyalty",
+            "Last Gasp",
+            "Feeding Frenzy I"
+          ]
+        },
+        {
+          "name": "Ravenous Swarm",
+          "support_gems": [
+            "Brutality II",
+            "Rapid Attacks II",
+            "Overabundance I"
+          ]
+        },
+        {
+          "name": "Skeletal Warrior",
+          "support_gems": [
+            "Last Gasp",
+            "Meat Shield II",
+            "Deathmarch"
+          ]
+        },
+        {
+          "name": "Skeletal Sniper",
+          "support_gems": [
+            "Last Gasp",
+            "Maim",
+            "Chain II"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "sw_p9",
+          "label": "Bond of the Owl",
+          "passive_ids": [
+            52568
+          ],
+          "allocated": false
+        },
+        {
+          "id": "sw_p10",
+          "label": "Enhanced Reflexes",
+          "passive_ids": [
+            51707
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        13828,
+        1140,
+        15507,
+        48401,
+        35987,
+        61312,
+        21280,
+        28050,
+        63888,
+        35901,
+        27500,
+        11825,
+        6530,
+        1448,
+        54984,
+        34015,
+        24287,
+        24786,
+        12893,
+        65167,
+        712,
+        30657,
+        38463,
+        20952,
+        28142,
+        44684,
+        5191,
+        34702,
+        55664,
+        31826,
+        63246,
+        33585,
+        48116,
+        2582,
+        41861,
+        27705,
+        39495,
+        46386,
+        39986,
+        57933,
+        16150,
+        44699,
+        10315,
+        63192,
+        62096,
+        28414,
+        47853,
+        43064,
+        17702,
+        51048,
+        33255,
+        30910,
+        59647,
+        8791,
+        23961,
+        32799,
+        18519,
+        26432,
+        20766,
+        32185,
+        3665,
+        52568,
+        48773,
+        44776,
+        14539,
+        38728,
+        51707,
+        65091,
+        37769,
+        62743,
+        45228,
+        39887,
+        21519,
+        765
       ],
       "vendor_regex": "sceptre|minion|spirit|life|resist",
       "weapon_bases": [
@@ -998,37 +1240,14 @@
           "recommended_base": "Fine Belt"
         }
       ],
-      "notes": "Combines [30,34] and [35,39] minion setups."
+      "notes": "3rd Trial unlocks The Mórrigan's Balance; upgrade minion supports to Tier II (Meat Shield II, Rapid Attacks II, Hulking Minions)."
     },
     {
-      "id": "minion_army_spirit_walker_b5",
-      "min_level": 40,
-      "max_level": 59,
-      "act_hint": "Minions · Acts 3-5",
+      "id": "minion_army_spirit_walker_b6",
+      "min_level": 54,
+      "max_level": 60,
+      "act_hint": "Minions · Act 5",
       "skill_links": [
-        {
-          "primary_gem": "Pain Offering",
-          "support_gems": [
-            "Meat Shield II",
-            "Danse Macabre",
-            "Prolonged Duration II"
-          ]
-        },
-        {
-          "primary_gem": "Freezing Mark",
-          "support_gems": [
-            "Mark for Death II",
-            "Prolonged Duration I"
-          ]
-        },
-        {
-          "primary_gem": "Despair",
-          "support_gems": [
-            "Cursed Ground",
-            "Efficiency II",
-            "Prolonged Duration I"
-          ]
-        },
         {
           "primary_gem": "Pain Offering",
           "support_gems": [
@@ -1062,59 +1281,9 @@
         "Wolf Pack",
         "Ravenous Swarm",
         "Skeletal Warrior",
-        "Skeletal Sniper",
         "Skeletal Cleric"
       ],
       "spirit_gem_entries": [
-        {
-          "name": "Wild Protector",
-          "support_gems": [
-            "Minion Splash I",
-            "Brutality II",
-            "Feeding Frenzy I"
-          ]
-        },
-        {
-          "name": "Tame Beast (Companion)",
-          "support_gems": [
-            "Feeding Frenzy I",
-            "Lightning Attunement",
-            "Rapid Attacks II",
-            "Hulking Minions"
-          ]
-        },
-        {
-          "name": "Wolf Pack",
-          "support_gems": [
-            "Loyalty",
-            "Last Gasp",
-            "Feeding Frenzy I"
-          ]
-        },
-        {
-          "name": "Ravenous Swarm",
-          "support_gems": [
-            "Brutality II",
-            "Rapid Attacks II",
-            "Overabundance I"
-          ]
-        },
-        {
-          "name": "Skeletal Warrior",
-          "support_gems": [
-            "Last Gasp",
-            "Meat Shield II",
-            "Deathmarch"
-          ]
-        },
-        {
-          "name": "Skeletal Sniper",
-          "support_gems": [
-            "Last Gasp",
-            "Maim",
-            "Chain II"
-          ]
-        },
         {
           "name": "Wild Protector",
           "support_gems": [
@@ -1170,7 +1339,7 @@
       ],
       "passive_priority": [
         {
-          "id": "sw_p9",
+          "id": "sw_p11",
           "label": "Sic 'Em",
           "passive_ids": [
             47088
@@ -1178,7 +1347,7 @@
           "allocated": false
         },
         {
-          "id": "sw_p10",
+          "id": "sw_p12",
           "label": "Nourishing Ally",
           "passive_ids": [
             37266
@@ -1205,6 +1374,9 @@
         34015,
         24287,
         24786,
+        12893,
+        65167,
+        712,
         30657,
         38463,
         20952,
@@ -1212,16 +1384,13 @@
         44684,
         5191,
         34702,
-        12893,
-        65167,
-        712,
+        55664,
+        31826,
+        63246,
+        33585,
         48116,
-        63192,
-        62096,
-        28414,
-        47853,
-        43064,
         2582,
+        41861,
         27705,
         39495,
         46386,
@@ -1230,29 +1399,20 @@
         16150,
         44699,
         10315,
-        41861,
-        63246,
-        33585,
-        55664,
-        31826,
+        63192,
+        62096,
+        28414,
+        47853,
+        43064,
         17702,
         51048,
+        33255,
         30910,
         59647,
         8791,
         23961,
         32799,
         18519,
-        33255,
-        34201,
-        24922,
-        18923,
-        8789,
-        16938,
-        29930,
-        32943,
-        47088,
-        37266,
         26432,
         20766,
         32185,
@@ -1265,6 +1425,16 @@
         51707,
         65091,
         3209,
+        34201,
+        24922,
+        18923,
+        8789,
+        16938,
+        29930,
+        37266,
+        47088,
+        32943,
+        59720,
         37769,
         62743,
         45228,
@@ -1382,13 +1552,334 @@
           "recommended_base": "Fine Belt"
         }
       ],
-      "notes": "Combines [40,49] and [50,100] setups; full 84-node Campaign Minions tree."
+      "notes": "Swap to Sniper's Mark, Skeletal Cleric, and Rage III; claim Blighted Crypt (+40 Spirit) and The Cistern (+5% Max Life)."
     },
     {
-      "id": "minion_army_spirit_walker_b6",
-      "min_level": 60,
+      "id": "minion_army_spirit_walker_b7",
+      "min_level": 61,
+      "max_level": 65,
+      "act_hint": "Minions · Act 6",
+      "skill_links": [
+        {
+          "primary_gem": "Pain Offering",
+          "support_gems": [
+            "Meat Shield II",
+            "Danse Macabre",
+            "Prolonged Duration II",
+            "Elemental Army"
+          ]
+        },
+        {
+          "primary_gem": "Sniper's Mark",
+          "support_gems": [
+            "Mark for Death II",
+            "Eternal Mark",
+            "Charged Mark",
+            "Second Wind II"
+          ]
+        },
+        {
+          "primary_gem": "Despair",
+          "support_gems": [
+            "Heightened Curse",
+            "Cursed Ground",
+            "Efficiency II"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Wild Protector",
+        "Tame Beast (Companion)",
+        "Wolf Pack",
+        "Ravenous Swarm",
+        "Skeletal Warrior",
+        "Skeletal Cleric"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Wild Protector",
+          "support_gems": [
+            "Feeding Frenzy I",
+            "Minion Splash II",
+            "Rage III",
+            "Hulking Minions"
+          ]
+        },
+        {
+          "name": "Tame Beast (Companion)",
+          "support_gems": [
+            "Feeding Frenzy I",
+            "Rage III",
+            "Rapid Attacks II",
+            "Hulking Minions"
+          ]
+        },
+        {
+          "name": "Wolf Pack",
+          "support_gems": [
+            "Loyalty",
+            "Last Gasp",
+            "Feeding Frenzy I",
+            "Rage III"
+          ]
+        },
+        {
+          "name": "Ravenous Swarm",
+          "support_gems": [
+            "Brutality II",
+            "Rage III",
+            "Rapid Attacks II",
+            "Overabundance I"
+          ]
+        },
+        {
+          "name": "Skeletal Warrior",
+          "support_gems": [
+            "Last Gasp",
+            "Meat Shield II",
+            "Deathmarch"
+          ]
+        },
+        {
+          "name": "Skeletal Cleric",
+          "support_gems": [
+            "Last Gasp",
+            "Meat Shield II",
+            "Rapid Casting II"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "sw_p13",
+          "label": "Escape Velocity",
+          "passive_ids": [
+            17854
+          ],
+          "allocated": false
+        },
+        {
+          "id": "sw_p14",
+          "label": "Escape Strategy",
+          "passive_ids": [
+            5227
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        13828,
+        1140,
+        15507,
+        48401,
+        35987,
+        61312,
+        21280,
+        28050,
+        63888,
+        35901,
+        27500,
+        11825,
+        6530,
+        1448,
+        54984,
+        34015,
+        24287,
+        24786,
+        12893,
+        65167,
+        712,
+        30657,
+        38463,
+        20952,
+        28142,
+        44684,
+        5191,
+        34702,
+        55664,
+        31826,
+        63246,
+        33585,
+        48116,
+        2582,
+        41861,
+        27705,
+        39495,
+        46386,
+        39986,
+        57933,
+        16150,
+        44699,
+        10315,
+        63192,
+        62096,
+        28414,
+        47853,
+        43064,
+        17702,
+        51048,
+        33255,
+        30910,
+        59647,
+        8791,
+        23961,
+        32799,
+        18519,
+        26432,
+        20766,
+        32185,
+        3665,
+        52568,
+        48773,
+        44776,
+        14539,
+        38728,
+        51707,
+        65091,
+        3209,
+        34201,
+        24922,
+        18923,
+        8789,
+        16938,
+        29930,
+        37266,
+        47088,
+        32943,
+        59720,
+        62464,
+        17854,
+        46402,
+        37220,
+        17955,
+        50342,
+        5227,
+        15625,
+        65161,
+        37769,
+        62743,
+        45228,
+        39887,
+        21519,
+        765
+      ],
+      "vendor_regex": "sceptre|minion|spirit|energy shield|chaos",
+      "weapon_bases": [
+        "Rattling Sceptre",
+        "Emblem Crest Shield (Str/Int Base)"
+      ],
+      "gear_stats": [
+        "[Required] # to Level of all Minion Skills",
+        "# to maximum Life",
+        "[Required] +100 to Spirit",
+        "Pseudo +#% total Resistance"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "[Required] # to Level of all Minion Skills",
+            "[Optional] Allies in your Presence deal #% increased Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Lightning Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Physical Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
+            "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
+          ],
+          "recommended_base": "Rattling Sceptre"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% increased Block chance (local)",
+            "Pseudo +#% total Resistance",
+            "#% to Chaos Resistance"
+          ],
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "[Required] # to Level of all Minion Skills",
+            "[Optional] Pseudo +#% total Resistance",
+            "[Optional] # to maximum Life",
+            "[Optional] # to maximum Energy Shield (local)",
+            "[Optional] #% increased Energy Shield (local)",
+            "[Optional] # to Intelligence"
+          ],
+          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "[Required] +100 to Spirit",
+            "[Optional] +(10-20)% to all Elemental Resistances",
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+          ],
+          "recommended_base": "Pilgrim Vestments",
+          "leveling_unique": "Enfolding Dawn"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "# to maximum Energy Shield (local)",
+            "Pseudo +# total Attributes",
+            "#% to Chaos Resistance"
+          ],
+          "recommended_base": "Rope Cuffs (Str/Int Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "Pseudo +# total maximum Life",
+            "Pseudo +#% total Resistance"
+          ],
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "[Required] # to Level of all Minion Skills",
+            "[Optional] # to Spirit",
+            "[Optional] Pseudo +#% total Resistance",
+            "[Optional] # to maximum Life",
+            "[Optional] #% to Chaos Resistance",
+            "[Optional] Pseudo +# total Attributes"
+          ],
+          "recommended_base": "Amber Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% to Chaos Resistance",
+            "Pseudo +# total Attributes"
+          ],
+          "recommended_base": "Sapphire Ring / Ruby Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% to Chaos Resistance",
+            "# to Strength"
+          ],
+          "recommended_base": "Fine Belt"
+        }
+      ],
+      "notes": "Final campaign setup (88 main + 6 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping."
+    },
+    {
+      "id": "minion_army_spirit_walker_b8",
+      "min_level": 66,
       "max_level": 84,
-      "act_hint": "Early Mapping",
+      "act_hint": "Mapping · Early Maps",
       "skill_links": [
         {
           "primary_gem": "Pain Offering",
@@ -1502,7 +1993,7 @@
       ],
       "passive_priority": [
         {
-          "id": "sw_p11",
+          "id": "sw_p15",
           "label": "First Principle of the Hollow",
           "passive_ids": [
             49356
@@ -1510,7 +2001,7 @@
           "allocated": false
         },
         {
-          "id": "sw_p12",
+          "id": "sw_p16",
           "label": "First Teachings of the Keeper",
           "passive_ids": [
             59657
@@ -1537,25 +2028,23 @@
         34015,
         24287,
         24786,
+        12893,
+        65167,
+        712,
         30657,
         38463,
         20952,
         28142,
         44684,
         5191,
-        37769,
-        62743,
         34702,
-        12893,
-        65167,
-        712,
+        55664,
+        31826,
+        63246,
+        33585,
         48116,
-        63192,
-        62096,
-        28414,
-        47853,
-        43064,
         2582,
+        41861,
         27705,
         39495,
         46386,
@@ -1564,31 +2053,20 @@
         16150,
         44699,
         10315,
-        63246,
-        33585,
-        55664,
-        31826,
-        41861,
-        45228,
-        39887,
+        63192,
+        62096,
+        28414,
+        47853,
+        43064,
         17702,
         51048,
+        33255,
         30910,
         59647,
         8791,
         23961,
         32799,
         18519,
-        33255,
-        34201,
-        24922,
-        18923,
-        8789,
-        16938,
-        29930,
-        32943,
-        47088,
-        37266,
         26432,
         20766,
         32185,
@@ -1601,26 +2079,31 @@
         51707,
         65091,
         3209,
+        34201,
+        24922,
+        18923,
+        8789,
+        16938,
+        29930,
+        37266,
+        47088,
+        32943,
         59720,
+        62464,
+        17854,
         46402,
-        50342,
-        5227,
         37220,
         17955,
-        28475,
+        50342,
+        5227,
+        15625,
+        65161,
+        3170,
+        22811,
         15671,
         14267,
         30808,
         15775,
-        722,
-        31765,
-        57821,
-        26034,
-        42805,
-        56838,
-        34324,
-        21519,
-        765,
         15343,
         60239,
         49356,
@@ -1629,12 +2112,20 @@
         26556,
         59657,
         42078,
-        62464,
-        17854,
-        15625,
-        65161,
-        3170,
-        22811
+        722,
+        31765,
+        57821,
+        26034,
+        42805,
+        56838,
+        34324,
+        28475,
+        37769,
+        62743,
+        45228,
+        39887,
+        21519,
+        765
       ],
       "vendor_regex": "sceptre|minion|energy shield|spirit|movespeed",
       "weapon_bases": [
@@ -1753,10 +2244,10 @@
       "notes": "Full 116-node Early Mapping tree with Tyranny's Grip and Rattling Sceptre."
     },
     {
-      "id": "minion_army_spirit_walker_b7",
+      "id": "minion_army_spirit_walker_b9",
       "min_level": 85,
       "max_level": 89,
-      "act_hint": "Mid CI Transition",
+      "act_hint": "Mapping · Mid CI",
       "skill_links": [
         {
           "primary_gem": "Pain Offering",
@@ -1875,7 +2366,7 @@
       ],
       "passive_priority": [
         {
-          "id": "sw_p13",
+          "id": "sw_p17",
           "label": "Chaos Inoculation",
           "passive_ids": [
             56349
@@ -1883,7 +2374,7 @@
           "allocated": false
         },
         {
-          "id": "sw_p14",
+          "id": "sw_p18",
           "label": "Shimmering Mirage",
           "passive_ids": [
             5335
@@ -2144,10 +2635,10 @@
       "notes": "Full 132-node CI transition tree (note: Mid CI file tags skills/gear [90,100] with passives [85,100])."
     },
     {
-      "id": "minion_army_spirit_walker_b8",
+      "id": "minion_army_spirit_walker_b10",
       "min_level": 90,
       "max_level": 100,
-      "act_hint": "Late / Min-Max",
+      "act_hint": "Mapping · Late / Min-Max",
       "skill_links": [
         {
           "primary_gem": "Pain Offering",
@@ -2269,7 +2760,7 @@
       ],
       "passive_priority": [
         {
-          "id": "sw_p15",
+          "id": "sw_p19",
           "label": "Sic 'Em",
           "passive_ids": [
             47088
@@ -2277,7 +2768,7 @@
           "allocated": false
         },
         {
-          "id": "sw_p16",
+          "id": "sw_p20",
           "label": "Enduring Deflection",
           "passive_ids": [
             42103

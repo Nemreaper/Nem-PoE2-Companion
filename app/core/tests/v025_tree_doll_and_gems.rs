@@ -179,7 +179,7 @@ fn f1_branch_first_dfs_reduces_jumps_across_all_21_bundled_brackets_and_separate
         }
     }
 
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
     assert!(
         total_dfs_jumps * 2 < total_bfs_jumps,
         "expected branch-first DFS ({total_dfs_jumps}) to slash non-adjacent jumps vs FIFO BFS ({total_bfs_jumps})"
@@ -667,7 +667,7 @@ fn f4_gem_catalog_resolves_100_percent_of_21_bundled_brackets_and_exact_attribut
         }
     }
 
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
     assert!(
         missing.is_empty(),
         "every bundled gem must resolve in PoB2 1.0 Gems.lua catalog; missing: {missing:?}"
@@ -739,15 +739,15 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
             }
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 28);
 
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    assert_eq!(deadeye.brackets[1].act_hint, "Campaign · Act 1");
-    assert_eq!(deadeye.brackets[2].act_hint, "Campaign · Act 2");
-    assert_eq!(deadeye.brackets[3].act_hint, "Campaign · Acts 3-6");
+    assert_eq!(deadeye.brackets[1].act_hint, "Act 1");
+    assert_eq!(deadeye.brackets[2].act_hint, "Act 2");
+    assert_eq!(deadeye.brackets[3].act_hint, "Act 3");
 
     let huntress = bundled_build_pack_by_id("minion_army_spirit_walker").unwrap();
-    assert_eq!(huntress.brackets[4].act_hint, "Minions · Acts 3-5");
+    assert_eq!(huntress.brackets[4].act_hint, "Minions · Act 4");
 
     // 3. Simulated v0.2.4 persisted state.json refreshes bundled act_hints cleanly on load_session
     //    while preserving bonuses_by_build, equipped_gear, manual_passive_overrides, base_filter_path, and custom notes.
@@ -803,9 +803,9 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         .iter()
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
-    assert_eq!(up_deadeye.brackets[1].act_hint, "Campaign · Act 1");
-    assert_eq!(up_deadeye.brackets[2].act_hint, "Campaign · Act 2");
-    assert_eq!(up_deadeye.brackets[3].act_hint, "Campaign · Acts 3-6");
+    assert_eq!(up_deadeye.brackets[1].act_hint, "Act 1");
+    assert_eq!(up_deadeye.brackets[2].act_hint, "Act 2");
+    assert_eq!(up_deadeye.brackets[3].act_hint, "Act 3");
     assert_eq!(
         up_deadeye.brackets[1].notes,
         "My custom Lv 6-14 Act 1 bow note."

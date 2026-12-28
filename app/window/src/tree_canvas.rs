@@ -1019,32 +1019,40 @@ fn render_bottom_step_slider(
                     *select_step_request = Some(current_step + 1);
                 }
 
-                ui.label(
-                    RichText::new(&diff.step_label)
-                        .strong()
-                        .size(12.0)
-                        .color(INK),
+                let pts_badge_text = format!(
+                    "+{} NEW · {} TOTAL PTS",
+                    diff.new_count, diff.total_allocated_count
+                );
+                let respec_badge_text =
+                    (diff.removed_count > 0).then(|| format!("-{} RESPEC", diff.removed_count));
+                let badge_reserve = if respec_badge_text.is_some() {
+                    275.0
+                } else {
+                    185.0
+                };
+                let label_w = (ui.available_width() - badge_reserve).max(72.0);
+                ui.allocate_ui_with_layout(
+                    vec2(label_w, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(label_w);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&diff.step_label)
+                                    .strong()
+                                    .size(12.0)
+                                    .color(INK),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&diff.step_label);
+                    },
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    theme::tag_badge(
-                        ui,
-                        &format!(
-                            "+{} NEW · {} TOTAL PTS",
-                            diff.new_count, diff.total_allocated_count
-                        ),
-                        BRAND,
-                        BRAND_SOFT,
-                        BRAND,
-                    );
-                    if diff.removed_count > 0 {
-                        theme::tag_badge(
-                            ui,
-                            &format!("-{} RESPEC", diff.removed_count),
-                            RED,
-                            RED_SOFT,
-                            RED,
-                        );
+                    theme::tag_badge(ui, &pts_badge_text, BRAND, BRAND_SOFT, BRAND);
+                    if let Some(respec_txt) = &respec_badge_text {
+                        theme::tag_badge(ui, respec_txt, RED, RED_SOFT, RED);
                     }
                 });
             });

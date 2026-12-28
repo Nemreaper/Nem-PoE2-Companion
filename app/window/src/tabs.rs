@@ -14,9 +14,10 @@ pub use nem_poe2_core::infer_act_from_bracket;
 use nem_poe2_core::{
     ActSource, BONUS_CATALOG, EquippedSlot, EquippedSlotEvaluation, GearSlot, GemAttribute,
     PlayerSlot, RegexMatchMode, SessionEvent, SlotUpgradeGrade, Trade2Currency, Trade2Status,
-    VERIFIED_TRADE2_LEAGUES, base_hint_to_tokens, bonus_by_id, canonicalize_legacy_build_id,
-    catalog_totals, count_bracket_gem_attributes, gem_attribute, resolve_display_act,
-    sanitize_display_name, stat_phrase_to_token, unique_callout_to_token, validate_poe2_regex,
+    VERIFIED_TRADE2_LEAGUES, WeaponSet, base_hint_to_tokens, bonus_by_id,
+    canonicalize_legacy_build_id, catalog_totals, count_bracket_gem_attributes, gem_attribute,
+    resolve_display_act, sanitize_display_name, stat_phrase_to_token, unique_callout_to_token,
+    validate_poe2_regex,
 };
 use nem_poe2_filter::{FilterMode, SoundMode};
 
@@ -1137,13 +1138,25 @@ fn render_leveling_guide_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Co
         .unwrap_or(0);
     app.selected_bracket_idx = active_build.clamp_bracket_index(app.selected_bracket_idx);
 
-    // Dynamic Progression Bracket Strip (6 Deadeye, 7 Assassin, 8 Spirit Walker, or any imported count).
+    // Dynamic Per-Act Progression Bracket Grid (9 Deadeye, 9 Assassin, 10 Spirit Walker, or any imported count).
+    // Caps cards per row (<=5 at >=1040px, <=4 at <1040px) with uniform column widths so every
+    // bracket card renders cleanly with zero horizontal overflow at both 960x600 and 1280x820.
     if !active_build.brackets.is_empty() {
         let count = active_build.brackets.len();
-        let cols_per_row = if count > 5 && ui.available_width() < 1040.0 {
+        let cols_per_row = if ui.available_width() >= 1040.0 {
+            if count <= 5 {
+                count
+            } else if count <= 10 {
+                count.div_ceil(2)
+            } else {
+                5
+            }
+        } else if count <= 4 {
+            count
+        } else if count <= 8 {
             count.div_ceil(2)
         } else {
-            count
+            4
         };
         let indexed: Vec<(usize, &nem_poe2_core::LevelBracket)> =
             active_build.brackets.iter().enumerate().collect();
@@ -1151,7 +1164,7 @@ fn render_leveling_guide_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Co
             if row_idx > 0 {
                 ui.add_space(4.0);
             }
-            ui.columns(row_chunk.len(), |cols| {
+            ui.columns(cols_per_row, |cols| {
                 for (col_i, &(idx, bk)) in row_chunk.iter().enumerate() {
                     let selected = idx == app.selected_bracket_idx;
                     let is_live = idx == live_bracket_idx;
@@ -1166,7 +1179,7 @@ fn render_leveling_guide_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Co
                         .fill(if selected { BG_ELEVATED } else { BG_OBSIDIAN })
                         .stroke(Stroke::new(if selected { 1.5 } else { 1.0 }, border))
                         .corner_radius(CornerRadius::same(3))
-                        .inner_margin(Margin::symmetric(8, 7))
+                        .inner_margin(Margin::symmetric(8, 6))
                         .show(&mut cols[col_i], |ui| {
                             let card_w = (ui.available_width() - 2.0).max(40.0);
                             ui.set_width(card_w);
@@ -1175,7 +1188,7 @@ fn render_leveling_guide_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Co
                                 ui.label(
                                     RichText::new(format!("Lv {}-{}", bk.min_level, bk.max_level))
                                         .strong()
-                                        .size(13.0)
+                                        .size(12.5)
                                         .color(if selected { INK } else { INK_SECONDARY }),
                                 );
                                 if is_live {
@@ -1186,8 +1199,9 @@ fn render_leveling_guide_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Co
                                 egui::Label::new(
                                     RichText::new(&bk.act_hint).size(10.5).color(BRONZE),
                                 )
-                                .wrap(),
-                            );
+                                .truncate(),
+                            )
+                            .on_hover_text(&bk.act_hint);
                             let lead = bk
                                 .skill_links
                                 .first()
@@ -1195,8 +1209,9 @@ fn render_leveling_guide_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Co
                                 .unwrap_or("—");
                             ui.add(
                                 egui::Label::new(RichText::new(lead).size(10.5).color(INK_MUTED))
-                                    .wrap(),
-                            );
+                                    .truncate(),
+                            )
+                            .on_hover_text(lead);
                         })
                         .response
                         .interact(egui::Sense::click())
@@ -1763,10 +1778,16 @@ fn render_passives_and_bonuses_column(
     });
 }
 
-fn equipped_slots_for_gear_slot(slot: GearSlot) -> &'static [EquippedSlot] {
+fn equipped_slots_for_gear_slot(slot: GearSlot, weapon_set: WeaponSet) -> &'static [EquippedSlot] {
     match slot {
-        GearSlot::Weapon => &[EquippedSlot::Weapon],
-        GearSlot::Offhand => &[EquippedSlot::Offhand],
+        GearSlot::Weapon => match weapon_set {
+            WeaponSet::Set1 => &[EquippedSlot::Weapon],
+            WeaponSet::Set2 => &[EquippedSlot::Weapon2],
+        },
+        GearSlot::Offhand => match weapon_set {
+            WeaponSet::Set1 => &[EquippedSlot::Offhand],
+            WeaponSet::Set2 => &[EquippedSlot::Offhand2],
+        },
         GearSlot::Helmet => &[EquippedSlot::Helmet],
         GearSlot::BodyArmour => &[EquippedSlot::BodyArmour],
         GearSlot::Gloves => &[EquippedSlot::Gloves],
@@ -1828,6 +1849,7 @@ fn render_gear_priority_grid(
     ctx: &egui::Context,
     bracket: &nem_poe2_core::LevelBracket,
 ) {
+    let active_weapon_set = app.active_weapon_set();
     let gear_eval = app
         .session
         .evaluate_active_equipped_gear(Some(app.selected_bracket_idx));
@@ -1836,6 +1858,7 @@ fn render_gear_priority_grid(
     let mut do_clear_all_gear = false;
     let mut do_clear_slot: Option<EquippedSlot> = None;
     let mut do_trade_slot: Option<GearSlot> = None;
+    let mut do_trade_equipped_slot: Option<EquippedSlot> = None;
     let mut do_trade_unique: Option<String> = None;
     let mut do_drawer_parse: Option<(String, Option<EquippedSlot>)> = None;
     let mut open_paper_doll = false;
@@ -1885,7 +1908,7 @@ fn render_gear_priority_grid(
                 if gear_eval.equipped_count > 0 {
                     theme::tag_badge(
                         ui,
-                        &format!("{}/10 Equipped", gear_eval.equipped_count),
+                        &format!("{}/15 Equipped", gear_eval.equipped_count),
                         GREEN,
                         GREEN_SOFT,
                         GREEN,
@@ -2095,7 +2118,7 @@ fn render_gear_priority_grid(
                                         )
                                         .clicked()
                                         {
-                                            do_trade_slot = Some(ev.gear_slot);
+                                            do_trade_equipped_slot = Some(ev.slot);
                                         }
                                     },
                                 );
@@ -2232,7 +2255,7 @@ fn render_gear_priority_grid(
                             }
 
                             // Equipped gear summary block(s) for this slot (owns its own × clear button).
-                            for &eq_slot in equipped_slots_for_gear_slot(gp.slot) {
+                            for &eq_slot in equipped_slots_for_gear_slot(gp.slot, active_weapon_set) {
                                 if let Some(ev) =
                                     gear_eval.evaluations.iter().find(|e| e.slot == eq_slot)
                                 {
@@ -2433,7 +2456,8 @@ fn render_gear_priority_grid(
                                         do_paste_clipboard = Some(Some(EquippedSlot::Ring2));
                                     }
                                 } else {
-                                    let exact = equipped_slots_for_gear_slot(gp.slot)[0];
+                                    let exact =
+                                        equipped_slots_for_gear_slot(gp.slot, active_weapon_set)[0];
                                     if ui
                                         .small_button("Paste")
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2474,6 +2498,8 @@ fn render_gear_priority_grid(
     } else if do_clear_all_gear {
         app.dispatch_session_event(SessionEvent::ClearAllEquippedGear);
         app.set_toast("Cleared all equipped gear for this build.", false);
+    } else if let Some(slot) = do_trade_equipped_slot {
+        app.launch_trade2_equipped_slot_search(slot);
     } else if let Some(slot) = do_trade_slot {
         app.launch_trade2_slot_search(slot);
     } else if let Some(uniq) = do_trade_unique {

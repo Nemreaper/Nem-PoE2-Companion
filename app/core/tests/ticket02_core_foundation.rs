@@ -203,21 +203,23 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
     assert_eq!(session.local_player_slot.as_writer_id(), "david");
     assert_eq!(PlayerSlot::Dj.as_writer_id(), "dj");
 
-    // 3 bundled live Maxroll PoE 2 1.0 packs: 7 Assassin, 8 Spirit Walker, 6 Deadeye (21 total).
+    // 3 bundled live Maxroll PoE 2 1.0 packs: 9 Assassin, 10 Spirit Walker, 9 Deadeye (28 total).
     let packs = bundled_build_packs();
     assert_eq!(packs.len(), 3);
     let total_brackets: usize = packs.iter().map(|p| p.brackets.len()).sum();
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
 
     let expected_ranges = [
         (
             "eclipse_blade_assassin",
             vec![
-                (1, 13),
-                (14, 29),
-                (30, 51),
-                (52, 74),
-                (75, 84),
+                (1, 15),
+                (16, 32),
+                (33, 45),
+                (46, 53),
+                (54, 60),
+                (61, 65),
+                (66, 84),
                 (85, 94),
                 (95, 100),
             ],
@@ -225,19 +227,31 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
         (
             "minion_army_spirit_walker",
             vec![
-                (1, 12),
-                (13, 21),
-                (22, 29),
-                (30, 39),
-                (40, 59),
-                (60, 84),
+                (1, 15),
+                (16, 21),
+                (22, 32),
+                (33, 45),
+                (46, 53),
+                (54, 60),
+                (61, 65),
+                (66, 84),
                 (85, 89),
                 (90, 100),
             ],
         ),
         (
             "ice_shot_deadeye",
-            vec![(1, 5), (6, 14), (15, 30), (31, 65), (66, 89), (90, 100)],
+            vec![
+                (1, 5),
+                (6, 15),
+                (16, 32),
+                (33, 45),
+                (46, 53),
+                (54, 60),
+                (61, 65),
+                (66, 89),
+                (90, 100),
+            ],
         ),
     ];
     for (id, expected) in expected_ranges {
@@ -260,19 +274,19 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
     assert_eq!(session.active_bracket_index(), Some(0));
     assert!(effects.contains(&SessionEffect::PersistSnapshot));
 
-    // Ascendancy alias "Assassin" advances bracket from 1-13 to 14-29.
+    // Ascendancy alias "Assassin" advances bracket from 1-15 to 16-32.
     let effects = session.apply(SessionEvent::Log(LogEvent::LevelUp {
         character_name: "NemBlade".to_string(),
         class_name: "Assassin".to_string(),
-        level: 14,
+        level: 16,
     }));
-    assert_eq!(session.local_status.level, 14);
+    assert_eq!(session.local_status.level, 16);
     assert_eq!(session.active_bracket_index(), Some(1));
     assert!(effects.contains(&SessionEffect::BracketAdvanced {
         build_id: "eclipse_blade_assassin".to_string(),
         bracket_index: 1,
-        min_level: 14,
-        max_level: 29,
+        min_level: 16,
+        max_level: 32,
     }));
 
     // Level-up for Slot 1 Solo Deadeye ("RangerHero") emits SuggestBuildSwitch
@@ -282,7 +296,7 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
         class_name: "Deadeye".to_string(),
         level: 45,
     }));
-    assert_eq!(session.local_status.level, 14);
+    assert_eq!(session.local_status.level, 16);
     assert_eq!(session.active_build_id, "eclipse_blade_assassin");
     assert_eq!(session.active_bracket_index(), Some(1));
     assert!(effects.contains(&SessionEffect::SuggestBuildSwitch {
@@ -299,7 +313,7 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
         class_name: "Amazon".to_string(),
         level: 15,
     }));
-    assert_eq!(session.local_status.level, 14);
+    assert_eq!(session.local_status.level, 16);
     assert!(effects.is_empty());
 
     // Inline bracket edit updates vendor regex & notes and requests persistence.

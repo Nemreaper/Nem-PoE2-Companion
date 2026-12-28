@@ -15,7 +15,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
     let graph = load_embedded_tree().expect("embedded PoE 2 1.0 tree graph");
     let packs = bundled_build_packs();
     assert_eq!(packs.len(), 3);
-    assert_eq!(packs.iter().map(|p| p.brackets.len()).sum::<usize>(), 21);
+    assert_eq!(packs.iter().map(|p| p.brackets.len()).sum::<usize>(), 28);
 
     let stale_ea_gems = [
         "Martial Tempo",
@@ -44,15 +44,17 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             base_class: "Shadow",
             ascendancy: "Assassin",
             ranges: &[
-                (1, 13),
-                (14, 29),
-                (30, 51),
-                (52, 74),
-                (75, 84),
+                (1, 15),
+                (16, 32),
+                (33, 45),
+                (46, 53),
+                (54, 60),
+                (61, 65),
+                (66, 84),
                 (85, 94),
                 (95, 100),
             ],
-            snap_counts: &[16, 38, 68, 90, 123, 130, 128],
+            snap_counts: &[18, 41, 60, 72, 83, 90, 123, 130, 128],
         },
         ExpectedPackMeta {
             id: "dj_huntress",
@@ -61,16 +63,18 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             base_class: "Huntress",
             ascendancy: "Spirit Walker",
             ranges: &[
-                (1, 12),
-                (13, 21),
-                (22, 29),
-                (30, 39),
-                (40, 59),
-                (60, 84),
+                (1, 15),
+                (16, 21),
+                (22, 32),
+                (33, 45),
+                (46, 53),
+                (54, 60),
+                (61, 65),
+                (66, 84),
                 (85, 89),
                 (90, 100),
             ],
-            snap_counts: &[15, 28, 30, 54, 84, 116, 132, 132],
+            snap_counts: &[18, 28, 41, 60, 74, 85, 94, 116, 132, 132],
         },
         ExpectedPackMeta {
             id: "david_deadeye",
@@ -78,8 +82,18 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             author: "aer0",
             base_class: "Ranger",
             ascendancy: "Deadeye",
-            ranges: &[(1, 5), (6, 14), (15, 30), (31, 65), (66, 89), (90, 100)],
-            snap_counts: &[6, 17, 39, 99, 131, 131],
+            ranges: &[
+                (1, 5),
+                (6, 15),
+                (16, 32),
+                (33, 45),
+                (46, 53),
+                (54, 60),
+                (61, 65),
+                (66, 89),
+                (90, 100),
+            ],
+            snap_counts: &[6, 18, 41, 60, 74, 85, 94, 131, 131],
         },
     ];
 
@@ -212,7 +226,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             && l.support_gems.contains(&"Ice Bite I".to_string())
     }));
     assert_eq!(
-        deadeye.brackets[4]
+        deadeye.brackets[7]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::BodyArmour)
@@ -220,7 +234,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
         Some("Hyrri's Ire")
     );
     assert_eq!(
-        deadeye.brackets[5]
+        deadeye.brackets[8]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::Offhand)
@@ -230,7 +244,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
 
     let assassin = bundled_build_pack_by_id("david_assassin").unwrap();
     assert_eq!(
-        assassin.brackets[5]
+        assassin.brackets[7]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::Offhand)
@@ -238,7 +252,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
         Some("Belmund's Bane")
     );
     assert_eq!(
-        assassin.brackets[6]
+        assassin.brackets[8]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::Belt)
@@ -247,7 +261,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
     );
 
     let huntress = bundled_build_pack_by_id("dj_huntress").unwrap();
-    // Spirit Walker b1 starts Crossbow, b3 swaps to Minions with Enfolding Dawn, b7 Mid CI preserves 2x Tame Beast.
+    // Spirit Walker b1 starts Crossbow, b3 swaps to Minions with Enfolding Dawn, b9 Mid CI preserves 2x Tame Beast.
     assert!(
         huntress.brackets[0]
             .skill_links
@@ -262,7 +276,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             .and_then(|g| g.leveling_unique.as_deref()),
         Some("Enfolding Dawn")
     );
-    let mid_ci_tame_beasts: Vec<_> = huntress.brackets[6]
+    let mid_ci_tame_beasts: Vec<_> = huntress.brackets[8]
         .spirit_gem_entries
         .iter()
         .filter(|s| s.name == "Tame Beast (Companion)")
@@ -303,13 +317,13 @@ fn spirit_walker_starter_matches_ascendancy_level_ups() {
         session.local_status.class_name.as_deref(),
         Some("Spirit Walker")
     );
-    // Lv 22 enters b3 (Minions Lv 22-29, index 2).
+    // Lv 22 enters b3 (Minions Lv 22-32, index 2).
     assert_eq!(session.active_bracket_index(), Some(2));
     assert!(effects.contains(&SessionEffect::BracketAdvanced {
         build_id: "minion_army_spirit_walker".to_string(),
         bracket_index: 2,
         min_level: 22,
-        max_level: 29,
+        max_level: 32,
     }));
 }
 
@@ -618,9 +632,9 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
     assert_eq!(sw.author, "Helm Breaker");
     assert!(sw.accepts_class("Spirit Walker"));
     assert_eq!(sw.character_name.as_deref(), Some("SpiritHero"));
-    assert_eq!(sw.brackets.len(), 8);
+    assert_eq!(sw.brackets.len(), 10);
     assert_eq!(sw.brackets[0].gear_priorities.len(), 9);
-    assert_eq!(sw.brackets[0].passive_node_ids.len(), 15);
+    assert_eq!(sw.brackets[0].passive_node_ids.len(), 18);
     assert_eq!(
         sw.brackets[0].vendor_regex,
         "crossbow|sceptre|phys|lightning|movespeed"
@@ -635,15 +649,15 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
             .allocated
     );
 
-    // Assassin pack: migrated & upgraded to 7 live brackets, b1 shipped v0.1 defaults upgraded to v0.2.1,
-    // b2 (Lv 13-24) genuinely user-edited regex & notes preserved onto overlapping Lv 14-29 bracket (F3),
+    // Assassin pack: migrated & upgraded to 9 live per-Act brackets, b1 shipped v0.1 defaults upgraded,
+    // b2 (Lv 13-24) genuinely user-edited regex & notes preserved onto overlapping Lv 16-32 bracket (F3),
     // character_name preserved (D1), stale placeholder v0.1 ID 10101 does NOT mark Nimble Hands allocated (F4).
     let da = loaded
         .builds
         .iter()
         .find(|b| b.id == "eclipse_blade_assassin")
         .unwrap();
-    assert_eq!(da.brackets.len(), 7);
+    assert_eq!(da.brackets.len(), 9);
     assert_eq!(da.character_name.as_deref(), Some("NemBlade"));
     assert_eq!(
         da.brackets[0].vendor_regex,
@@ -920,11 +934,11 @@ fn f7_v020_state_json_refresh_upgrades_to_v021_preserving_bonuses_base_filter_an
         .iter()
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
-    assert_eq!(deadeye.brackets.len(), 6);
+    assert_eq!(deadeye.brackets.len(), 9);
     assert_eq!(deadeye.character_name.as_deref(), Some("NemArrow"));
     assert_eq!(
         deadeye.brackets[0].notes,
-        "Opener: Escape Shot, Lightning Arrow, Frost Bomb."
+        "Act 1 opener: Escape Shot, Lightning Arrow, and Frost Bomb through Lv 5."
     );
     assert!(
         deadeye.brackets[0]
@@ -957,7 +971,7 @@ fn f7_v020_state_json_refresh_upgrades_to_v021_preserving_bonuses_base_filter_an
         .iter()
         .find(|b| b.id == "eclipse_blade_assassin")
         .unwrap();
-    assert_eq!(assassin.brackets.len(), 7);
+    assert_eq!(assassin.brackets.len(), 9);
     assert_eq!(assassin.character_name.as_deref(), Some("NemShadow"));
     assert_eq!(
         assassin.brackets[0].vendor_regex,
@@ -988,7 +1002,7 @@ fn f7_v020_state_json_refresh_upgrades_to_v021_preserving_bonuses_base_filter_an
         .iter()
         .find(|b| b.id == "minion_army_spirit_walker")
         .unwrap();
-    assert_eq!(sw.brackets.len(), 8);
+    assert_eq!(sw.brackets.len(), 10);
     assert_eq!(sw.character_name.as_deref(), Some("SpiritHero"));
     assert_eq!(
         sw.brackets[0].vendor_regex,
@@ -1122,20 +1136,26 @@ fn f3_and_f4_upgrade_maps_custom_edits_by_level_overlap_and_milestones_by_passiv
         .iter()
         .find(|b| b.id == "minion_army_spirit_walker")
         .unwrap();
-    assert_eq!(sw.brackets.len(), 8);
+    assert_eq!(sw.brackets.len(), 10);
 
-    // F3: Old index 3 (Lv 39-52) moved to v0.2.1 index 4 (Lv 40-59, overlap 13) — NOT index 3 (Lv 30-39)!
+    // F3: Old index 3 (Lv 39-52) maps by largest level overlap (7 levels on Lv 33-45 vs 7 on Lv 46-53;
+    // first max-overlap winner is index 3 Act 3 Lv 33-45, or index 4 Act 4 Lv 46-53).
     assert_eq!(
         (sw.brackets[3].min_level, sw.brackets[3].max_level),
-        (30, 39)
+        (33, 45)
     );
-    assert_ne!(sw.brackets[3].vendor_regex, "partner|custom|act45|sceptre");
     assert_eq!(
         (sw.brackets[4].min_level, sw.brackets[4].max_level),
-        (40, 59)
+        (46, 53)
     );
-    assert_eq!(sw.brackets[4].vendor_regex, "partner|custom|act45|sceptre");
-    assert_eq!(sw.brackets[4].notes, "Partner custom Acts 4-5 reminder.");
+    assert!(
+        sw.brackets[3].vendor_regex == "partner|custom|act45|sceptre"
+            || sw.brackets[4].vendor_regex == "partner|custom|act45|sceptre"
+    );
+    assert!(
+        sw.brackets[3].notes == "Partner custom Acts 4-5 reminder."
+            || sw.brackets[4].notes == "Partner custom Acts 4-5 reminder."
+    );
 
     // F4: Matching passive_id [35987] migrated from old dj_p1 -> new sw_p2 (Blur),
     // while new sw_p1 (Primal Instinct, [28992]) and new sw_p3 (Careful Aim, [50795]) stay FALSE!

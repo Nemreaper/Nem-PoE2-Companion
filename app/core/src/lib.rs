@@ -32,10 +32,12 @@ pub use bundled_packs::{
     is_starter_build_id,
 };
 pub use gear_paste::{
-    EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation, GearEvaluationSummary,
-    ItemDefenseStats, ItemRarity, MAX_GEAR_PASTE_BYTES, ParsedClipboardItem, PasteParseResult,
-    SlotUpgradeGrade, aggregate_equipped_totals, evaluate_equipped_gear, is_weapon_item_class,
-    parse_poe2_clipboard_items, resolve_target_slot,
+    ClipboardItemCategory, EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation,
+    GearEvaluationSummary, ItemDefenseStats, ItemRarity, MAX_GEAR_PASTE_BYTES, ParsedClipboardItem,
+    PasteParseResult, SlotUpgradeGrade, WeaponSet, aggregate_equipped_totals,
+    aggregate_equipped_totals_for_weapon_set, evaluate_equipped_gear,
+    evaluate_equipped_gear_for_weapon_set, is_weapon_item_class, parse_poe2_clipboard_items,
+    resolve_target_slot, resolve_target_slot_in_set,
 };
 pub use gem_catalog::{
     GemAttribute, GemAttributeCounts, GemCatalog, GemCatalogEntry, count_bracket_gem_attributes,
@@ -74,8 +76,10 @@ pub use storage::{
 pub use trade_search::{
     DEFAULT_TRADE2_LEAGUE, MAX_TRADE2_STATS_PER_QUERY, MappedTrade2Stat, TRADE2_SEARCH_URL_PREFIX,
     Trade2Currency, Trade2SearchPlan, Trade2Settings, Trade2Status, VERIFIED_TRADE2_LEAGUES,
-    VERIFIED_TRADE2_STAT_TABLE, build_trade2_slot_search, build_trade2_unique_search,
-    normalize_stat_phrase, resolve_trade2_category, resolve_trade2_stat_id, rfc3986_percent_encode,
+    VERIFIED_TRADE2_STAT_TABLE, build_trade2_equipped_slot_search, build_trade2_slot_search,
+    build_trade2_unique_search, normalize_stat_phrase, resolve_trade2_category,
+    resolve_trade2_category_for_equipped_slot, resolve_trade2_category_from_item_class,
+    resolve_trade2_stat_id, rfc3986_percent_encode,
 };
 pub use tree_diff::{
     EdgeVisualState, HIT_INDEX_CELL_SIZE, NodeVisualState, StepNodeSummary, TreeHitIndex,

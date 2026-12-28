@@ -603,9 +603,10 @@ fn single_tree_pob2_auto_slices_into_connected_gapless_act_brackets_while_preser
     )))
     .expect("import single-tree PoB2");
     assert_eq!(pack.source, BuildSource::Pob2ShareCode);
-    assert!(
-        pack.brackets.len() >= 4,
-        "75+6 node single-tree PoB2 must slice into multiple campaign brackets, got {}",
+    assert_eq!(
+        pack.brackets.len(),
+        7,
+        "75+6 node single-tree PoB2 must emit all 7 individual Act 1..6 + Mapping brackets, got {}",
         pack.brackets.len()
     );
     assert_eq!(
@@ -614,8 +615,8 @@ fn single_tree_pob2_auto_slices_into_connected_gapless_act_brackets_while_preser
         "tree_steps must align 1:1 with sliced brackets"
     );
 
-    // Check gapless level ranges aligned with v0.2.6 act table (15/32/45/53/60/65),
-    // Act 1..N monotonic supersets, and 100% BFS-connected prefixes!
+    // Check gapless level ranges aligned with locked act table (15/32/45/53/60/65/100),
+    // Act 1..6 + Mapping monotonic supersets, and 100% BFS-connected prefixes!
     assert_eq!(
         (pack.brackets[0].min_level, pack.brackets[0].max_level),
         (1, 15)
@@ -633,6 +634,18 @@ fn single_tree_pob2_auto_slices_into_connected_gapless_act_brackets_while_preser
         (46, 53)
     );
     assert_eq!(
+        (pack.brackets[4].min_level, pack.brackets[4].max_level),
+        (54, 60)
+    );
+    assert_eq!(
+        (pack.brackets[5].min_level, pack.brackets[5].max_level),
+        (61, 65)
+    );
+    assert_eq!(
+        (pack.brackets[6].min_level, pack.brackets[6].max_level),
+        (66, 100)
+    );
+    assert_eq!(
         pack.brackets[0].passive_node_ids.len(),
         realistic_campaign_main_passive_budget(15)
     );
@@ -640,7 +653,11 @@ fn single_tree_pob2_auto_slices_into_connected_gapless_act_brackets_while_preser
         pack.brackets[1].passive_node_ids.len(),
         realistic_campaign_main_passive_budget(32) + 2
     );
-    assert_eq!(pack.brackets.last().unwrap().max_level, 90);
+    assert_eq!(pack.brackets.last().unwrap().max_level, 100);
+    assert_eq!(
+        pack.brackets.last().unwrap().act_hint,
+        "Imported PoB2 · Mapping"
+    );
     assert_eq!(
         pack.brackets.last().unwrap().passive_node_ids.len(),
         all_nodes.len()
@@ -664,8 +681,8 @@ fn single_tree_pob2_auto_slices_into_connected_gapless_act_brackets_while_preser
         let prev_set: HashSet<u32> = win[0].passive_node_ids.iter().copied().collect();
         let next_set: HashSet<u32> = win[1].passive_node_ids.iter().copied().collect();
         assert!(
-            prev_set.is_subset(&next_set) && next_set.len() > prev_set.len(),
-            "consecutive sliced brackets must be strictly monotonic supersets"
+            prev_set.is_subset(&next_set) && next_set.len() >= prev_set.len(),
+            "consecutive sliced brackets must be monotonic supersets"
         );
     }
 

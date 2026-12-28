@@ -495,7 +495,7 @@ fn f2_paper_doll_slot_direct_paste_cross_slot_routing_batch_paste_and_trade2_cta
     assert_eq!(eq[&EquippedSlot::Weapon].item_name, "Viper Wing");
     assert_eq!(eq[&EquippedSlot::BodyArmour].item_name, "Enfolding Dawn");
 
-    // 4. Select Weapon and click prominent Brand-Orange "Find Upgrade on Trade2 — Weapon"!
+    // 4. Select Main Hand (Set I) and click prominent Brand-Orange "Find Upgrade on Trade2 — Main Hand (I)"!
     app.selected_paper_doll_slot = EquippedSlot::Weapon;
     let _ = render_frame(&ctx, &mut app, size, vec![], None);
     let (max_right, max_desc, texts) = render_frame(&ctx, &mut app, size, vec![], None);
@@ -509,9 +509,9 @@ fn f2_paper_doll_slot_direct_paste_cross_slot_routing_batch_paste_and_trade2_cta
     );
     let cta_rect = texts
         .iter()
-        .find(|(t, _)| t == "Find Upgrade on Trade2 — Weapon")
+        .find(|(t, _)| t == "Find Upgrade on Trade2 — Main Hand (I)")
         .map(|(_, r)| *r)
-        .expect("expected prominent Find Upgrade on Trade2 — Weapon CTA");
+        .expect("expected prominent Find Upgrade on Trade2 — Main Hand (I) CTA");
     click_at(&ctx, &mut app, size, cta_rect.center());
 
     let urls = LAUNCHED_URLS.get().unwrap().lock().unwrap().clone();
@@ -683,6 +683,6 @@ fn all_21_bundled_brackets_zero_overflow_at_960x600_and_1280x820_across_tabs_1_2
         }
     }
 
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
     app.release_background_workers();
 }

@@ -17,7 +17,7 @@
       "id": "ice_shot_deadeye_b1",
       "min_level": 1,
       "max_level": 5,
-      "act_hint": "Campaign · Act 1",
+      "act_hint": "Act 1 · Start",
       "skill_links": [
         {
           "primary_gem": "Escape Shot",
@@ -141,13 +141,13 @@
           "recommended_base": "Rawhide Belt"
         }
       ],
-      "notes": "Opener: Escape Shot, Lightning Arrow, Frost Bomb."
+      "notes": "Act 1 opener: Escape Shot, Lightning Arrow, and Frost Bomb through Lv 5."
     },
     {
       "id": "ice_shot_deadeye_b2",
       "min_level": 6,
-      "max_level": 14,
-      "act_hint": "Campaign · Act 1",
+      "max_level": 15,
+      "act_hint": "Act 1",
       "skill_links": [
         {
           "primary_gem": "Lightning Arrow",
@@ -237,7 +237,8 @@
         28061,
         35878,
         50884,
-        35901
+        35901,
+        62464
       ],
       "vendor_regex": "bow|quiver|cold|proj|movespeed",
       "weapon_bases": [
@@ -324,13 +325,13 @@
           "recommended_base": "Rawhide Belt"
         }
       ],
-      "notes": "Adds Freezing Salvo, Herald of Ice, Snipe, Stormcaller Arrow, Ice-Tipped Arrows."
+      "notes": "Adds Freezing Salvo, Herald of Ice, Snipe, Stormcaller Arrow, and Ice-Tipped Arrows; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
     },
     {
       "id": "ice_shot_deadeye_b3",
-      "min_level": 15,
-      "max_level": 30,
-      "act_hint": "Campaign · Act 2",
+      "min_level": 16,
+      "max_level": 32,
+      "act_hint": "Act 2",
       "skill_links": [
         {
           "primary_gem": "Escape Shot",
@@ -396,7 +397,7 @@
       ],
       "passive_priority": [
         {
-          "id": "dd_p5",
+          "id": "dd_p4",
           "label": "Blinding Strike",
           "passive_ids": [
             20916
@@ -404,7 +405,7 @@
           "allocated": false
         },
         {
-          "id": "dd_p6",
+          "id": "dd_p5",
           "label": "Agile Succession",
           "passive_ids": [
             56493
@@ -430,26 +431,28 @@
         35878,
         50884,
         35901,
+        62464,
+        17854,
         41096,
         25700,
         32155,
         12611,
-        62464,
-        17854,
         64213,
         61246,
         144,
         26598,
         32701,
+        43877,
+        47895,
+        56493,
         21746,
         46782,
         53698,
         20916,
-        43877,
-        47895,
-        56493,
         14658,
         12253,
+        52501,
+        60700,
         3987,
         30
       ],
@@ -538,13 +541,509 @@
           "recommended_base": "Rawhide Belt"
         }
       ],
-      "notes": "Ice Shot core unlocks alongside Barrage and Freezing Mark."
+      "notes": "Ice Shot core unlocks alongside Barrage, Freezing Mark, and 1st Trial (Gathering Winds)."
     },
     {
       "id": "ice_shot_deadeye_b4",
-      "min_level": 31,
-      "max_level": 65,
-      "act_hint": "Campaign · Acts 3-6",
+      "min_level": 33,
+      "max_level": 45,
+      "act_hint": "Act 3",
+      "skill_links": [
+        {
+          "primary_gem": "Ice Shot",
+          "support_gems": [
+            "Elemental Armament I",
+            "Cold Attunement",
+            "Gambleshot",
+            "Rapid Attacks I"
+          ]
+        },
+        {
+          "primary_gem": "Snipe",
+          "support_gems": [
+            "Window of Opportunity I",
+            "Concentrated Area",
+            "Elemental Armament I"
+          ]
+        },
+        {
+          "primary_gem": "Ice-Tipped Arrows",
+          "support_gems": [
+            "Cold Attunement",
+            "Magnified Area I",
+            "Elemental Armament I"
+          ]
+        },
+        {
+          "primary_gem": "Freezing Mark",
+          "support_gems": [
+            "Prolonged Duration I",
+            "Charged Mark"
+          ]
+        },
+        {
+          "primary_gem": "Barrage",
+          "support_gems": [
+            "Perpetual Charge"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Herald of Ice",
+        "Wind Dancer",
+        "Mirage Deadeye"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Herald of Ice",
+          "support_gems": [
+            "Cold Attunement",
+            "Magnified Area I"
+          ]
+        },
+        {
+          "name": "Wind Dancer",
+          "support_gems": [
+            "Pin",
+            "Pinned"
+          ]
+        },
+        {
+          "name": "Mirage Deadeye",
+          "support_gems": [
+            "Elemental Armament I",
+            "Cold Attunement",
+            "Rapid Attacks I"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "dd_p6",
+          "label": "Hail",
+          "passive_ids": [
+            44974
+          ],
+          "allocated": false
+        },
+        {
+          "id": "dd_p7",
+          "label": "Storm Swell",
+          "passive_ids": [
+            336
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        56651,
+        35234,
+        6789,
+        4313,
+        28992,
+        13783,
+        30695,
+        19808,
+        60505,
+        28050,
+        63888,
+        26068,
+        37389,
+        28061,
+        35878,
+        50884,
+        35901,
+        62464,
+        17854,
+        41096,
+        25700,
+        32155,
+        12611,
+        64213,
+        61246,
+        144,
+        26598,
+        32701,
+        43877,
+        47895,
+        56493,
+        21746,
+        46782,
+        53698,
+        20916,
+        14658,
+        12253,
+        52501,
+        60700,
+        44974,
+        32183,
+        4806,
+        336,
+        49996,
+        33463,
+        41877,
+        12078,
+        57462,
+        33713,
+        26107,
+        15438,
+        21280,
+        56325,
+        48585,
+        20831,
+        29843,
+        3987,
+        30,
+        39723,
+        5817
+      ],
+      "vendor_regex": "bow|quiver|cold|fire res|evasion",
+      "weapon_bases": [
+        "Snakewood Shortbow (Dex Base)",
+        "Sacral Quiver"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "Adds # to # Cold damage to Attacks",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Cold Damage (local)",
+            "# to Level of all Projectile Skills"
+          ],
+          "recommended_base": "Snakewood Shortbow (Dex Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "Adds # to # Cold damage to Attacks",
+            "#% increased Attack Speed"
+          ],
+          "recommended_base": "Sacral Quiver"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Viper Cap (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Serpentscale Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Hunting Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Projectile Skills"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Prismatic Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life"
+          ],
+          "recommended_base": "Rawhide Belt"
+        }
+      ],
+      "notes": "Azak Bog (+30 Spirit) brings Wind Dancer online; 2nd Trial unlocks Mirage Deadeye."
+    },
+    {
+      "id": "ice_shot_deadeye_b5",
+      "min_level": 46,
+      "max_level": 53,
+      "act_hint": "Act 4",
+      "skill_links": [
+        {
+          "primary_gem": "Ice Shot",
+          "support_gems": [
+            "Elemental Armament I",
+            "Cold Attunement",
+            "Gambleshot",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Snipe",
+          "support_gems": [
+            "Window of Opportunity I",
+            "Concentrated Area",
+            "Elemental Armament II"
+          ]
+        },
+        {
+          "primary_gem": "Ice-Tipped Arrows",
+          "support_gems": [
+            "Cold Attunement",
+            "Magnified Area I",
+            "Elemental Armament II"
+          ]
+        },
+        {
+          "primary_gem": "Freezing Mark",
+          "support_gems": [
+            "Charged Mark",
+            "Mark of Siphoning II"
+          ]
+        },
+        {
+          "primary_gem": "Barrage",
+          "support_gems": [
+            "Cooldown Recovery II"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Herald of Ice",
+        "Wind Dancer",
+        "Mirage Deadeye"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Herald of Ice",
+          "support_gems": [
+            "Cold Attunement",
+            "Magnified Area I"
+          ]
+        },
+        {
+          "name": "Wind Dancer",
+          "support_gems": [
+            "Pin",
+            "Pinned"
+          ]
+        },
+        {
+          "name": "Mirage Deadeye",
+          "support_gems": [
+            "Elemental Armament II",
+            "Cold Attunement",
+            "Rapid Attacks II"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "dd_p8",
+          "label": "Catalysis",
+          "passive_ids": [
+            31433
+          ],
+          "allocated": false
+        },
+        {
+          "id": "dd_p9",
+          "label": "Maiming Strike",
+          "passive_ids": [
+            41580
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        56651,
+        35234,
+        6789,
+        4313,
+        28992,
+        13783,
+        30695,
+        19808,
+        60505,
+        28050,
+        63888,
+        26068,
+        37389,
+        28061,
+        35878,
+        50884,
+        35901,
+        62464,
+        17854,
+        41096,
+        25700,
+        32155,
+        12611,
+        64213,
+        61246,
+        144,
+        26598,
+        32701,
+        43877,
+        47895,
+        56493,
+        21746,
+        46782,
+        53698,
+        20916,
+        14658,
+        12253,
+        52501,
+        60700,
+        44974,
+        32183,
+        4806,
+        336,
+        49996,
+        33463,
+        41877,
+        12078,
+        57462,
+        33713,
+        26107,
+        15438,
+        21280,
+        56325,
+        48585,
+        20831,
+        29843,
+        35987,
+        59653,
+        61106,
+        27500,
+        11825,
+        42794,
+        31433,
+        54984,
+        36576,
+        25055,
+        41580,
+        34015,
+        3987,
+        30,
+        39723,
+        5817,
+        61461,
+        42416
+      ],
+      "vendor_regex": "bow|quiver|cold|attack speed|evasion",
+      "weapon_bases": [
+        "Snakewood Shortbow (Dex Base)",
+        "Sacral Quiver"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "Adds # to # Cold damage to Attacks",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Cold Damage (local)",
+            "# to Level of all Projectile Skills"
+          ],
+          "recommended_base": "Snakewood Shortbow (Dex Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "Adds # to # Cold damage to Attacks",
+            "#% increased Attack Speed"
+          ],
+          "recommended_base": "Sacral Quiver"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Viper Cap (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Serpentscale Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Hunting Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Projectile Skills"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Prismatic Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life"
+          ],
+          "recommended_base": "Rawhide Belt"
+        }
+      ],
+      "notes": "Upgrade supports to Tier II (Rapid Attacks II, Elemental Armament II); 3rd Trial adds Projectile Proximity Specialisation."
+    },
+    {
+      "id": "ice_shot_deadeye_b6",
+      "min_level": 54,
+      "max_level": 60,
+      "act_hint": "Act 5",
       "skill_links": [
         {
           "primary_gem": "Ice Shot",
@@ -631,7 +1130,7 @@
       ],
       "passive_priority": [
         {
-          "id": "dd_p7",
+          "id": "dd_p10",
           "label": "Acceleration",
           "passive_ids": [
             43082
@@ -639,7 +1138,7 @@
           "allocated": false
         },
         {
-          "id": "dd_p8",
+          "id": "dd_p11",
           "label": "Marked for Sickness",
           "passive_ids": [
             63830
@@ -665,34 +1164,48 @@
         35878,
         50884,
         35901,
+        62464,
+        17854,
         41096,
         25700,
         32155,
         12611,
-        62464,
-        17854,
         64213,
         61246,
         144,
         26598,
         32701,
+        43877,
+        47895,
+        56493,
         21746,
         46782,
         53698,
         20916,
-        43877,
-        47895,
-        56493,
-        3987,
-        30,
         14658,
         12253,
-        32183,
-        4806,
-        336,
         52501,
         60700,
         44974,
+        32183,
+        4806,
+        336,
+        49996,
+        33463,
+        41877,
+        12078,
+        57462,
+        33713,
+        26107,
+        15438,
+        21280,
+        56325,
+        48585,
+        20831,
+        29843,
+        35987,
+        59653,
+        61106,
         27500,
         11825,
         42794,
@@ -701,8 +1214,6 @@
         36576,
         25055,
         41580,
-        39723,
-        5817,
         34015,
         24287,
         5305,
@@ -712,9 +1223,290 @@
         30657,
         59064,
         28258,
+        36976,
         13624,
         63830,
+        3987,
+        30,
+        39723,
+        5817,
+        61461,
+        42416
+      ],
+      "vendor_regex": "bow|quiver|cold|chaos res|life",
+      "weapon_bases": [
+        "Snakewood Shortbow (Dex Base)",
+        "Sacral Quiver"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "Adds # to # Cold damage to Attacks",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Cold Damage (local)",
+            "# to Level of all Projectile Skills"
+          ],
+          "recommended_base": "Snakewood Shortbow (Dex Base)"
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "Adds # to # Cold damage to Attacks",
+            "#% increased Attack Speed"
+          ],
+          "recommended_base": "Sacral Quiver"
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Viper Cap (Dex Base)"
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Serpentscale Coat (Dex Base)"
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Hunting Bracers (Dex Base)"
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)"
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Projectile Skills"
+          ],
+          "recommended_base": "Bloodstone Amulet"
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life"
+          ],
+          "recommended_base": "Prismatic Ring"
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life"
+          ],
+          "recommended_base": "Rawhide Belt"
+        }
+      ],
+      "notes": "Tornado Shot unlocks; claim Blighted Crypt (+40 Spirit) to run Projected Mirage alongside Wind Dancer and Herald of Ice."
+    },
+    {
+      "id": "ice_shot_deadeye_b7",
+      "min_level": 61,
+      "max_level": 65,
+      "act_hint": "Act 6",
+      "skill_links": [
+        {
+          "primary_gem": "Ice Shot",
+          "support_gems": [
+            "Elemental Armament I",
+            "Cold Attunement",
+            "Gambleshot",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "primary_gem": "Snipe",
+          "support_gems": [
+            "Window of Opportunity I",
+            "Concentrated Area",
+            "Elemental Armament II"
+          ]
+        },
+        {
+          "primary_gem": "Tornado Shot",
+          "support_gems": [
+            "Overabundance I"
+          ]
+        },
+        {
+          "primary_gem": "Ice-Tipped Arrows",
+          "support_gems": [
+            "Cold Attunement",
+            "Magnified Area I",
+            "Elemental Armament II"
+          ]
+        },
+        {
+          "primary_gem": "Freezing Mark",
+          "support_gems": [
+            "Charged Mark",
+            "Mark of Siphoning II"
+          ]
+        },
+        {
+          "primary_gem": "Barrage",
+          "support_gems": [
+            "Cooldown Recovery II"
+          ]
+        }
+      ],
+      "spirit_gems": [
+        "Herald of Ice",
+        "Wind Dancer",
+        "Projected Mirage",
+        "Mirage Deadeye"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Herald of Ice",
+          "support_gems": [
+            "Cold Attunement",
+            "Magnified Area I"
+          ]
+        },
+        {
+          "name": "Wind Dancer",
+          "support_gems": [
+            "Pin",
+            "Pinned"
+          ]
+        },
+        {
+          "name": "Projected Mirage",
+          "support_gems": [
+            "Elemental Armament II",
+            "Cold Attunement",
+            "Rapid Attacks II"
+          ]
+        },
+        {
+          "name": "Mirage Deadeye",
+          "support_gems": [
+            "Elemental Armament II",
+            "Cold Attunement",
+            "Rapid Attacks II"
+          ]
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "dd_p12",
+          "label": "Feathered Fletching",
+          "passive_ids": [
+            60764
+          ],
+          "allocated": false
+        },
+        {
+          "id": "dd_p13",
+          "label": "Coming Calamity",
+          "passive_ids": [
+            28044
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        56651,
+        35234,
+        6789,
+        4313,
+        28992,
+        13783,
+        30695,
+        19808,
+        60505,
+        28050,
+        63888,
+        26068,
+        37389,
+        28061,
+        35878,
+        50884,
+        35901,
+        62464,
+        17854,
+        41096,
+        25700,
+        32155,
+        12611,
+        64213,
+        61246,
+        144,
+        26598,
+        32701,
+        43877,
+        47895,
+        56493,
+        21746,
+        46782,
+        53698,
+        20916,
+        14658,
+        12253,
+        52501,
+        60700,
+        44974,
+        32183,
+        4806,
+        336,
+        49996,
+        33463,
+        41877,
+        12078,
+        57462,
+        33713,
+        26107,
+        15438,
+        21280,
+        56325,
+        48585,
+        20831,
+        29843,
+        35987,
+        59653,
+        61106,
+        27500,
+        11825,
+        42794,
+        31433,
+        54984,
+        36576,
+        25055,
+        41580,
+        34015,
+        24287,
+        5305,
+        3431,
+        43082,
+        24786,
+        30657,
+        59064,
+        28258,
         36976,
+        13624,
+        63830,
         48116,
         21112,
         328,
@@ -724,27 +1516,10 @@
         56847,
         28835,
         28044,
-        27705,
-        3543,
-        31825,
-        16142,
-        21280,
-        56325,
-        48585,
-        20831,
-        29843,
-        35987,
-        59653,
-        61106,
-        49996,
-        33463,
-        41877,
-        12078,
-        57462,
-        33713,
-        26107,
-        15438,
-        31683,
+        3987,
+        30,
+        39723,
+        5817,
         61461,
         42416
       ],
@@ -833,13 +1608,13 @@
           "recommended_base": "Rawhide Belt"
         }
       ],
-      "notes": "Full Campaign tree with Tornado Shot, Wind Dancer, Projected Mirage, and Mirage Deadeye."
+      "notes": "Final campaign setup (88 main + 6 asc); cap 75% elemental resists and claim Ziggurat (+4 WS Passives) before Mapping."
     },
     {
-      "id": "ice_shot_deadeye_b5",
+      "id": "ice_shot_deadeye_b8",
       "min_level": 66,
       "max_level": 89,
-      "act_hint": "Mapping (Early Maps)",
+      "act_hint": "Mapping · Early Maps",
       "skill_links": [
         {
           "primary_gem": "Ice Shot",
@@ -943,7 +1718,7 @@
       ],
       "passive_priority": [
         {
-          "id": "dd_p9",
+          "id": "dd_p14",
           "label": "Stand and Deliver",
           "passive_ids": [
             5802
@@ -951,7 +1726,7 @@
           "allocated": false
         },
         {
-          "id": "dd_p10",
+          "id": "dd_p15",
           "label": "The Wild Cat",
           "passive_ids": [
             22811
@@ -1199,10 +1974,10 @@
       "notes": "Transitions into Hyrri's Ire, Guardian Bow, and Volant Quiver."
     },
     {
-      "id": "ice_shot_deadeye_b6",
+      "id": "ice_shot_deadeye_b9",
       "min_level": 90,
       "max_level": 100,
-      "act_hint": "Endgame (Rakiata's)",
+      "act_hint": "Mapping · Rakiata's",
       "skill_links": [
         {
           "primary_gem": "Ice Shot",
@@ -1308,7 +2083,7 @@
       ],
       "passive_priority": [
         {
-          "id": "dd_p11",
+          "id": "dd_p16",
           "label": "Blur",
           "passive_ids": [
             35987
@@ -1316,7 +2091,7 @@
           "allocated": false
         },
         {
-          "id": "dd_p12",
+          "id": "dd_p17",
           "label": "Catlike Agility",
           "passive_ids": [
             20831

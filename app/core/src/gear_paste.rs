@@ -1,5 +1,5 @@
 //! Pure local PoE 2 `1.0` `Ctrl+C` / `Alt+Ctrl+C` item tooltip parser,
-//! deterministic 10-slot equipped-gear routing, and auto-staleness evaluation
+//! deterministic 17-slot equipped-gear routing, and auto-staleness evaluation
 //! (`Pillar 3`, 100% offline/local — zero memory reading, zero game automation,
 //! strictly UTF-8-safe parsing with zero raw byte-offset slicing).
 
@@ -14,25 +14,99 @@ use crate::trade_search::{normalize_stat_phrase, resolve_trade2_category, resolv
 /// (`64 KiB`) to guard against accidental multi-megabyte pastes (`F1`).
 pub const MAX_GEAR_PASTE_BYTES: usize = 64 * 1024;
 
-/// Concrete 10-slot equipped gear taxonomy supporting dual rings (`Ring1`/`Ring2`)
-/// and dual-wield/offhand weapons.
+/// Active PoE 2 Weapon Set (`[I]` or `[II]`) swapped atomically across Main Hand
+/// and Off Hand on the Paper Doll (`v0.3.2`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum WeaponSet {
+    #[default]
+    Set1,
+    Set2,
+}
+
+impl WeaponSet {
+    /// Roman numeral badge label matching the in-game PoE 2 inventory tabs.
+    pub fn label(self) -> &'static str {
+        match self {
+            WeaponSet::Set1 => "I",
+            WeaponSet::Set2 => "II",
+        }
+    }
+
+    /// Main Hand [`EquippedSlot`] belonging to this weapon set.
+    pub fn main_hand_slot(self) -> EquippedSlot {
+        match self {
+            WeaponSet::Set1 => EquippedSlot::Weapon,
+            WeaponSet::Set2 => EquippedSlot::Weapon2,
+        }
+    }
+
+    /// Off Hand [`EquippedSlot`] belonging to this weapon set.
+    pub fn off_hand_slot(self) -> EquippedSlot {
+        match self {
+            WeaponSet::Set1 => EquippedSlot::Offhand,
+            WeaponSet::Set2 => EquippedSlot::Offhand2,
+        }
+    }
+
+    /// Returns the other weapon set.
+    pub const fn opposite(self) -> Self {
+        match self {
+            WeaponSet::Set1 => WeaponSet::Set2,
+            WeaponSet::Set2 => WeaponSet::Set1,
+        }
+    }
+}
+
+/// Concrete equipped gear taxonomy covering all PoE 2 inventory slots:
+/// Weapon Set I (`Weapon`/`Offhand`), Weapon Set II (`Weapon2`/`Offhand2`),
+/// Armor & Jewelry (`Helmet`, `BodyArmour`, `Amulet`, `Ring1`/`Ring2`, `Gloves`,
+/// `Belt`, `Boots`), and Flasks & Charms (`LifeFlask`, `ManaFlask`, `Charm1`–`Charm3`).
+///
+/// Serde aliases guarantee 100% lossless backward compatibility with `v0.2.3`–`v0.3.1`
+/// `state.json` saves (`STATE_SCHEMA_VERSION = 1`), mapping legacy `MainHand`/`OffHand`
+/// to Weapon Set I and legacy single `Ring`/`LeftRing` to `Ring1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EquippedSlot {
+    #[serde(
+        alias = "MainHand",
+        alias = "MainHand1",
+        alias = "Weapon1",
+        alias = "WeaponSet1Main"
+    )]
     Weapon,
+    #[serde(
+        alias = "OffHand",
+        alias = "OffHand1",
+        alias = "Offhand1",
+        alias = "WeaponSet1Offhand"
+    )]
     Offhand,
+    #[serde(alias = "MainHand2", alias = "WeaponSet2Main")]
+    Weapon2,
+    #[serde(alias = "OffHand2", alias = "WeaponSet2Offhand")]
+    Offhand2,
     Helmet,
     BodyArmour,
     Gloves,
     Boots,
     Amulet,
+    #[serde(alias = "LeftRing", alias = "Ring")]
     Ring1,
+    #[serde(alias = "RightRing")]
     Ring2,
     Belt,
+    LifeFlask,
+    ManaFlask,
+    Charm1,
+    Charm2,
+    Charm3,
 }
 
 impl EquippedSlot {
-    /// Canonical 10-slot display and tie-break order.
-    pub const ALL: [EquippedSlot; 10] = [
+    /// Original 10 core armor/weapon/jewelry slots (Weapon Set I + Armor/Jewelry).
+    pub const CORE_GEAR_10: [EquippedSlot; 10] = [
         EquippedSlot::Weapon,
         EquippedSlot::Offhand,
         EquippedSlot::Helmet,
@@ -45,36 +119,166 @@ impl EquippedSlot {
         EquippedSlot::Belt,
     ];
 
-    /// Maps this equipped slot back to the 9-slot build guide [`GearSlot`].
-    pub fn to_gear_slot(self) -> GearSlot {
+    /// All 17 logical persisted equipped slots across Weapon Set I/II, Armor/Jewelry,
+    /// Life/Mana Flasks, and 3 Charms.
+    pub const ALL: [EquippedSlot; 17] = [
+        EquippedSlot::Weapon,
+        EquippedSlot::Offhand,
+        EquippedSlot::Weapon2,
+        EquippedSlot::Offhand2,
+        EquippedSlot::Helmet,
+        EquippedSlot::BodyArmour,
+        EquippedSlot::Gloves,
+        EquippedSlot::Boots,
+        EquippedSlot::Amulet,
+        EquippedSlot::Ring1,
+        EquippedSlot::Ring2,
+        EquippedSlot::Belt,
+        EquippedSlot::LifeFlask,
+        EquippedSlot::ManaFlask,
+        EquippedSlot::Charm1,
+        EquippedSlot::Charm2,
+        EquippedSlot::Charm3,
+    ];
+
+    /// All 3 Charm belt slots in left-to-right display order.
+    pub const CHARMS: [EquippedSlot; 3] = [
+        EquippedSlot::Charm1,
+        EquippedSlot::Charm2,
+        EquippedSlot::Charm3,
+    ];
+
+    /// Returns the 15 slots visibly active on the PoE 2 paper doll for `weapon_set`.
+    pub fn visible_for_weapon_set(weapon_set: WeaponSet) -> [EquippedSlot; 15] {
+        [
+            weapon_set.main_hand_slot(),
+            weapon_set.off_hand_slot(),
+            EquippedSlot::Helmet,
+            EquippedSlot::BodyArmour,
+            EquippedSlot::Gloves,
+            EquippedSlot::Boots,
+            EquippedSlot::Amulet,
+            EquippedSlot::Ring1,
+            EquippedSlot::Ring2,
+            EquippedSlot::Belt,
+            EquippedSlot::LifeFlask,
+            EquippedSlot::ManaFlask,
+            EquippedSlot::Charm1,
+            EquippedSlot::Charm2,
+            EquippedSlot::Charm3,
+        ]
+    }
+
+    /// Maps this equipped slot back to the 9-slot build guide [`GearSlot`],
+    /// returning `None` for Flasks and Charms.
+    pub fn to_gear_slot(self) -> Option<GearSlot> {
         match self {
-            EquippedSlot::Weapon => GearSlot::Weapon,
-            EquippedSlot::Offhand => GearSlot::Offhand,
-            EquippedSlot::Helmet => GearSlot::Helmet,
-            EquippedSlot::BodyArmour => GearSlot::BodyArmour,
-            EquippedSlot::Gloves => GearSlot::Gloves,
-            EquippedSlot::Boots => GearSlot::Boots,
-            EquippedSlot::Amulet => GearSlot::Amulet,
-            EquippedSlot::Ring1 | EquippedSlot::Ring2 => GearSlot::Rings,
-            EquippedSlot::Belt => GearSlot::Belt,
+            EquippedSlot::Weapon | EquippedSlot::Weapon2 => Some(GearSlot::Weapon),
+            EquippedSlot::Offhand | EquippedSlot::Offhand2 => Some(GearSlot::Offhand),
+            EquippedSlot::Helmet => Some(GearSlot::Helmet),
+            EquippedSlot::BodyArmour => Some(GearSlot::BodyArmour),
+            EquippedSlot::Gloves => Some(GearSlot::Gloves),
+            EquippedSlot::Boots => Some(GearSlot::Boots),
+            EquippedSlot::Amulet => Some(GearSlot::Amulet),
+            EquippedSlot::Ring1 | EquippedSlot::Ring2 => Some(GearSlot::Rings),
+            EquippedSlot::Belt => Some(GearSlot::Belt),
+            EquippedSlot::LifeFlask
+            | EquippedSlot::ManaFlask
+            | EquippedSlot::Charm1
+            | EquippedSlot::Charm2
+            | EquippedSlot::Charm3 => None,
         }
     }
 
-    /// Human-readable UI label.
+    /// Returns which [`WeaponSet`] owns this slot, if it is a weapon/offhand slot.
+    pub fn weapon_set(self) -> Option<WeaponSet> {
+        match self {
+            EquippedSlot::Weapon | EquippedSlot::Offhand => Some(WeaponSet::Set1),
+            EquippedSlot::Weapon2 | EquippedSlot::Offhand2 => Some(WeaponSet::Set2),
+            _ => None,
+        }
+    }
+
+    /// Returns `true` for Main Hand slots (`Weapon`, `Weapon2`).
+    pub fn is_main_hand(self) -> bool {
+        matches!(self, EquippedSlot::Weapon | EquippedSlot::Weapon2)
+    }
+
+    /// Returns `true` for Off Hand slots (`Offhand`, `Offhand2`).
+    pub fn is_off_hand(self) -> bool {
+        matches!(self, EquippedSlot::Offhand | EquippedSlot::Offhand2)
+    }
+
+    /// Returns `true` for `LifeFlask` or `ManaFlask`.
+    pub fn is_flask(self) -> bool {
+        matches!(self, EquippedSlot::LifeFlask | EquippedSlot::ManaFlask)
+    }
+
+    /// Returns `true` for `Charm1`, `Charm2`, or `Charm3`.
+    pub fn is_charm(self) -> bool {
+        matches!(
+            self,
+            EquippedSlot::Charm1 | EquippedSlot::Charm2 | EquippedSlot::Charm3
+        )
+    }
+
+    /// Returns `true` for any Flask or Charm slot.
+    pub fn is_flask_or_charm(self) -> bool {
+        self.is_flask() || self.is_charm()
+    }
+
+    /// Human-readable full UI label.
     pub fn display_name(self) -> &'static str {
         match self {
-            EquippedSlot::Weapon => "Weapon",
-            EquippedSlot::Offhand => "Offhand",
+            EquippedSlot::Weapon => "Main Hand (I)",
+            EquippedSlot::Offhand => "Off Hand (I)",
+            EquippedSlot::Weapon2 => "Main Hand (II)",
+            EquippedSlot::Offhand2 => "Off Hand (II)",
             EquippedSlot::Helmet => "Helmet",
             EquippedSlot::BodyArmour => "Body Armour",
             EquippedSlot::Gloves => "Gloves",
             EquippedSlot::Boots => "Boots",
             EquippedSlot::Amulet => "Amulet",
-            EquippedSlot::Ring1 => "Ring 1",
-            EquippedSlot::Ring2 => "Ring 2",
+            EquippedSlot::Ring1 => "Left Ring",
+            EquippedSlot::Ring2 => "Right Ring",
             EquippedSlot::Belt => "Belt",
+            EquippedSlot::LifeFlask => "Life Flask",
+            EquippedSlot::ManaFlask => "Mana Flask",
+            EquippedSlot::Charm1 => "Charm 1",
+            EquippedSlot::Charm2 => "Charm 2",
+            EquippedSlot::Charm3 => "Charm 3",
         }
     }
+
+    /// Concise slot label rendered inside compact paper-doll tiles.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            EquippedSlot::Weapon | EquippedSlot::Weapon2 => "Main Hand",
+            EquippedSlot::Offhand | EquippedSlot::Offhand2 => "Off Hand",
+            EquippedSlot::Helmet => "Helmet",
+            EquippedSlot::BodyArmour => "Body Armour",
+            EquippedSlot::Gloves => "Gloves",
+            EquippedSlot::Boots => "Boots",
+            EquippedSlot::Amulet => "Amulet",
+            EquippedSlot::Ring1 => "Left Ring",
+            EquippedSlot::Ring2 => "Right Ring",
+            EquippedSlot::Belt => "Belt",
+            EquippedSlot::LifeFlask => "Life Flask",
+            EquippedSlot::ManaFlask => "Mana Flask",
+            EquippedSlot::Charm1 => "Charm 1",
+            EquippedSlot::Charm2 => "Charm 2",
+            EquippedSlot::Charm3 => "Charm 3",
+        }
+    }
+}
+
+/// High-level item category parsed from a PoE 2 clipboard `Item Class:` line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardItemCategory {
+    Gear(GearSlot),
+    LifeFlask,
+    ManaFlask,
+    Charm,
 }
 
 /// PoE 2 item rarity parsed from `Rarity:`.
@@ -132,7 +336,8 @@ pub struct EquippedItem {
 /// Intermediate parsed item before slot routing into [`EquippedSlot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedClipboardItem {
-    pub gear_slot: GearSlot,
+    pub category: ClipboardItemCategory,
+    pub gear_slot: Option<GearSlot>,
     pub is_weapon_class: bool,
     pub item_class: String,
     pub rarity: ItemRarity,
@@ -148,6 +353,20 @@ pub struct ParsedClipboardItem {
 }
 
 impl ParsedClipboardItem {
+    /// Returns `true` when this parsed item may be equipped into `target`.
+    pub fn is_compatible_with_slot(&self, target: EquippedSlot) -> bool {
+        match self.category {
+            ClipboardItemCategory::LifeFlask => target == EquippedSlot::LifeFlask,
+            ClipboardItemCategory::ManaFlask => target == EquippedSlot::ManaFlask,
+            ClipboardItemCategory::Charm => target.is_charm(),
+            ClipboardItemCategory::Gear(GearSlot::Weapon) => {
+                target.is_main_hand() || target.is_off_hand()
+            }
+            ClipboardItemCategory::Gear(GearSlot::Offhand) => target.is_off_hand(),
+            ClipboardItemCategory::Gear(gs) => target.to_gear_slot() == Some(gs),
+        }
+    }
+
     /// Converts this parsed item into a persisted [`EquippedItem`] in `slot`.
     pub fn into_equipped(self, slot: EquippedSlot, pasted_at_ms: u64) -> EquippedItem {
         EquippedItem {
@@ -198,7 +417,7 @@ impl SlotUpgradeGrade {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquippedSlotEvaluation {
     pub slot: EquippedSlot,
-    pub gear_slot: GearSlot,
+    pub gear_slot: Option<GearSlot>,
     pub item: EquippedItem,
     pub grade: SlotUpgradeGrade,
     pub level_gap: i16,
@@ -251,7 +470,7 @@ fn is_separator_line(line: &str) -> bool {
 
 enum ItemClassKind {
     Equipment {
-        gear_slot: GearSlot,
+        category: ClipboardItemCategory,
         is_weapon_class: bool,
     },
     NonEquipment,
@@ -266,49 +485,59 @@ fn classify_item_class(item_class: &str) -> ItemClassKind {
         | "one hand maces" | "two hand maces" | "quarterstaves" | "quarterstaff" | "spears"
         | "spear" | "flails" | "flail" | "staves" | "staff" | "wands" | "wand" | "sceptres"
         | "sceptre" | "talismans" | "talisman" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Weapon,
+            category: ClipboardItemCategory::Gear(GearSlot::Weapon),
             is_weapon_class: true,
         },
         // Offhand armour classes
         "quivers" | "quiver" | "shields" | "shield" | "bucklers" | "buckler" | "foci" | "focus"
         | "focuses" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Offhand,
+            category: ClipboardItemCategory::Gear(GearSlot::Offhand),
             is_weapon_class: false,
         },
         // Armour & Accessories
         "helmets" | "helmet" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Helmet,
+            category: ClipboardItemCategory::Gear(GearSlot::Helmet),
             is_weapon_class: false,
         },
         "body armours" | "body armour" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::BodyArmour,
+            category: ClipboardItemCategory::Gear(GearSlot::BodyArmour),
             is_weapon_class: false,
         },
         "gloves" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Gloves,
+            category: ClipboardItemCategory::Gear(GearSlot::Gloves),
             is_weapon_class: false,
         },
         "boots" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Boots,
+            category: ClipboardItemCategory::Gear(GearSlot::Boots),
             is_weapon_class: false,
         },
         "amulets" | "amulet" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Amulet,
+            category: ClipboardItemCategory::Gear(GearSlot::Amulet),
             is_weapon_class: false,
         },
         "rings" | "ring" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Rings,
+            category: ClipboardItemCategory::Gear(GearSlot::Rings),
             is_weapon_class: false,
         },
         "belts" | "belt" => ItemClassKind::Equipment {
-            gear_slot: GearSlot::Belt,
+            category: ClipboardItemCategory::Gear(GearSlot::Belt),
+            is_weapon_class: false,
+        },
+        // PoE 2 Life Flasks, Mana Flasks & Charms (v0.3.2 True Paper Doll)
+        "life flasks" | "life flask" => ItemClassKind::Equipment {
+            category: ClipboardItemCategory::LifeFlask,
+            is_weapon_class: false,
+        },
+        "mana flasks" | "mana flask" => ItemClassKind::Equipment {
+            category: ClipboardItemCategory::ManaFlask,
+            is_weapon_class: false,
+        },
+        "charms" | "charm" => ItemClassKind::Equipment {
+            category: ClipboardItemCategory::Charm,
             is_weapon_class: false,
         },
         // Non-equipment items cleanly skipped
         "flasks"
-        | "life flasks"
-        | "mana flasks"
-        | "charms"
         | "jewels"
         | "gems"
         | "skill gems"
@@ -555,6 +784,11 @@ fn is_metadata_line(line: &str) -> bool {
         "charm slots:",
         "area level:",
         "waystone tier:",
+        "right click to drink",
+        "used automatically when",
+        "can only hold charges",
+        "consumes ",
+        "currently has ",
     ];
     META_PREFIXES.iter().any(|p| lower.starts_with(p))
 }
@@ -600,9 +834,16 @@ fn looks_like_stat_line(line: &str) -> bool {
         "poison",
         "ignite",
         "freeze",
+        "frozen",
         "shock",
+        "stun",
         "curse",
         "aura",
+        "recover",
+        "charge",
+        "duration",
+        "guard",
+        "used when",
     ];
     STAT_KEYWORDS.iter().any(|kw| lower.contains(kw))
 }
@@ -679,11 +920,11 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
         return;
     }
 
-    let (gear_slot, is_weapon_class) = match classify_item_class(&item_class) {
+    let (category, is_weapon_class) = match classify_item_class(&item_class) {
         ItemClassKind::Equipment {
-            gear_slot,
+            category,
             is_weapon_class,
-        } => (gear_slot, is_weapon_class),
+        } => (category, is_weapon_class),
         ItemClassKind::NonEquipment => {
             out.skipped_non_equipment.push(item_class);
             return;
@@ -693,6 +934,12 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
                 .push(format!("Unsupported item class '{item_class}'."));
             return;
         }
+    };
+    let gear_slot = match category {
+        ClipboardItemCategory::Gear(gs) => Some(gs),
+        ClipboardItemCategory::LifeFlask
+        | ClipboardItemCategory::ManaFlask
+        | ClipboardItemCategory::Charm => None,
     };
 
     let (item_name, base_type) = match (rarity, name_lines.len()) {
@@ -794,6 +1041,7 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
     };
 
     out.items.push(ParsedClipboardItem {
+        category,
         gear_slot,
         is_weapon_class,
         item_class,
@@ -866,18 +1114,18 @@ pub fn parse_poe2_clipboard_items(raw: &str) -> PasteParseResult {
     result
 }
 
-/// Resolves the target [`EquippedSlot`] for a parsed clipboard item according
-/// to the deterministic routing rules in `01-Spec.md`.
-pub fn resolve_target_slot(
+/// Resolves the target [`EquippedSlot`] for a parsed clipboard item within
+/// `active_weapon_set` and optional currently-selected paper-doll slot (`v0.3.2`).
+pub fn resolve_target_slot_in_set(
     parsed: &ParsedClipboardItem,
     explicit_target: Option<EquippedSlot>,
+    active_weapon_set: WeaponSet,
+    selected_slot: Option<EquippedSlot>,
     equipped: &BTreeMap<EquippedSlot, EquippedItem>,
     active_bracket: Option<&LevelBracket>,
 ) -> Result<EquippedSlot, String> {
     if let Some(target) = explicit_target {
-        let compatible = parsed.gear_slot == target.to_gear_slot()
-            || (parsed.is_weapon_class && target == EquippedSlot::Offhand);
-        if compatible {
+        if parsed.is_compatible_with_slot(target) {
             return Ok(target);
         }
         return Err(format!(
@@ -888,8 +1136,38 @@ pub fn resolve_target_slot(
         ));
     }
 
-    match parsed.gear_slot {
-        GearSlot::Rings => {
+    match parsed.category {
+        ClipboardItemCategory::LifeFlask => Ok(EquippedSlot::LifeFlask),
+        ClipboardItemCategory::ManaFlask => Ok(EquippedSlot::ManaFlask),
+        ClipboardItemCategory::Charm => {
+            if let Some(sel) = selected_slot.filter(|s| s.is_charm()) {
+                return Ok(sel);
+            }
+            for slot in EquippedSlot::CHARMS {
+                if !equipped.contains_key(&slot) {
+                    return Ok(slot);
+                }
+            }
+            if let Some(matching) = EquippedSlot::CHARMS.into_iter().find(|s| {
+                equipped.get(s).is_some_and(|existing| {
+                    existing.item_name.eq_ignore_ascii_case(&parsed.item_name)
+                        && existing.base_type.eq_ignore_ascii_case(&parsed.base_type)
+                })
+            }) {
+                return Ok(matching);
+            }
+            let oldest = EquippedSlot::CHARMS
+                .into_iter()
+                .min_by_key(|s| equipped.get(s).map(|i| i.pasted_at_ms).unwrap_or(0))
+                .unwrap_or(EquippedSlot::Charm1);
+            Ok(oldest)
+        }
+        ClipboardItemCategory::Gear(GearSlot::Rings) => {
+            if let Some(sel) =
+                selected_slot.filter(|s| matches!(s, EquippedSlot::Ring1 | EquippedSlot::Ring2))
+            {
+                return Ok(sel);
+            }
             if !equipped.contains_key(&EquippedSlot::Ring1) {
                 Ok(EquippedSlot::Ring1)
             } else if !equipped.contains_key(&EquippedSlot::Ring2) {
@@ -911,25 +1189,48 @@ pub fn resolve_target_slot(
                 }
             }
         }
-        GearSlot::Weapon => {
-            if !equipped.contains_key(&EquippedSlot::Weapon) {
-                Ok(EquippedSlot::Weapon)
-            } else if !equipped.contains_key(&EquippedSlot::Offhand)
+        ClipboardItemCategory::Gear(GearSlot::Weapon) => {
+            let main_slot = active_weapon_set.main_hand_slot();
+            let off_slot = active_weapon_set.off_hand_slot();
+            if selected_slot == Some(off_slot) {
+                return Ok(off_slot);
+            }
+            if !equipped.contains_key(&main_slot) {
+                Ok(main_slot)
+            } else if !equipped.contains_key(&off_slot)
                 && bracket_offhand_accepts_weapon(active_bracket)
             {
-                Ok(EquippedSlot::Offhand)
+                Ok(off_slot)
             } else {
-                Ok(EquippedSlot::Weapon)
+                Ok(main_slot)
             }
         }
-        GearSlot::Offhand => Ok(EquippedSlot::Offhand),
-        GearSlot::Helmet => Ok(EquippedSlot::Helmet),
-        GearSlot::BodyArmour => Ok(EquippedSlot::BodyArmour),
-        GearSlot::Gloves => Ok(EquippedSlot::Gloves),
-        GearSlot::Boots => Ok(EquippedSlot::Boots),
-        GearSlot::Amulet => Ok(EquippedSlot::Amulet),
-        GearSlot::Belt => Ok(EquippedSlot::Belt),
+        ClipboardItemCategory::Gear(GearSlot::Offhand) => Ok(active_weapon_set.off_hand_slot()),
+        ClipboardItemCategory::Gear(GearSlot::Helmet) => Ok(EquippedSlot::Helmet),
+        ClipboardItemCategory::Gear(GearSlot::BodyArmour) => Ok(EquippedSlot::BodyArmour),
+        ClipboardItemCategory::Gear(GearSlot::Gloves) => Ok(EquippedSlot::Gloves),
+        ClipboardItemCategory::Gear(GearSlot::Boots) => Ok(EquippedSlot::Boots),
+        ClipboardItemCategory::Gear(GearSlot::Amulet) => Ok(EquippedSlot::Amulet),
+        ClipboardItemCategory::Gear(GearSlot::Belt) => Ok(EquippedSlot::Belt),
     }
+}
+
+/// Resolves the target [`EquippedSlot`] for a parsed clipboard item in Weapon Set I
+/// according to the deterministic routing rules in `01-Spec.md`.
+pub fn resolve_target_slot(
+    parsed: &ParsedClipboardItem,
+    explicit_target: Option<EquippedSlot>,
+    equipped: &BTreeMap<EquippedSlot, EquippedItem>,
+    active_bracket: Option<&LevelBracket>,
+) -> Result<EquippedSlot, String> {
+    resolve_target_slot_in_set(
+        parsed,
+        explicit_target,
+        WeaponSet::Set1,
+        None,
+        equipped,
+        active_bracket,
+    )
 }
 
 fn bracket_offhand_accepts_weapon(bracket: Option<&LevelBracket>) -> bool {
@@ -1024,19 +1325,32 @@ fn parse_leading_signed_stat(line: &str) -> Option<(i32, bool, &str)> {
 }
 
 /// Deterministically sums live Resistances, Attributes, Max Life, Weapon DPS,
-/// Spirit, and Defences across all pasted equipped items (`v0.2.5 F2`).
+/// Spirit, and Defences across the active Weapon Set's equipped slots (`v0.3.2`).
 ///
+/// Weapon Set I and II never double-count each other, and temporary Flask/Charm
+/// effects are excluded from permanent passive resistance/attribute/life totals.
 /// Strictly UTF-8-safe (zero raw byte slicing, zero per-item regex compilation).
-pub fn aggregate_equipped_totals(
+pub fn aggregate_equipped_totals_for_weapon_set(
     equipped: &BTreeMap<EquippedSlot, EquippedItem>,
+    active_weapon_set: WeaponSet,
 ) -> EquippedGearTotals {
-    let mut totals = EquippedGearTotals {
-        equipped_count: equipped.len(),
-        ..Default::default()
-    };
+    let visible = EquippedSlot::visible_for_weapon_set(active_weapon_set);
+    let main_slot = active_weapon_set.main_hand_slot();
+    let off_slot = active_weapon_set.off_hand_slot();
+
+    let mut totals = EquippedGearTotals::default();
     let mut spirit_accum: i32 = 0;
 
-    for (&slot, item) in equipped {
+    for slot in visible {
+        let Some(item) = equipped.get(&slot) else {
+            continue;
+        };
+        totals.equipped_count += 1;
+
+        if slot.is_flask_or_charm() {
+            continue;
+        }
+
         totals.total_armour = totals
             .total_armour
             .saturating_add(item.defenses.armour.unwrap_or(0));
@@ -1051,8 +1365,8 @@ pub fn aggregate_equipped_totals(
             spirit_accum = spirit_accum.saturating_add(sp as i32);
         }
 
-        let include_weapon_dps = slot == EquippedSlot::Weapon
-            || (slot == EquippedSlot::Offhand && is_weapon_item_class(&item.item_class));
+        let include_weapon_dps =
+            slot == main_slot || (slot == off_slot && is_weapon_item_class(&item.item_class));
         if include_weapon_dps {
             totals.weapon_physical_dps = totals
                 .weapon_physical_dps
@@ -1159,6 +1473,14 @@ pub fn aggregate_equipped_totals(
 
     totals.total_spirit = spirit_accum.max(0) as u32;
     totals
+}
+
+/// Deterministically sums live Resistances, Attributes, Max Life, Weapon DPS,
+/// Spirit, and Defences across Weapon Set I's equipped items (`v0.2.5 F2`).
+pub fn aggregate_equipped_totals(
+    equipped: &BTreeMap<EquippedSlot, EquippedItem>,
+) -> EquippedGearTotals {
+    aggregate_equipped_totals_for_weapon_set(equipped, WeaponSet::Set1)
 }
 
 // ---------------------------------------------------------------------------
@@ -1286,9 +1608,11 @@ fn mod_matches_ranked_stat(ranked_stat: &str, item: &EquippedItem, mod_norms: &[
 }
 
 /// Evaluates every equipped item against the active bracket's ranked stat
-/// priorities and the player's current effective level.
-pub fn evaluate_equipped_gear(
+/// priorities and the player's current effective level, scoped to
+/// `active_weapon_set` for `equipped_count` and `top_upgrades`.
+pub fn evaluate_equipped_gear_for_weapon_set(
     equipped: &BTreeMap<EquippedSlot, EquippedItem>,
+    active_weapon_set: WeaponSet,
     bracket: &LevelBracket,
     status: &PlayerStatus,
 ) -> GearEvaluationSummary {
@@ -1297,6 +1621,7 @@ pub fn evaluate_equipped_gear(
     } else {
         bracket.min_level.max(1)
     };
+    let visible_slots = EquippedSlot::visible_for_weapon_set(active_weapon_set);
 
     let mut evaluations = Vec::with_capacity(equipped.len());
 
@@ -1305,10 +1630,8 @@ pub fn evaluate_equipped_gear(
             continue;
         };
         let gear_slot = slot.to_gear_slot();
-        let priority: Option<&GearSlotPriority> = bracket
-            .gear_priorities
-            .iter()
-            .find(|gp| gp.slot == gear_slot);
+        let priority: Option<&GearSlotPriority> =
+            gear_slot.and_then(|gs| bracket.gear_priorities.iter().find(|gp| gp.slot == gs));
 
         let mod_norms: Vec<String> = item
             .mods
@@ -1344,44 +1667,77 @@ pub fn evaluate_equipped_gear(
         };
         let level_gap = (effective_level as i16) - (item_ref_lvl as i16);
 
-        let is_stale = if is_matching_leveling_unique {
-            false
-        } else if effective_level <= 65 {
-            (slot == EquippedSlot::Weapon && level_gap >= 10)
-                || (slot != EquippedSlot::Weapon && level_gap >= 15)
-        } else {
-            item_ref_lvl < 55
-        };
-
-        let (grade, reason) = if is_matching_leveling_unique {
-            (
-                SlotUpgradeGrade::Strong,
-                "Recommended leveling unique".to_string(),
-            )
-        } else if item.is_unidentified {
-            (
-                SlotUpgradeGrade::UpgradePriority,
-                "Unidentified".to_string(),
-            )
-        } else if is_stale || (total_ranked_stats >= 2 && matched_count <= 1) {
-            let reason = if is_stale && effective_level <= 65 {
-                format!("Lv gap {level_gap} · {matched_count}/{total_ranked_stats} stats")
-            } else if is_stale {
-                format!("ilvl {item_ref_lvl} (<55) · {matched_count}/{total_ranked_stats} stats")
+        let (grade, reason) = if slot.is_charm() {
+            if item.is_unidentified {
+                (
+                    SlotUpgradeGrade::UpgradePriority,
+                    "Unidentified".to_string(),
+                )
+            } else if item.rarity == ItemRarity::Unique || item.mods.len() >= 2 {
+                (SlotUpgradeGrade::Strong, "Active utility charm".to_string())
             } else {
-                format!("Off-build · {matched_count}/{total_ranked_stats} stats")
-            };
-            (SlotUpgradeGrade::UpgradePriority, reason)
-        } else if matched_count >= 3 || (total_ranked_stats == 2 && matched_count == 2) {
-            (
-                SlotUpgradeGrade::Strong,
-                format!("{matched_count}/{total_ranked_stats} priority stats"),
-            )
+                (SlotUpgradeGrade::Ok, "Equipped charm".to_string())
+            }
+        } else if slot.is_flask() {
+            let has_level_data = item.requires_level.is_some() || item.item_level.is_some();
+            let flask_stale = has_level_data && effective_level <= 65 && level_gap >= 15;
+            if item.is_unidentified {
+                (
+                    SlotUpgradeGrade::UpgradePriority,
+                    "Unidentified".to_string(),
+                )
+            } else if flask_stale {
+                (
+                    SlotUpgradeGrade::UpgradePriority,
+                    format!("Lv gap {level_gap} · upgrade flask tier"),
+                )
+            } else if item.rarity == ItemRarity::Unique || item.mods.len() >= 2 {
+                (SlotUpgradeGrade::Strong, "On-tier rolled flask".to_string())
+            } else {
+                (SlotUpgradeGrade::Ok, "On-tier flask".to_string())
+            }
         } else {
-            (
-                SlotUpgradeGrade::Ok,
-                format!("{matched_count}/{total_ranked_stats} priority stats"),
-            )
+            let is_stale = if is_matching_leveling_unique {
+                false
+            } else if effective_level <= 65 {
+                (slot.is_main_hand() && level_gap >= 10)
+                    || (!slot.is_main_hand() && level_gap >= 15)
+            } else {
+                item_ref_lvl < 55
+            };
+
+            if is_matching_leveling_unique {
+                (
+                    SlotUpgradeGrade::Strong,
+                    "Recommended leveling unique".to_string(),
+                )
+            } else if item.is_unidentified {
+                (
+                    SlotUpgradeGrade::UpgradePriority,
+                    "Unidentified".to_string(),
+                )
+            } else if is_stale || (total_ranked_stats >= 2 && matched_count <= 1) {
+                let reason = if is_stale && effective_level <= 65 {
+                    format!("Lv gap {level_gap} · {matched_count}/{total_ranked_stats} stats")
+                } else if is_stale {
+                    format!(
+                        "ilvl {item_ref_lvl} (<55) · {matched_count}/{total_ranked_stats} stats"
+                    )
+                } else {
+                    format!("Off-build · {matched_count}/{total_ranked_stats} stats")
+                };
+                (SlotUpgradeGrade::UpgradePriority, reason)
+            } else if matched_count >= 3 || (total_ranked_stats == 2 && matched_count == 2) {
+                (
+                    SlotUpgradeGrade::Strong,
+                    format!("{matched_count}/{total_ranked_stats} priority stats"),
+                )
+            } else {
+                (
+                    SlotUpgradeGrade::Ok,
+                    format!("{matched_count}/{total_ranked_stats} priority stats"),
+                )
+            }
         };
 
         evaluations.push(EquippedSlotEvaluation {
@@ -1399,13 +1755,13 @@ pub fn evaluate_equipped_gear(
 
     let mut top_upgrades: Vec<EquippedSlotEvaluation> = evaluations
         .iter()
-        .filter(|e| e.grade == SlotUpgradeGrade::UpgradePriority)
+        .filter(|e| e.grade == SlotUpgradeGrade::UpgradePriority && visible_slots.contains(&e.slot))
         .cloned()
         .collect();
 
     top_upgrades.sort_by(|a, b| {
-        let a_is_wpn = u8::from(a.slot != EquippedSlot::Weapon);
-        let b_is_wpn = u8::from(b.slot != EquippedSlot::Weapon);
+        let a_is_wpn = u8::from(!a.slot.is_main_hand());
+        let b_is_wpn = u8::from(!b.slot.is_main_hand());
         a_is_wpn
             .cmp(&b_is_wpn)
             .then_with(|| b.level_gap.cmp(&a.level_gap))
@@ -1413,7 +1769,10 @@ pub fn evaluate_equipped_gear(
             .then_with(|| a.slot.cmp(&b.slot))
     });
 
-    let equipped_count = evaluations.len();
+    let equipped_count = evaluations
+        .iter()
+        .filter(|e| visible_slots.contains(&e.slot))
+        .count();
     let upgrade_priority_count = top_upgrades.len();
 
     GearEvaluationSummary {
@@ -1423,4 +1782,14 @@ pub fn evaluate_equipped_gear(
         upgrade_priority_count,
         evaluated_at_level: effective_level,
     }
+}
+
+/// Evaluates every equipped item against the active bracket's ranked stat
+/// priorities and the player's current effective level (defaulting to Weapon Set I).
+pub fn evaluate_equipped_gear(
+    equipped: &BTreeMap<EquippedSlot, EquippedItem>,
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+) -> GearEvaluationSummary {
+    evaluate_equipped_gear_for_weapon_set(equipped, WeaponSet::Set1, bracket, status)
 }

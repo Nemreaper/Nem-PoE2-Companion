@@ -80,13 +80,13 @@ fn v026_exact_gapless_act_boundaries_and_dj_huntress_b5_act_hint() {
         .iter()
         .find(|b| b.id == "minion_army_spirit_walker_b5")
         .expect("minion_army_spirit_walker_b5");
-    assert_eq!((b5.min_level, b5.max_level), (40, 59));
+    assert_eq!((b5.min_level, b5.max_level), (46, 53));
     assert!(
-        b5.act_hint.contains("Acts 3-5"),
-        "minion_army_spirit_walker_b5 (Lv 40-59) act_hint must contain 'Acts 3-5', got {:?}",
+        b5.act_hint.contains("Act 4"),
+        "minion_army_spirit_walker_b5 (Lv 46-53) act_hint must contain 'Act 4', got {:?}",
         b5.act_hint
     );
-    assert_eq!(infer_act_from_bracket(b5), 3);
+    assert_eq!(infer_act_from_bracket(b5), 4);
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn v026_all_21_bundled_brackets_connected_branch_first_ordered_and_zero_orphaned
             }
         }
     }
-    assert_eq!(total_brackets, 21);
+    assert_eq!(total_brackets, 28);
 }
 
 #[test]
@@ -186,26 +186,32 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
     assert_eq!(deadeye_split[0].0.len(), 6);
     assert_eq!(deadeye_split[0].1.len(), 0);
 
-    assert!(deadeye_split[1].0.len() <= 19, "Deadeye Lv 6-14 main <= 19");
-    assert_eq!(deadeye_split[1].0.len(), 17);
+    assert!(deadeye_split[1].0.len() <= 18, "Deadeye Lv 6-15 main <= 18");
+    assert_eq!(deadeye_split[1].0.len(), 18);
     assert_eq!(deadeye_split[1].1.len(), 0);
 
     assert!(
         deadeye_split[2].0.len() <= 39,
-        "Deadeye Lv 15-30 main <= 39"
+        "Deadeye Lv 16-32 main <= 39"
     );
-    assert_eq!(deadeye_split[2].0.len(), 37);
+    assert_eq!(deadeye_split[2].0.len(), 39);
     assert_eq!(deadeye_split[2].1.len(), 2);
-    assert_eq!(deadeye.brackets[2].passive_node_ids.len(), 39);
+    assert_eq!(deadeye.brackets[2].passive_node_ids.len(), 41);
 
-    // Final campaign & endgame brackets preserved 100% untouched.
-    assert_eq!(deadeye_split[3].0.len(), 93);
-    assert_eq!(deadeye_split[3].1.len(), 6);
-    assert_eq!(deadeye.brackets[4].passive_node_ids.len(), 131);
-    assert_eq!(deadeye.brackets[5].passive_node_ids.len(), 131);
+    // Individual Acts 3..6 and Mapping brackets preserved cleanly.
+    assert_eq!(deadeye_split[3].0.len(), 56);
+    assert_eq!(deadeye_split[3].1.len(), 4);
+    assert_eq!(deadeye_split[4].0.len(), 68);
+    assert_eq!(deadeye_split[4].1.len(), 6);
+    assert_eq!(deadeye_split[5].0.len(), 79);
+    assert_eq!(deadeye_split[5].1.len(), 6);
+    assert_eq!(deadeye_split[6].0.len(), 88);
+    assert_eq!(deadeye_split[6].1.len(), 6);
+    assert_eq!(deadeye.brackets[7].passive_node_ids.len(), 131);
+    assert_eq!(deadeye.brackets[8].passive_node_ids.len(), 131);
 
-    // Zero prefix breaks across Deadeye campaign brackets b1 -> b2 -> b3 -> b4.
-    for w in deadeye_split[..4].windows(2) {
+    // Zero prefix breaks across Deadeye campaign brackets b1 -> b7.
+    for w in deadeye_split[..7].windows(2) {
         assert_eq!(
             w[0].0.as_slice(),
             &w[1].0[..w[0].0.len()],
@@ -218,11 +224,11 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
         );
     }
 
-    // 2. Audit ALL campaign brackets (max_level <= 65, excluding final Lv 31-65 full campaign tree)
-    //    across all 3 bundled presets against realistic main-tree & ascendancy budgets.
+    // 2. Audit ALL campaign brackets (max_level <= 65) across all 3 bundled presets
+    //    against the locked realistic main-tree & ascendancy budgets.
     for pack in bundled_build_packs() {
         for b in &pack.brackets {
-            if b.max_level >= 65 {
+            if b.max_level > 65 {
                 continue;
             }
             let (main, asc) = split_main_and_asc(graph, &b.passive_node_ids);
@@ -249,7 +255,7 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
         }
     }
 
-    // Check Assassin campaign prefix monotonicity (b1 -> b2 -> b3 -> b4) and Huntress (b1->b2, b3->b4->b5).
+    // Check Assassin campaign prefix monotonicity (b1..b6) and Spirit Walker (b1->b2, b3..b8).
     let assassin =
         bundled_build_pack_by_id("eclipse_blade_assassin").expect("eclipse_blade_assassin");
     let assassin_split: Vec<(Vec<u32>, Vec<u32>)> = assassin
@@ -257,7 +263,7 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
         .iter()
         .map(|b| split_main_and_asc(graph, &b.passive_node_ids))
         .collect();
-    for w in assassin_split[..4].windows(2) {
+    for w in assassin_split[..6].windows(2) {
         assert_eq!(w[0].0.as_slice(), &w[1].0[..w[0].0.len()]);
     }
 
@@ -272,13 +278,13 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
         huntress_split[0].0.as_slice(),
         &huntress_split[1].0[..huntress_split[0].0.len()]
     );
-    for w in huntress_split[2..5].windows(2) {
+    for w in huntress_split[2..8].windows(2) {
         assert_eq!(w[0].0.as_slice(), &w[1].0[..w[0].0.len()]);
     }
 
-    // 3. Universal [1, 100] GGG .build importer slicing enforces realistic campaign budgets
-    //    and keeps Ascendancy separate from main-tree points.
-    let passives_json: Vec<String> = deadeye.brackets[3]
+    // 3. Universal [1, 100] GGG .build importer slicing splits multi-Act [31, 65] into
+    //    individual Acts 3..6 with exact locked campaign budgets and separate Ascendancy.
+    let passives_json: Vec<String> = deadeye.brackets[6]
         .passive_node_ids
         .iter()
         .map(|id| format!(r#"{{"id":"{id}","level_interval":[1,100]}}"#))
@@ -298,15 +304,19 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
         passives_json.join(",")
     );
     let imported = import_build(BuildImportInput::GggBuildJson(&doc)).expect("import deadeye");
-    assert_eq!(imported.brackets.len(), 4);
-    let (m0, a0) = split_main_and_asc(graph, &imported.brackets[0].passive_node_ids);
-    let (m1, a1) = split_main_and_asc(graph, &imported.brackets[1].passive_node_ids);
-    let (m2, a2) = split_main_and_asc(graph, &imported.brackets[2].passive_node_ids);
-    let (m3, a3) = split_main_and_asc(graph, &imported.brackets[3].passive_node_ids);
-    assert_eq!((m0.len(), a0.len()), (6, 0));
-    assert_eq!((m1.len(), a1.len()), (17, 0));
-    assert_eq!((m2.len(), a2.len()), (37, 2));
-    assert_eq!((m3.len(), a3.len()), (93, 6));
+    assert_eq!(imported.brackets.len(), 7);
+    let imp_counts: Vec<(usize, usize)> = imported
+        .brackets
+        .iter()
+        .map(|b| {
+            let (m, a) = split_main_and_asc(graph, &b.passive_node_ids);
+            (m.len(), a.len())
+        })
+        .collect();
+    assert_eq!(
+        imp_counts,
+        vec![(6, 0), (17, 0), (37, 2), (56, 4), (68, 6), (79, 6), (88, 6)]
+    );
     for (idx, b) in imported.brackets.iter().enumerate() {
         graph
             .validate_connected_path("Ranger", Some("Deadeye"), &b.passive_node_ids)
@@ -390,8 +400,8 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
     assert_eq!(dd.brackets[0].passive_node_ids.len(), 6);
-    assert_eq!(dd.brackets[1].passive_node_ids.len(), 17);
-    assert_eq!(dd.brackets[2].passive_node_ids.len(), 39);
+    assert_eq!(dd.brackets[1].passive_node_ids.len(), 18);
+    assert_eq!(dd.brackets[2].passive_node_ids.len(), 41);
     assert_eq!(dd.brackets[2].vendor_regex, "dualstring|cold|proj");
     assert_eq!(dd.brackets[2].notes, "My custom Lv 15-30 Deadeye note.");
 
@@ -402,15 +412,12 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
         .unwrap();
     assert_eq!(
         sw.brackets[1].notes,
-        "Full Campaign Crossbow tree (28 nodes) right before Lv 22 minion swap."
+        "Full Campaign Crossbow tree (28 nodes) right before the Lv 22 Minions swap."
     );
     assert_eq!(sw.brackets[2].notes, "Partner custom minion swap note.");
-    assert_eq!(sw.brackets[4].act_hint, "Minions · Acts 3-5");
-    assert_eq!(sw.brackets[4].passive_node_ids.len(), 84);
-    assert_eq!(
-        sw.brackets[4].notes,
-        "Combines [40,49] and [50,100] setups; full 84-node Campaign Minions tree."
-    );
+    assert_eq!(sw.brackets[4].act_hint, "Minions · Act 4");
+    assert_eq!(sw.brackets[4].passive_node_ids.len(), 74);
+    assert!(sw.brackets[4].notes.contains("The Mórrigan's Balance"));
 
     assert!(upgraded.is_build_bonus_claimed("ice_shot_deadeye", "b1"));
     assert!(upgraded.is_build_bonus_claimed("ice_shot_deadeye", "b4"));

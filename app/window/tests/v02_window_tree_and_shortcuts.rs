@@ -592,30 +592,30 @@ fn f7_selected_bracket_idx_clamps_across_bracket_counts_and_renders_live_21_brac
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
 
-    // Start on Spirit Walker's 8-bracket build at its last bracket (index 7).
+    // Start on Spirit Walker's 10-bracket build at its last bracket (index 9).
     app.select_build_and_sync("minion_army_spirit_walker".to_string());
-    app.select_bracket_and_sync_step(7);
-    assert_eq!(app.selected_bracket_idx, 7);
-    assert_eq!(app.selected_tree_step_idx, 7);
+    app.select_bracket_and_sync_step(9);
+    assert_eq!(app.selected_bracket_idx, 9);
+    assert_eq!(app.selected_tree_step_idx, 9);
 
-    // Simulate out-of-bounds persisted index on Deadeye (6 brackets, max index 5).
+    // Simulate out-of-bounds persisted index on Deadeye (9 brackets, max index 8).
     app.select_build_and_sync("ice_shot_deadeye".to_string());
     app.selected_bracket_idx = 99;
     app.selected_tree_step_idx = 99;
     app.clamp_selected_indices();
-    assert_eq!(app.selected_bracket_idx, 5);
-    assert_eq!(app.selected_tree_step_idx, 5);
+    assert_eq!(app.selected_bracket_idx, 8);
+    assert_eq!(app.selected_tree_step_idx, 8);
 
-    // Verify rendering Deadeye Act 2 (index 1, 6 brackets) and Spirit Walker Mid CI (index 6, 8 brackets with
+    // Verify rendering Deadeye Act 1 (index 1, 9 brackets) and Spirit Walker Mid CI (index 8, 10 brackets with
     // duplicate Tame Beast structured support badges) succeeds cleanly at 1280x820 and 960x600.
     for (build_id, bracket_idx, size) in [
         ("ice_shot_deadeye", 1usize, Vec2::new(1280.0, 820.0)),
         (
             "minion_army_spirit_walker",
-            6usize,
+            8usize,
             Vec2::new(1280.0, 820.0),
         ),
-        ("minion_army_spirit_walker", 6usize, Vec2::new(960.0, 600.0)),
+        ("minion_army_spirit_walker", 8usize, Vec2::new(960.0, 600.0)),
     ] {
         app.select_build_and_sync(build_id.to_string());
         app.select_bracket_and_sync_step(bracket_idx);
@@ -771,7 +771,7 @@ fn f2_all_21_bundled_brackets_render_within_1280x820_with_zero_overflow_or_colum
         }
     }
 
-    assert_eq!(total_brackets_checked, 21);
+    assert_eq!(total_brackets_checked, 28);
     assert!(global_max_right <= 1280.0 + 0.5);
     assert!(global_blue_max_right <= left_col_limit);
     app.release_background_workers();
@@ -782,33 +782,40 @@ fn f7_tab1_renders_structured_active_and_spirit_support_badges_and_aligns_act_hi
     use nem_poe2_core::bundled_build_pack_by_id;
     use nem_poe2_window::tabs::infer_act_from_bracket;
 
-    // 1. F6 / F7 / v0.2.5 F5: infer_act_from_bracket aligns with calibrated act_hint across all bundled brackets.
+    // 1. F6 / F7 / v0.3.1: infer_act_from_bracket aligns with individual single-Act hints across all bundled brackets.
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[0]), 1); // Campaign · Act 1 (Lv 1-5)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[1]), 1); // Campaign · Act 1 (Lv 6-14)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[2]), 2); // Campaign · Act 2 (Lv 15-30)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[3]), 3); // Campaign · Acts 3-6 (Lv 31-65)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[4]), 6); // Mapping (Early Maps)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[0]), 1); // Act 1 · Start (Lv 1-5)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[1]), 1); // Act 1 (Lv 6-15)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[2]), 2); // Act 2 (Lv 16-32)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[3]), 3); // Act 3 (Lv 33-45)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[4]), 4); // Act 4 (Lv 46-53)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[5]), 5); // Act 5 (Lv 54-60)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[6]), 6); // Act 6 (Lv 61-65)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[7]), 6); // Mapping · Early Maps
 
     let assassin = bundled_build_pack_by_id("eclipse_blade_assassin").unwrap();
-    assert_eq!(infer_act_from_bracket(&assassin.brackets[0]), 1); // Early Game · Act 1
-    assert_eq!(infer_act_from_bracket(&assassin.brackets[1]), 2); // Early Game · Act 2
-    assert_eq!(infer_act_from_bracket(&assassin.brackets[2]), 3); // Early Game · Acts 3-4
-    assert_eq!(infer_act_from_bracket(&assassin.brackets[3]), 5); // Early Game · Acts 5-6
+    assert_eq!(infer_act_from_bracket(&assassin.brackets[0]), 1); // Act 1
+    assert_eq!(infer_act_from_bracket(&assassin.brackets[1]), 2); // Act 2
+    assert_eq!(infer_act_from_bracket(&assassin.brackets[2]), 3); // Act 3
+    assert_eq!(infer_act_from_bracket(&assassin.brackets[3]), 4); // Act 4
+    assert_eq!(infer_act_from_bracket(&assassin.brackets[4]), 5); // Act 5
+    assert_eq!(infer_act_from_bracket(&assassin.brackets[5]), 6); // Act 6
 
     let huntress = bundled_build_pack_by_id("minion_army_spirit_walker").unwrap();
     assert_eq!(infer_act_from_bracket(&huntress.brackets[0]), 1); // Crossbow · Act 1
     assert_eq!(infer_act_from_bracket(&huntress.brackets[1]), 2); // Crossbow · Act 2
-    assert_eq!(infer_act_from_bracket(&huntress.brackets[2]), 2); // Minions · Lv 22 Swap (fallback)
+    assert_eq!(infer_act_from_bracket(&huntress.brackets[2]), 2); // Minions · Act 2 (Swap)
     assert_eq!(infer_act_from_bracket(&huntress.brackets[3]), 3); // Minions · Act 3
-    assert_eq!(infer_act_from_bracket(&huntress.brackets[4]), 3); // Minions · Acts 3-5
+    assert_eq!(infer_act_from_bracket(&huntress.brackets[4]), 4); // Minions · Act 4
+    assert_eq!(infer_act_from_bracket(&huntress.brackets[5]), 5); // Minions · Act 5
+    assert_eq!(infer_act_from_bracket(&huntress.brackets[6]), 6); // Minions · Act 6
 
     // 2. F7: Headless Tab 1 render verifies structured active + Spirit support badges paint cleanly.
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
 
     app.select_build_and_sync("minion_army_spirit_walker".to_string());
-    app.select_bracket_and_sync_step(6); // Mid CI (has active + Spirit supports + 2x Tame Beast)
+    app.select_bracket_and_sync_step(8); // Mid CI (has active + Spirit supports + 2x Tame Beast)
     app.active_tab = AppTab::LevelingGuide;
 
     // Tall screen rect so the full ScrollArea renders without clipping Spirit gems below fold.
