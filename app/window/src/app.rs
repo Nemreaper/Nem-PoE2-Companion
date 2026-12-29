@@ -10,17 +10,22 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use nem_poe2_core::{
     AppPaths, BuildImportInput, CompanionSession, DeployedFilterInfo, DiscoveredBuildFile,
-    EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority, MAX_GGG_BUILD_BYTES,
-    NeverSinkDeployReceipt, NeverSinkStrictness, RegexMatchMode, SessionEffect, SessionEvent,
-    SlotRegexSelection, Trade2SearchPlan, Trade2Settings, TreeHitIndex, WeaponSet,
-    build_slot_regex, build_trade2_equipped_slot_search, build_trade2_slot_search,
+    EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority, LevelBracket, MAX_GGG_BUILD_BYTES,
+    NeverSinkDeployReceipt, NeverSinkStrictness, RegexMatchMode, ResistanceKind, SessionEffect,
+    SessionEvent, SlotRegexSelection, Trade2AttrCaps, Trade2SearchPlan, Trade2Settings,
+    Trade2Status, TreeHitIndex, WeaponSet, build_slot_regex,
+    build_trade2_equipped_slot_search_with_options, build_trade2_slot_search_with_options,
     build_trade2_unique_search, canonicalize_legacy_build_id, detect_default_client_log_path,
-    export_ggg_build, import_build, load_session_with_migration_flag, parse_poe2_clipboard_items,
+    export_build_loadout_json, export_ggg_build, import_build, load_embedded_tree,
+    load_session_with_migration_flag, parse_maxroll_poe2_url, parse_poe2_clipboard_items,
     sanitize_display_name, save_session_atomic, scan_build_planner_dir, warm_embedded_tree_async,
     write_ggg_build_export,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::batch_paste::{
+    BatchPasteController, BatchPastePollResult, resolve_batch_paste_ring_target,
+};
 use crate::paper_doll_icons::PaperDollIconCache;
 use crate::self_update::{
     RealExtractor, RealFileOps, RealLauncher, RetryPolicy, SelfUpdateConfig, SelfUpdateError,
@@ -159,7 +164,34 @@ fn parse_size_arg(raw: &str) -> Option<[f32; 2]> {
 pub enum ImportModalTab {
     GggBuild,
     Pob2,
+    MaxrollUrl,
     EditBracket,
+}
+
+/// Active lightweight dialog opened from the top-bar `⋯` Loadout Actions Menu (`v0.5.0`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadoutActionModal {
+    Rename {
+        build_id: String,
+        input: String,
+    },
+    NewBlank {
+        name: String,
+        class_name: String,
+        ascendancy: String,
+    },
+    BindCharacter {
+        build_id: String,
+        input: String,
+    },
+    ImportJson {
+        text: String,
+        error: Option<String>,
+    },
+    ConfirmDelete {
+        build_id: String,
+        build_name: String,
+    },
 }
 
 /// Active build-switch suggestion banner populated by `SessionEffect::SuggestBuildSwitch`.
@@ -270,6 +302,8 @@ pub struct CompanionApp {
     pub tree_selected_node: Option<usize>,
     pub tree_context_menu_node: Option<usize>,
     pub tree_sync_count_input: String,
+    pub tree_attr_hud_expanded: bool,
+    pub tree_notables_hud_open: bool,
     pub cached_hit_index: Option<TreeHitIndex>,
     pub discovered_build_files: Vec<DiscoveredBuildFile>,
     pub cli_forced_size: Option<[f32; 2]>,
@@ -289,6 +323,8 @@ pub struct CompanionApp {
     pub import_modal_tab: ImportModalTab,
     pub import_ggg_input: String,
     pub import_pob2_input: String,
+    pub import_maxroll_url_input: String,
+    pub maxroll_importing: bool,
     pub import_modal_feedback: Option<(String, bool)>,
     pub edit_regex_buf: String,
     pub edit_notes_buf: String,
@@ -305,6 +341,7 @@ pub struct CompanionApp {
     pub trade2_url_copied_until: Option<f64>,
     pub settings_trade_league_input: String,
     pub settings_trade_max_buyout_input: String,
+    pub settings_trade_max_fee_input: String,
 
     pub settings_client_log_input: String,
     pub settings_poe2_dir_input: String,
@@ -313,10 +350,25 @@ pub struct CompanionApp {
     pub settings_focus_client_log_once: bool,
     pub settings_focus_poe2_dir_once: bool,
 
-    // Ephemeral inline Build Manager UI state (inside C8 Settings popover).
+    // Ephemeral inline Build Manager UI state (v0.5.0 Top-Bar Loadout Actions + Left Rail).
     pub renaming_build_id: Option<String>,
     pub rename_build_input: String,
     pub confirm_delete_build_id: Option<String>,
+    pub left_rail_collapsed: bool,
+    pub loadout_action_modal: Option<LoadoutActionModal>,
+    pub offset_popover_open: bool,
+    pub edit_stage_drawer_open: bool,
+    pub edit_stage_draft: Option<LevelBracket>,
+    pub edit_stage_split_level_input: String,
+    pub edit_stage_selected_slot: GearSlot,
+    pub tab1_slot_filter: Option<GearSlot>,
+    pub pending_tree_focus_node: Option<usize>,
+
+    // Ticket 06: Batch Paste controller + opt-in PoB2 reference gear loading UI state.
+    pub batch_paste: BatchPasteController,
+    pub import_pob2_load_gear: bool,
+    pub pob2_gear_confirm_open: bool,
+    pub pob2_gear_clear_others: bool,
 
     pub toast: Option<Toast>,
     pub current_ui_time: f64,
@@ -429,6 +481,12 @@ impl CompanionApp {
             .filter(|&v| v > 0)
             .map(|v| v.to_string())
             .unwrap_or_default();
+        let settings_trade_max_fee_input = session
+            .trade2_settings
+            .max_gold_fee
+            .filter(|&v| v > 0)
+            .map(|v| v.to_string())
+            .unwrap_or_default();
         let last_log_summary = match (&paths.client_log_path, &session.local_status.friendly_zone) {
             (Some(_), Some(zone)) => format!(
                 "Seeded from Client.txt -> {} (Lv {})",
@@ -462,6 +520,8 @@ impl CompanionApp {
             tree_selected_node: None,
             tree_context_menu_node: None,
             tree_sync_count_input: String::new(),
+            tree_attr_hud_expanded: true,
+            tree_notables_hud_open: false,
             cached_hit_index: None,
             discovered_build_files: Vec::new(),
             cli_forced_size: None,
@@ -477,6 +537,8 @@ impl CompanionApp {
             import_modal_tab: ImportModalTab::GggBuild,
             import_ggg_input: String::new(),
             import_pob2_input: String::new(),
+            import_maxroll_url_input: String::new(),
+            maxroll_importing: false,
             import_modal_feedback: None,
             edit_regex_buf: String::new(),
             edit_notes_buf: String::new(),
@@ -490,6 +552,7 @@ impl CompanionApp {
             trade2_url_copied_until: None,
             settings_trade_league_input,
             settings_trade_max_buyout_input,
+            settings_trade_max_fee_input,
             settings_client_log_input,
             settings_poe2_dir_input,
             settings_editing_client_log: false,
@@ -499,6 +562,19 @@ impl CompanionApp {
             renaming_build_id: None,
             rename_build_input: String::new(),
             confirm_delete_build_id: None,
+            left_rail_collapsed: false,
+            loadout_action_modal: None,
+            offset_popover_open: false,
+            edit_stage_drawer_open: false,
+            edit_stage_draft: None,
+            edit_stage_split_level_input: String::new(),
+            edit_stage_selected_slot: GearSlot::Weapon,
+            tab1_slot_filter: None,
+            pending_tree_focus_node: None,
+            batch_paste: BatchPasteController::new(),
+            import_pob2_load_gear: false,
+            pob2_gear_confirm_open: false,
+            pob2_gear_clear_others: false,
             toast: None,
             current_ui_time: 0.0,
             initial_window_applied: false,
@@ -735,9 +811,22 @@ impl CompanionApp {
         self.settings_focus_poe2_dir_once = false;
     }
 
-    /// Dispatches `Escape` (closing drawer/popover) and `Ctrl+1..3` tab switches.
+    /// Dispatches `Escape` (closing drawer/popover/modals) and `Ctrl+1..3` tab switches.
     pub fn handle_tab_shortcuts(&mut self, ctx: &egui::Context) -> bool {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            if self.loadout_action_modal.is_some() {
+                self.loadout_action_modal = None;
+                return true;
+            }
+            if self.offset_popover_open {
+                self.offset_popover_open = false;
+                return true;
+            }
+            if self.edit_stage_drawer_open {
+                self.edit_stage_drawer_open = false;
+                self.edit_stage_draft = None;
+                return true;
+            }
             if self.bonus_drawer_open {
                 self.bonus_drawer_open = false;
                 return true;
@@ -754,6 +843,8 @@ impl CompanionApp {
             || self.import_modal_open
             || self.bonus_drawer_open
             || self.settings_popover_open
+            || self.loadout_action_modal.is_some()
+            || self.edit_stage_drawer_open
             || self.window_mode.is_minibar()
         {
             return false;
@@ -865,6 +956,197 @@ impl CompanionApp {
         self.persist_active_build_selection();
     }
 
+    /// Manually selects a Progression Stage from the Left Command Rail (Story 16),
+    /// setting `manual_stage_override = true` and synchronizing Tabs 1, 2, and 3.
+    pub fn select_stage_manual(&mut self, bracket_idx: usize) {
+        if !self.session.active_build_id.is_empty() {
+            let build_id = self.session.active_build_id.clone();
+            self.dispatch_session_event(SessionEvent::SetManualStageOverride {
+                build_id,
+                manual: true,
+            });
+        }
+        self.select_bracket_and_sync_step(bracket_idx);
+    }
+
+    /// Clears Story 16 manual stage override and snaps back to the live character level's stage.
+    pub fn resume_live_stage(&mut self) {
+        let build_id = self.session.active_build_id.clone();
+        if build_id.is_empty() {
+            return;
+        }
+        self.dispatch_session_event(SessionEvent::ResumeLiveStage { build_id });
+        let target_idx = self
+            .session
+            .saved_bracket_index_for_active_build()
+            .unwrap_or(0);
+        self.apply_bracket_and_step_ui(target_idx, None);
+        self.set_toast(
+            format!(
+                "Resumed live tracking (Lv {}).",
+                self.session.local_status.level
+            ),
+            false,
+        );
+    }
+
+    /// Opens the slide-over `Edit Stage` drawer for `stage_idx`.
+    pub fn open_edit_stage_drawer(&mut self, stage_idx: usize) {
+        self.select_bracket_and_sync_step(stage_idx);
+        if let Some(bk) = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+            .cloned()
+        {
+            let mid = bk
+                .min_level
+                .saturating_add(bk.max_level.saturating_sub(bk.min_level) / 2);
+            let default_split = mid.max(bk.min_level.saturating_add(1)).min(bk.max_level);
+            self.edit_stage_split_level_input = default_split.to_string();
+            self.edit_stage_draft = Some(bk);
+            self.edit_stage_drawer_open = true;
+            self.bonus_drawer_open = false;
+            self.close_settings_popover();
+            self.offset_popover_open = false;
+        }
+    }
+
+    /// Switches to Tab 2 (`2. Passive Tree`) and centers the camera on the first
+    /// unpicked allocated selectable `+5 Attribute` node (`ADR-0006`).
+    pub fn jump_to_first_unpicked_attribute_node(&mut self) {
+        let Ok(graph) = load_embedded_tree() else {
+            return;
+        };
+        let build_id = self.session.active_build_id.clone();
+        if let Some(node_idx) = self.session.first_unpicked_allocated_attribute_node(
+            &build_id,
+            graph,
+            Some(self.selected_bracket_idx),
+        ) {
+            let n = &graph.nodes[node_idx];
+            self.active_tab = AppTab::PassiveTree;
+            self.tree_selected_node = Some(node_idx);
+            self.tree_focus_node = Some(node_idx);
+            self.pending_tree_focus_node = Some(node_idx);
+            self.tree_viewport.focus_world_point([n.x, n.y], 0.22);
+            self.tree_needs_fit = false;
+        } else {
+            self.active_tab = AppTab::PassiveTree;
+            self.set_toast("All allocated +5 Attribute nodes are picked.", false);
+        }
+    }
+
+    /// Creates a brand-new blank Build Loadout and synchronizes UI state.
+    pub fn create_blank_build(
+        &mut self,
+        name: String,
+        class_name: String,
+        ascendancy: Option<String>,
+    ) {
+        let (new_id, fx) =
+            self.session
+                .create_blank_loadout(&name, &class_name, ascendancy.as_deref());
+        self.apply_session_effects(fx);
+        self.select_build_and_sync(new_id);
+        let disp = self
+            .session
+            .active_build()
+            .map(|b| b.name.clone())
+            .unwrap_or(name);
+        self.set_toast(format!("Created blank build '{disp}'."), false);
+    }
+
+    /// Duplicates the active build plan-only (`" (Copy)"`) with clean character state.
+    pub fn duplicate_active_build(&mut self) {
+        let src_id = self.session.active_build_id.clone();
+        if let Some((copy_id, fx)) = self.session.duplicate_build_pack(&src_id) {
+            self.apply_session_effects(fx);
+            self.select_build_and_sync(copy_id);
+            let disp = self
+                .session
+                .active_build()
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| "Build (Copy)".into());
+            self.set_toast(format!("Duplicated build as '{disp}'."), false);
+        }
+    }
+
+    /// Binds or unbinds a character name on `build_id`.
+    pub fn bind_character_to_build(&mut self, build_id: String, character_name: Option<String>) {
+        let label = character_name
+            .as_deref()
+            .and_then(|s| sanitize_display_name(s, 40));
+        self.dispatch_session_event(SessionEvent::BindCharacter {
+            build_id,
+            character_name: label.clone(),
+        });
+        match label {
+            Some(ch) => self.set_toast(format!("Bound character '{ch}'."), false),
+            None => self.set_toast("Cleared character binding.", false),
+        }
+    }
+
+    /// Exports the active build as a plan-only Build Loadout JSON envelope (`v0.5.0`),
+    /// copying it to clipboard and optionally writing to a chosen `.json` file.
+    pub fn export_active_build_loadout_json(&mut self, ctx: &egui::Context, save_to_disk: bool) {
+        let Some(pack) = self.session.active_build().cloned() else {
+            self.set_toast("No active build to export.", true);
+            return;
+        };
+        match export_build_loadout_json(&pack, now_unix_ms()) {
+            Ok(json_str) => {
+                ctx.copy_text(json_str.clone());
+                if save_to_disk
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title("Export Build Loadout JSON")
+                        .set_file_name(format!("{}.json", pack.id))
+                        .add_filter("Build Loadout JSON", &["json"])
+                        .save_file()
+                {
+                    match fs::write(&path, json_str.as_bytes()) {
+                        Ok(()) => {
+                            self.set_toast(
+                                format!(
+                                    "Exported '{}' to {} (and copied to clipboard).",
+                                    pack.name,
+                                    path.display()
+                                ),
+                                false,
+                            );
+                            return;
+                        }
+                        Err(err) => {
+                            self.set_toast(format!("Failed writing JSON file: {err}"), true);
+                            return;
+                        }
+                    }
+                }
+                self.set_toast(
+                    format!("Copied plan-only Build Loadout JSON for '{}'.", pack.name),
+                    false,
+                );
+            }
+            Err(err) => {
+                self.set_toast(format!("Could not export Build Loadout JSON: {err}"), true);
+            }
+        }
+    }
+
+    /// Validates and imports a plan-only Build Loadout JSON payload (`<= 2 MiB`).
+    pub fn import_build_loadout_json_bytes(&mut self, raw: &[u8]) -> Result<String, String> {
+        let (new_id, fx) = self.session.import_build_loadout_json(raw)?;
+        self.apply_session_effects(fx);
+        self.select_build_and_sync(new_id.clone());
+        let disp = self
+            .session
+            .active_build()
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| new_id.clone());
+        self.set_toast(format!("Imported Build Loadout '{disp}'."), false);
+        Ok(new_id)
+    }
+
     /// Selects a passive tree step on Tab 2 and synchronizes Tab 1's level bracket.
     pub fn select_tree_step_and_sync_bracket(&mut self, step_idx: usize) {
         if let Some(build) = self.session.active_build() {
@@ -973,6 +1255,7 @@ impl CompanionApp {
     pub fn release_background_workers(&mut self) {
         self.workers.release_all();
         self.neversink_deploying = false;
+        self.maxroll_importing = false;
         self.updater.shutdown_check_worker();
     }
 
@@ -1123,7 +1406,53 @@ impl CompanionApp {
             .filter(|&v| v > 0)
             .map(|v| v.to_string())
             .unwrap_or_default();
+        self.settings_trade_max_fee_input = settings
+            .max_gold_fee
+            .filter(|&v| v > 0)
+            .map(|v| v.to_string())
+            .unwrap_or_default();
         self.dispatch_session_event(SessionEvent::UpdateTradeSettings(settings));
+    }
+
+    /// 1-click toggle between Instant Buyout Only (`Trade2Status::Securable`)
+    /// and Instant Buyout & In Person (`Trade2Status::Available`) (`R10`).
+    pub fn toggle_trade2_instant_buyout_only(&mut self) {
+        let mut settings = self.session.trade2_settings.clone();
+        let now_instant = settings.status != Trade2Status::Securable;
+        settings.status = if now_instant {
+            Trade2Status::Securable
+        } else {
+            Trade2Status::Available
+        };
+        self.update_trade2_settings(settings);
+        self.set_toast(
+            if now_instant {
+                "Trade2: Instant Buyout Only ON (securable)."
+            } else {
+                "Trade2: Instant Buyout & In Person (available)."
+            },
+            false,
+        );
+    }
+
+    /// Computes live `req_filters.str/dex/int.max` caps from the active build's
+    /// 6-source Character Stat Tally when `trade2_settings.cap_req_attributes` is ON (`R10`).
+    pub fn active_trade2_attr_caps(&self) -> Option<Trade2AttrCaps> {
+        if !self.session.trade2_settings.cap_req_attributes {
+            return None;
+        }
+        let selected_bracket = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let tally = self
+            .session
+            .active_character_stat_tally(load_embedded_tree().ok(), selected_bracket)?;
+        Some(Trade2AttrCaps {
+            max_str: Some(tally.strength.max(0) as u32),
+            max_dex: Some(tally.dexterity.max(0) as u32),
+            max_int: Some(tally.intelligence.max(0) as u32),
+        })
     }
 
     /// Returns the active PoE 2 [`WeaponSet`] (`Set1` or `Set2`) for the active build.
@@ -1149,8 +1478,22 @@ impl CompanionApp {
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
     }
 
+    /// Returns the active build's highest-priority uncapped resistance target
+    /// for Trade2 Auto-Flex (`v0.5.0` Ticket 06), or `None` when all resistances
+    /// are capped or no build is active.
+    pub fn active_resistance_flex_target(&self) -> Option<ResistanceKind> {
+        let selected_bracket = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let tally = self
+            .session
+            .active_character_stat_tally(load_embedded_tree().ok(), selected_bracket)?;
+        tally.resistance_flex().primary_target
+    }
+
     /// Builds a deterministic official Trade2 search plan for ANY of the 17 logical
-    /// [`EquippedSlot`]s.
+    /// [`EquippedSlot`]s with live Resistance Auto-Flex (`v0.5.0`).
     pub fn build_trade2_plan_for_equipped_slot(&self, slot: EquippedSlot) -> Trade2SearchPlan {
         let bracket = self
             .session
@@ -1160,12 +1503,14 @@ impl CompanionApp {
             .session
             .active_equipped_gear()
             .and_then(|map| map.get(&slot));
-        build_trade2_equipped_slot_search(
+        build_trade2_equipped_slot_search_with_options(
             slot,
             bracket,
             equipped_item,
             &self.session.local_status,
             &self.session.trade2_settings,
+            self.active_resistance_flex_target(),
+            self.active_trade2_attr_caps(),
         )
     }
 
@@ -1241,11 +1586,13 @@ impl CompanionApp {
             );
             return;
         };
-        let plan = build_trade2_slot_search(
+        let plan = build_trade2_slot_search_with_options(
             &gp,
             &bracket,
             &self.session.local_status,
             &self.session.trade2_settings,
+            self.active_resistance_flex_target(),
+            self.active_trade2_attr_caps(),
         );
         match (self.trade_url_launcher)(&plan.url) {
             Ok(()) => {
@@ -1436,12 +1783,149 @@ impl CompanionApp {
         self.handle_gear_paste_event(ctx)
     }
 
-    /// Polls updater events, `LogTailer` lines, and on-demand NeverSink deploy results.
+    /// Toggles Batch Paste Mode ON/OFF on Tab 3, capturing the current clipboard
+    /// hash as baseline upon enable so pre-existing clipboard text is ignored.
+    pub fn toggle_batch_paste(&mut self, now_ms: u64) {
+        if self.batch_paste.is_enabled() {
+            self.batch_paste.disable();
+            self.set_toast("Batch Paste paused.", false);
+        } else {
+            let baseline = (self.clipboard_reader)().ok();
+            self.batch_paste.enable(baseline.as_deref(), now_ms);
+            self.set_toast(
+                "Batch Paste ON — press Ctrl+C on items in PoE 2 to equip automatically.",
+                false,
+            );
+        }
+    }
+
+    /// Polls `BatchPasteController` at `now_ms`. Strictly never touches the
+    /// clipboard while Batch Paste is OFF, and auto-pauses when leaving Tab 3
+    /// or after `120,000 ms` idle.
+    pub fn poll_batch_paste_at(&mut self, now_ms: u64) -> BatchPastePollResult {
+        if !self.batch_paste.is_enabled() {
+            return BatchPastePollResult::Inactive;
+        }
+        if self.active_tab != AppTab::GearAndTrade {
+            let res = self.batch_paste.poll(None, self.active_tab, now_ms);
+            self.set_toast("Batch Paste auto-paused (left Gear & Trade).", false);
+            return res;
+        }
+        let clip = (self.clipboard_reader)().ok();
+        let res = self
+            .batch_paste
+            .poll(clip.as_deref(), self.active_tab, now_ms);
+        match &res {
+            BatchPastePollResult::AutoPausedIdle => {
+                self.set_toast("Batch Paste auto-paused after 2 min idle.", false);
+            }
+            BatchPastePollResult::AutoPausedTabLeave => {
+                self.set_toast("Batch Paste auto-paused (left Gear & Trade).", false);
+            }
+            BatchPastePollResult::RejectedOversized => {
+                self.set_toast("Batch Paste skipped clipboard payload over 64 KiB.", true);
+            }
+            BatchPastePollResult::ReadyPayload(raw) => {
+                self.sync_selected_paper_doll_slot_to_active_weapon_set();
+                let parsed = parse_poe2_clipboard_items(raw);
+                let explicit_target = if parsed.items.len() == 1
+                    && parsed.items[0].item_class.eq_ignore_ascii_case("rings")
+                {
+                    let equipped = self
+                        .session
+                        .active_equipped_gear()
+                        .cloned()
+                        .unwrap_or_default();
+                    Some(resolve_batch_paste_ring_target(
+                        &equipped,
+                        self.selected_paper_doll_slot,
+                    ))
+                } else {
+                    None
+                };
+                let outcome = self.paste_equipped_gear_from_text_with_selected(
+                    raw.clone(),
+                    explicit_target,
+                    Some(self.selected_paper_doll_slot),
+                );
+                if let Some(&(routed_slot, _)) = outcome.equipped_slots.first() {
+                    if let Some(ws) = routed_slot.weapon_set()
+                        && ws != self.active_weapon_set()
+                    {
+                        self.set_active_weapon_set(ws);
+                    }
+                    self.selected_paper_doll_slot = routed_slot;
+                }
+            }
+            BatchPastePollResult::Inactive
+            | BatchPastePollResult::NoChange
+            | BatchPastePollResult::IgnoredNonItem => {}
+        }
+        res
+    }
+
+    /// Initiates opt-in loading of PoB2 reference gear for the currently selected
+    /// stage. Opens a confirmation dialog whenever any target slot already holds
+    /// live gear; otherwise loads supplied slots immediately.
+    pub fn request_load_pob2_reference_gear(&mut self) {
+        let build_id = self.session.active_build_id.clone();
+        if self
+            .session
+            .pob2_reference_gear_for(&build_id, self.selected_bracket_idx)
+            .is_none()
+        {
+            self.set_toast("This build has no PoB2 reference gear.", true);
+            return;
+        }
+        let conflicts = self
+            .session
+            .pob2_reference_gear_conflicts(&build_id, self.selected_bracket_idx);
+        if conflicts.is_empty() {
+            let _ = self.apply_load_pob2_reference_gear(false);
+        } else {
+            self.pob2_gear_clear_others = false;
+            self.pob2_gear_confirm_open = true;
+        }
+    }
+
+    /// Loads PoB2 reference gear for the currently selected stage (with Ticket 06
+    /// fallback to nearest earlier / first non-empty stage), replacing ONLY
+    /// supplied slots unless `clear_other_slots` is `true`.
+    pub fn apply_load_pob2_reference_gear(&mut self, clear_other_slots: bool) -> usize {
+        let build_id = self.session.active_build_id.clone();
+        let Some((resolved_stage_idx, count)) = self
+            .session
+            .pob2_reference_gear_for(&build_id, self.selected_bracket_idx)
+            .map(|(idx, map)| (idx, map.len()))
+        else {
+            self.pob2_gear_confirm_open = false;
+            return 0;
+        };
+        self.dispatch_session_event(SessionEvent::LoadPob2ReferenceGear {
+            build_id,
+            stage_idx: self.selected_bracket_idx,
+            clear_other_slots,
+        });
+        self.pob2_gear_confirm_open = false;
+        let stage_note = if resolved_stage_idx != self.selected_bracket_idx {
+            format!(" (from stage #{})", resolved_stage_idx + 1)
+        } else {
+            String::new()
+        };
+        self.set_toast(
+            format!("Loaded {count} PoB2 reference gear slot(s){stage_note}."),
+            false,
+        );
+        count
+    }
+
+    /// Polls updater events, `LogTailer` lines, Batch Paste (when ON), and on-demand NeverSink deploy results.
     pub fn poll_all(&mut self) {
         self.updater.poll();
         if self.updater.install_in_progress() {
             return;
         }
+        self.poll_batch_paste_at(now_unix_ms());
 
         while let Some(tail_ev) = self.workers.poll_tailer_event() {
             if let Some(path) = self.paths.client_log_path.clone() {
@@ -1485,6 +1969,31 @@ impl CompanionApp {
                 Err(err) => {
                     let msg = format!("NeverSink deploy failed: {err}");
                     self.neversink_last_error = Some(msg.clone());
+                    self.set_toast(msg, true);
+                }
+            }
+        }
+
+        if let Some(maxroll_res) = self.workers.poll_maxroll_import() {
+            self.maxroll_importing = false;
+            match maxroll_res {
+                Ok(receipt) => {
+                    let name = receipt.pack.name.clone();
+                    let default_stage = receipt.pack.default_active_stage_idx;
+                    let (pack_id, fx) = self.session.register_imported_build(receipt.pack, false);
+                    self.apply_session_effects(fx);
+                    self.select_build_and_sync(pack_id);
+                    if let Some(stage_idx) = default_stage {
+                        self.select_bracket_and_sync_step(stage_idx);
+                    }
+                    let cache_note = if receipt.from_cache { " (cached)" } else { "" };
+                    let msg = format!("Imported Maxroll build '{name}'{cache_note}.");
+                    self.import_modal_feedback = Some((msg.clone(), false));
+                    self.set_toast(msg, false);
+                }
+                Err(err) => {
+                    let msg = format!("Maxroll import failed: {err}");
+                    self.import_modal_feedback = Some((msg.clone(), true));
                     self.set_toast(msg, true);
                 }
             }
@@ -1805,16 +2314,60 @@ impl CompanionApp {
                     .position(|s| s.note.as_deref() == Some("Active Spec"));
                 let (pack_id, fx) = self.session.register_imported_build(pack, false);
                 self.apply_session_effects(fx);
-                self.select_build_and_sync(pack_id);
+                self.select_build_and_sync(pack_id.clone());
                 if let Some(step_idx) = active_spec_step {
                     self.select_tree_step_and_sync_bracket(step_idx);
                 }
-                self.import_modal_feedback =
-                    Some((format!("Imported PoB2 share code '{name}'."), false));
-                self.set_toast(format!("Imported PoB2 build '{name}'"), false);
+                let mut loaded_gear_note = String::new();
+                if self.import_pob2_load_gear {
+                    let loaded = self.apply_load_pob2_reference_gear(false);
+                    if loaded > 0 {
+                        loaded_gear_note = format!(" Loaded {loaded} reference gear slot(s).");
+                    }
+                }
+                self.import_modal_feedback = Some((
+                    format!("Imported PoB2 share code '{name}'.{loaded_gear_note}"),
+                    false,
+                ));
+                self.set_toast(
+                    format!("Imported PoB2 build '{name}'.{loaded_gear_note}"),
+                    false,
+                );
             }
             Err(err) => {
                 self.import_modal_feedback = Some((err.to_string(), true));
+            }
+        }
+    }
+
+    /// Strictly user-initiated Maxroll PoE 2 Planner / Build Guide URL import (`Track U1`).
+    pub fn import_maxroll_from_url(&mut self, ctx: &egui::Context) {
+        if self.maxroll_importing || self.updater.install_in_progress() {
+            return;
+        }
+        let raw_url = self.import_maxroll_url_input.trim().to_string();
+        if raw_url.is_empty() {
+            self.import_modal_feedback = Some((
+                "Paste a Maxroll PoE 2 planner or build-guide URL first.".into(),
+                true,
+            ));
+            return;
+        }
+        if let Err(err) = parse_maxroll_poe2_url(&raw_url) {
+            self.import_modal_feedback = Some((err.to_string(), true));
+            return;
+        }
+        match self
+            .workers
+            .start_maxroll_import(ctx.clone(), raw_url, self.paths.data_dir.clone())
+        {
+            Ok(()) => {
+                self.maxroll_importing = true;
+                self.import_modal_feedback =
+                    Some(("Fetching Maxroll PoE 2 profile...".to_string(), false));
+            }
+            Err(err) => {
+                self.import_modal_feedback = Some((err, true));
             }
         }
     }
@@ -1921,6 +2474,10 @@ impl eframe::App for CompanionApp {
             crate::modals::render_campaign_bonuses_drawer(self, &ctx);
             crate::modals::render_settings_popover(self, &ctx);
             crate::modals::render_import_modal(self, &ctx);
+            crate::modals::render_loadout_action_modal(self, &ctx);
+            crate::modals::render_offset_popover(self, &ctx);
+            crate::modals::render_edit_stage_drawer(self, &ctx);
+            crate::modals::render_pob2_gear_confirm_modal(self, &ctx);
         }
 
         crate::tabs::render_toast(self, &ctx);

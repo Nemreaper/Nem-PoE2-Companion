@@ -14,7 +14,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
     let graph = load_embedded_tree().expect("embedded PoE 2 1.0 tree graph");
     let packs = bundled_build_packs();
     assert_eq!(packs.len(), 3);
-    assert_eq!(packs.iter().map(|p| p.brackets.len()).sum::<usize>(), 28);
+    assert_eq!(packs.iter().map(|p| p.brackets.len()).sum::<usize>(), 29);
 
     let stale_ea_gems = [
         "Martial Tempo",
@@ -83,7 +83,8 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             ascendancy: "Deadeye",
             ranges: &[
                 (1, 5),
-                (6, 15),
+                (6, 14),
+                (15, 15),
                 (16, 32),
                 (33, 45),
                 (46, 53),
@@ -92,7 +93,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
                 (66, 89),
                 (90, 100),
             ],
-            snap_counts: &[6, 18, 41, 60, 74, 85, 94, 131, 131],
+            snap_counts: &[6, 17, 18, 41, 60, 74, 85, 94, 131, 131],
         },
     ];
 
@@ -225,7 +226,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
             && l.support_gems.contains(&"Ice Bite I".to_string())
     }));
     assert_eq!(
-        deadeye.brackets[7]
+        deadeye.brackets[8]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::BodyArmour)
@@ -233,7 +234,7 @@ fn bundled_packs_match_live_maxroll_21_brackets_connectivity_9_slots_and_zero_st
         Some("Hyrri's Ire")
     );
     assert_eq!(
-        deadeye.brackets[8]
+        deadeye.brackets[9]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::Offhand)
@@ -721,12 +722,17 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
             gear_priorities: vec![],
             spirit_gem_entries: vec![],
             passive_node_ids: vec![],
+            pob2_reference_gear: Default::default(),
         }],
         raw_ggg_doc: None,
         source_url: None,
         ascendancy: None,
         tree_steps: vec![],
         user_renamed: false,
+        user_modified: false,
+        recommended_quest_choices: Default::default(),
+        recommended_attribute_hints: Default::default(),
+        default_active_stage_idx: None,
     };
     session.apply(SessionEvent::RegisterBuildPack {
         pack: renamed,
@@ -917,7 +923,7 @@ fn f7_v020_state_json_refresh_upgrades_to_v021_preserving_bonuses_base_filter_an
         .iter()
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
-    assert_eq!(deadeye.brackets.len(), 9);
+    assert_eq!(deadeye.brackets.len(), 10);
     assert_eq!(deadeye.character_name.as_deref(), Some("NemArrow"));
     assert_eq!(
         deadeye.brackets[0].notes,
@@ -930,7 +936,7 @@ fn f7_v020_state_json_refresh_upgrades_to_v021_preserving_bonuses_base_filter_an
             .any(|l| l.support_gems.contains(&"Rapid Attacks I".to_string()))
     );
     assert_eq!(
-        deadeye.brackets[2].vendor_regex,
+        deadeye.brackets[3].vendor_regex,
         "player|custom|deadeye|act2"
     );
     assert_eq!(

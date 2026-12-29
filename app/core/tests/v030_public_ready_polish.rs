@@ -746,11 +746,11 @@ fn static_repo_scan_confirms_zero_personal_display_strings_and_zero_dev_urls() {
             }
             let content = fs::read_to_string(&path).expect("read .rs");
             for (line_idx, line) in content.lines().enumerate() {
-                let scrubbed = line
-                    .replace("GggBuildJson", "")
+                let lower = line
+                    .to_ascii_lowercase()
+                    .replace("gggbuildjson", "")
                     .replace("adjacency", "")
                     .replace("adjacent", "");
-                let lower = scrubbed.to_ascii_lowercase();
                 assert!(
                     !lower.contains(needle_p1) && !lower.contains(needle_p2),
                     "forbidden personal name token in {}:{}: {}",

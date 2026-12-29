@@ -72,72 +72,117 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Act 1 opener: Escape Shot, Lightning Arrow, and Frost Bomb through Lv 5."
@@ -145,8 +190,8 @@
     {
       "id": "ice_shot_deadeye_b2",
       "min_level": 6,
-      "max_level": 15,
-      "act_hint": "Act 1",
+      "max_level": 14,
+      "act_hint": "Act 1 · Lightning Arrow",
       "skill_links": [
         {
           "primary_gem": "Lightning Arrow",
@@ -236,8 +281,7 @@
         28061,
         35878,
         50884,
-        35901,
-        62464
+        35901
       ],
       "vendor_regex": "bow|quiver|cold|proj|movespeed",
       "weapon_bases": [
@@ -256,75 +300,340 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Adds Freezing Salvo, Herald of Ice, Snipe, Stormcaller Arrow, and Ice-Tipped Arrows; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
+      "notes": "Lv 6-14 Lightning Arrow setup with Freezing Salvo, Herald of Ice, and Snipe; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
+    },
+    {
+      "id": "ice_shot_deadeye_b2_swap",
+      "min_level": 15,
+      "max_level": 15,
+      "act_hint": "Act 1 · Ice Shot Swap",
+      "skill_links": [
+        {
+          "primary_gem": "Ice Shot",
+          "support_gems": [
+            "Rapid Attacks I",
+            "Elemental Armament I",
+            "Cold Attunement"
+          ],
+          "note": "Primary Act 1 Lv 15 skill swap from Lightning Arrow to Ice Shot",
+          "change_tag": "Swap"
+        },
+        {
+          "primary_gem": "Escape Shot",
+          "support_gems": [
+            "Cold Attunement",
+            "Freeze"
+          ]
+        },
+        {
+          "primary_gem": "Freezing Salvo",
+          "support_gems": [
+            "Cold Attunement",
+            "Ice Bite I"
+          ]
+        },
+        {
+          "primary_gem": "Snipe",
+          "support_gems": [
+            "Window of Opportunity I",
+            "Burgeon I"
+          ]
+        },
+        {
+          "primary_gem": "Frost Bomb",
+          "support_gems": []
+        }
+      ],
+      "spirit_gems": [
+        "Herald of Ice"
+      ],
+      "spirit_gem_entries": [
+        {
+          "name": "Herald of Ice"
+        }
+      ],
+      "passive_priority": [
+        {
+          "id": "dd_p2",
+          "label": "Vile Wounds",
+          "passive_ids": [
+            30695
+          ],
+          "allocated": false
+        },
+        {
+          "id": "dd_p3",
+          "label": "Primal Sundering",
+          "passive_ids": [
+            50884
+          ],
+          "allocated": false
+        }
+      ],
+      "passive_node_ids": [
+        56651,
+        35234,
+        6789,
+        4313,
+        28992,
+        13783,
+        30695,
+        19808,
+        60505,
+        28050,
+        63888,
+        26068,
+        37389,
+        28061,
+        35878,
+        50884,
+        35901,
+        62464
+      ],
+      "vendor_regex": "bow|quiver|cold|attack speed|movespeed",
+      "weapon_bases": [
+        "Snakewood Shortbow (Dex Base)",
+        "Sacral Quiver"
+      ],
+      "gear_stats": [
+        "#% increased Physical Damage (local)",
+        "Adds # to # Cold damage to Attacks",
+        "#% increased Evasion Rating (local)",
+        "Adds # to # Physical Damage to Attacks"
+      ],
+      "gear_priorities": [
+        {
+          "slot": "Weapon",
+          "ranked_stats": [
+            "#% increased Physical Damage (local)",
+            "Adds # to # Cold Damage (local)",
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
+          ],
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
+        },
+        {
+          "slot": "Offhand",
+          "ranked_stats": [
+            "Adds # to # Cold damage to Attacks",
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
+          ],
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
+        },
+        {
+          "slot": "Helmet",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
+          ],
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
+        },
+        {
+          "slot": "BodyArmour",
+          "ranked_stats": [
+            "#% increased Evasion Rating (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
+          ],
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
+        },
+        {
+          "slot": "Gloves",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
+        },
+        {
+          "slot": "Boots",
+          "ranked_stats": [
+            "#% increased Movement Speed",
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
+        },
+        {
+          "slot": "Amulet",
+          "ranked_stats": [
+            "# to maximum Life",
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
+          ],
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
+        },
+        {
+          "slot": "Rings",
+          "ranked_stats": [
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
+          ],
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
+        },
+        {
+          "slot": "Belt",
+          "ranked_stats": [
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
+          ],
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
+        }
+      ],
+      "notes": "Act 1 Lv 15 Ice Shot swap carrying all 18 Act 1 main passives; pair Ice Shot with Herald of Ice and Freezing Salvo before entering Act 2."
     },
     {
       "id": "ice_shot_deadeye_b3",
@@ -472,72 +781,117 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Ice Shot core unlocks alongside Barrage, Freezing Mark, and 1st Trial (Gathering Winds)."
@@ -713,72 +1067,117 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Azak Bog (+30 Spirit) brings Wind Dancer online; 2nd Trial unlocks Mirage Deadeye."
@@ -968,72 +1367,117 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Upgrade supports to Tier II (Rapid Attacks II, Elemental Armament II); 3rd Trial adds Projectile Proximity Specialisation."
@@ -1249,72 +1693,117 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Tornado Shot unlocks; claim Blighted Crypt (+40 Spirit) to run Projected Mirage alongside Wind Dancer and Herald of Ice."
@@ -1539,72 +2028,117 @@
           "ranked_stats": [
             "#% increased Physical Damage (local)",
             "Adds # to # Cold Damage (local)",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "Adds # to # Physical Damage (local)",
+            "#% increased Attack Speed (local)",
+            "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Snakewood Shortbow (Dex Base)"
+          "recommended_base": "Snakewood Shortbow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
           "ranked_stats": [
             "Adds # to # Cold damage to Attacks",
-            "#% increased Attack Speed"
+            "#% increased Attack Speed",
+            "Adds # to # Physical Damage to Attacks",
+            "# to Level of all Projectile Skills",
+            "#% increased Damage with Bow Skills",
+            "#% increased Critical Hit Chance for Attacks"
           ],
-          "recommended_base": "Sacral Quiver"
+          "recommended_base": "Sacral Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance",
+            "# to Dexterity"
           ],
-          "recommended_base": "Viper Cap (Dex Base)"
+          "recommended_base": "Viper Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Spirit"
           ],
-          "recommended_base": "Serpentscale Coat (Dex Base)"
+          "recommended_base": "Serpentscale Coat (Dex Base)",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Hunting Bracers (Dex Base)"
+          "recommended_base": "Hunting Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to Spirit",
+            "# to all Attributes",
+            "#% to all Elemental Resistances",
+            "#% increased Critical Hit Chance"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "Adds # to # Cold Damage to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "# to Dexterity"
           ],
-          "recommended_base": "Rawhide Belt"
+          "recommended_base": "Rawhide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Final campaign setup (88 main + 6 asc); cap 75% elemental resists and claim Ziggurat (+4 WS Passives) before Mapping."
@@ -1884,9 +2418,12 @@
             "Weapon Filters Physical DPS",
             "#% increased Attack Speed (local)",
             "#% to Critical Hit Chance (local)",
-            "Bow Attacks fire # additional Arrows"
+            "Bow Attacks fire # additional Arrows",
+            "#% increased Physical Damage (local)",
+            "Adds # to # Cold Damage (local)"
           ],
-          "recommended_base": "Guardian Bow (Dex Base)"
+          "recommended_base": "Guardian Bow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
@@ -1898,7 +2435,8 @@
             "[Required] #% increased Critical Damage Bonus",
             "[Required] # to Level of all Projectile Skills"
           ],
-          "recommended_base": "Volant Quiver"
+          "recommended_base": "Volant Quiver",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
@@ -1906,9 +2444,12 @@
             "Armour Filters Evasion",
             "Gain Deflection Rating equal to #% of Evasion Rating",
             "# to maximum Life",
-            "#% increased Critical Hit Chance"
+            "#% increased Critical Hit Chance",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Freebooter Cap (Dex Base)"
+          "recommended_base": "Freebooter Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
@@ -1917,10 +2458,12 @@
             "+(30-40) to Dexterity",
             "#% increased Chill Duration on Enemies",
             "(100-150)% increased Evasion Rating (local)",
-            "Adds # to # Cold damage to Attacks"
+            "Adds # to # Cold damage to Attacks",
+            "# to maximum Life"
           ],
           "recommended_base": "Adorned Coat (Dex Base)",
-          "leveling_unique": "Hyrri's Ire"
+          "leveling_unique": "Hyrri's Ire",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
@@ -1928,9 +2471,12 @@
             "Gain Deflection Rating equal to #% of Evasion Rating",
             "Armour Filters Evasion",
             "Adds # to # Cold damage to Attacks",
-            "Pseudo +# total maximum Life"
+            "Pseudo +# total maximum Life",
+            "Adds # to # Physical Damage to Attacks",
+            "#% increased Attack Speed"
           ],
-          "recommended_base": "Polished Bracers (Dex Base)"
+          "recommended_base": "Polished Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
@@ -1938,9 +2484,12 @@
             "#% increased Movement Speed",
             "Armour Filters Evasion",
             "Gain Deflection Rating equal to #% of Evasion Rating",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Drakeskin Boots (Dex Base)"
+          "recommended_base": "Drakeskin Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
@@ -1948,26 +2497,38 @@
             "# to Spirit",
             "# to Level of all Projectile Skills",
             "Pseudo +# total maximum Life",
-            "#% increased Evasion Rating"
+            "#% increased Evasion Rating",
+            "# to maximum Life",
+            "# to all Attributes"
           ],
-          "recommended_base": "Solar Amulet"
+          "recommended_base": "Solar Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Pseudo +# total maximum Life",
             "Adds # to # Cold damage to Attacks",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "Adds # to # Physical Damage to Attacks",
+            "# to maximum Life",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Amethyst Ring"
+          "recommended_base": "Amethyst Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "-2 to maximum Life",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Wide Belt"
+          "recommended_base": "Wide Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Transitions into Hyrri's Ire, Guardian Bow, and Volant Quiver."
@@ -2253,7 +2814,8 @@
             "# to Level of all Projectile Skills",
             "#% increased Attack Speed (local)"
           ],
-          "recommended_base": "Warmonger Bow (Dex Base)"
+          "recommended_base": "Warmonger Bow (Dex Base)",
+          "base_implicit_advice": "Prioritize Dualstring or highest-base Cold/Phys Bow; implicit extra arrow beats raw tier."
         },
         {
           "slot": "Offhand",
@@ -2266,7 +2828,8 @@
             "#% increased Critical Damage Bonus for Attack Damage"
           ],
           "recommended_base": "Primed Quiver",
-          "leveling_unique": "Cadiro's Gambit"
+          "leveling_unique": "Cadiro's Gambit",
+          "base_implicit_advice": "Use Primed, Broadhead, or Volant Quiver for implicit Attack Speed, Crit, or Projectile Speed."
         },
         {
           "slot": "Helmet",
@@ -2275,19 +2838,25 @@
             "#% increased Evasion Rating (local)",
             "# to Evasion Rating (local)",
             "Gain Deflection Rating equal to #% of Evasion Rating",
-            "#% increased Critical Hit Chance"
+            "#% increased Critical Hit Chance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Freebooter Cap (Dex Base)"
+          "recommended_base": "Freebooter Cap (Dex Base)",
+          "base_implicit_advice": "Pure Evasion (Dex) cap for low attribute requirements and strong deflection."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "(100-150)% increased Evasion Rating (local)",
             "# to Evasion Rating (local)",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
           "recommended_base": "Adorned Coat (Dex Base)",
-          "leveling_unique": "Hyrri's Ire"
+          "leveling_unique": "Hyrri's Ire",
+          "base_implicit_advice": "Pure Evasion coat; check Spirit implicits/rolls to sustain Herald of Ice and Wind Dancer."
         },
         {
           "slot": "Gloves",
@@ -2296,9 +2865,11 @@
             "#% increased Evasion Rating (local)",
             "Gain Deflection Rating equal to #% of Evasion Rating",
             "Adds # to # Physical Damage to Attacks",
-            "#% increased Critical Damage Bonus"
+            "#% increased Critical Damage Bonus",
+            "Adds # to # Cold Damage to Attacks"
           ],
-          "recommended_base": "Polished Bracers (Dex Base)"
+          "recommended_base": "Polished Bracers (Dex Base)",
+          "base_implicit_advice": "Pure Evasion bracers with flat Cold/Phys damage to attacks and Attack Speed."
         },
         {
           "slot": "Boots",
@@ -2306,9 +2877,12 @@
             "#% increased Movement Speed",
             "# to maximum Life",
             "Gain Deflection Rating equal to #% of Evasion Rating",
-            "#% increased Evasion Rating (local)"
+            "#% increased Evasion Rating (local)",
+            "#% to Cold Resistance",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Drakeskin Boots (Dex Base)"
+          "recommended_base": "Drakeskin Boots (Dex Base)",
+          "base_implicit_advice": "Pure Evasion boots; Movement Speed is mandatory before secondary defences."
         },
         {
           "slot": "Amulet",
@@ -2316,30 +2890,49 @@
             "# to maximum Life",
             "# to Spirit",
             "#% increased Evasion Rating",
-            "# to Level of all Projectile Skills"
+            "# to Level of all Projectile Skills",
+            "# to all Attributes",
+            "#% to all Elemental Resistances"
           ],
-          "recommended_base": "Absent Amulet"
+          "recommended_base": "Absent Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Amber/Lapis Amulet to cover early Str/Int gem floors."
         },
         {
           "slot": "Rings",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "Adds # to # Cold damage to Attacks",
-            "# to maximum Life"
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Breach Ring"
+          "recommended_base": "Breach Ring",
+          "base_implicit_advice": "Ruby, Sapphire, or Topaz Ring implicits to patch your lowest uncapped Act resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "# to maximum Mana",
-            "#% increased Charm Effect Duration"
+            "#% increased Charm Effect Duration",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Heavy Belt"
+          "recommended_base": "Heavy Belt",
+          "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
       "notes": "Final Warmonger Bow, Cadiro's Gambit, and Rakiata's Flow setup."
     }
-  ]
+  ],
+  "recommended_quest_choices": {
+    "venom_crypts": "mana_regen",
+    "tribal_medicine": "ele_deflection_es",
+    "tawhoa_test": "dex_5",
+    "tasalio_test": "cold_res_5",
+    "ngamahu_test": "fire_res_5",
+    "goddess_of_justice": "life_flask_30"
+  }
 }

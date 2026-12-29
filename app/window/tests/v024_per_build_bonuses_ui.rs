@@ -120,7 +120,7 @@ fn render_frame(
 fn tab1_and_bonuses_drawer_render_per_build_counter_and_live_zone_fallback() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
-    let size = Vec2::new(1280.0, 820.0);
+    let size = Vec2::new(1280.0, 1200.0);
 
     // Select ice_shot_deadeye, check b1 (Act 1 Clearfell), verify 1/16 counter in pill.
     app.select_build_and_sync("ice_shot_deadeye".to_string());
@@ -154,7 +154,7 @@ fn tab1_and_bonuses_drawer_render_per_build_counter_and_live_zone_fallback() {
     );
     app.bonus_drawer_open = false;
 
-    // Also verify F3 live UI transition: entering Act 2 shows Live Zone, entering Map falls back to Guide Fallback.
+    // Also verify F3 live UI transition: entering Act 2 shows -10% penalty, entering Map shows -60% penalty.
     app.active_tab = AppTab::LevelingGuide;
     app.dispatch_session_event(SessionEvent::Log(LogEvent::AreaGenerated {
         area_level: 22,
@@ -163,7 +163,7 @@ fn tab1_and_bonuses_drawer_render_per_build_counter_and_live_zone_fallback() {
     }));
     let _ = render_frame(&ctx, &mut app, size);
     let (_, _, _, live_texts) = render_frame(&ctx, &mut app, size);
-    assert!(live_texts.iter().any(|t| t == "Live Zone"));
+    assert!(live_texts.iter().any(|t| t.contains("Penalty: -10%")));
 
     app.dispatch_session_event(SessionEvent::Log(LogEvent::AreaGenerated {
         area_level: 75,
@@ -172,8 +172,7 @@ fn tab1_and_bonuses_drawer_render_per_build_counter_and_live_zone_fallback() {
     }));
     let _ = render_frame(&ctx, &mut app, size);
     let (_, _, _, map_texts) = render_frame(&ctx, &mut app, size);
-    assert!(map_texts.iter().any(|t| t == "Guide Fallback"));
-    assert!(!map_texts.iter().any(|t| t == "Live Zone"));
+    assert!(map_texts.iter().any(|t| t.contains("Penalty: -60%")));
 
     app.release_background_workers();
 }
@@ -224,6 +223,6 @@ fn headless_1280x820_zero_overflow_across_all_21_bundled_brackets() {
         }
     }
 
-    assert_eq!(total_brackets, 28, "expected all 28/28 bundled brackets");
+    assert_eq!(total_brackets, 29, "expected all 29/29 bundled brackets");
     app.release_background_workers();
 }

@@ -94,8 +94,8 @@ fn v031_all_28_starter_brackets_single_act_locked_budgets_connected_gems_and_map
 
     let total_brackets: usize = packs.iter().map(|p| p.brackets.len()).sum();
     assert_eq!(
-        total_brackets, 28,
-        "expected 9 + 9 + 10 = 28 starter brackets"
+        total_brackets, 29,
+        "expected 10 + 9 + 10 = 29 starter brackets"
     );
 
     let forbidden_multi_act = [
@@ -317,6 +317,7 @@ fn v031_all_28_starter_brackets_single_act_locked_budgets_connected_gems_and_map
         dd_counts,
         vec![
             (6, 0),
+            (17, 0),
             (18, 0),
             (39, 2),
             (56, 4),
@@ -327,7 +328,7 @@ fn v031_all_28_starter_brackets_single_act_locked_budgets_connected_gems_and_map
             (125, 6),
         ]
     );
-    for w in deadeye.brackets[..7].windows(2) {
+    for w in deadeye.brackets[..8].windows(2) {
         let (m0, a0) = split_main_and_asc(graph, &w[0].passive_node_ids);
         let (m1, a1) = split_main_and_asc(graph, &w[1].passive_node_ids);
         assert_eq!(m0.as_slice(), &m1[..m0.len()], "Deadeye main prefix break");
@@ -547,8 +548,8 @@ fn v031_ggg_build_importer_splits_multi_act_31_65_and_universal_1_100_into_per_a
     // 3. Stage-scoped multi-Act passives ([1,32] + [33,65] with 88m+6a) -> splits [33,65]
     //    into individual Act 3, Act 4, Act 5, Act 6 preserving earlier prefix!
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    let act2_nodes = &deadeye.brackets[2].passive_node_ids; // 39m + 2a
-    let act6_nodes = &deadeye.brackets[6].passive_node_ids; // 88m + 6a
+    let act2_nodes = &deadeye.brackets[3].passive_node_ids; // 39m + 2a
+    let act6_nodes = &deadeye.brackets[7].passive_node_ids; // 88m + 6a
     let act2_set: HashSet<u32> = act2_nodes.iter().copied().collect();
     let mut staged_passives: Vec<String> = act2_nodes
         .iter()
@@ -815,17 +816,17 @@ fn v031_lossless_v030_to_v031_migration_preserves_all_user_data_and_upgrades_def
     assert_eq!(dd.name, "Alex League Deadeye");
     assert!(dd.user_renamed);
     assert_eq!(dd.character_name.as_deref(), Some("RangerHero"));
-    assert_eq!(dd.brackets.len(), 9);
+    assert_eq!(dd.brackets.len(), 10);
     assert!(dd.brackets[0].passive_priority[0].allocated);
-    assert_eq!(dd.brackets[2].vendor_regex, "dualstring|my_custom_act2");
-    assert_eq!(dd.brackets[2].notes, "Custom Act 2 Deadeye note.");
-    assert_eq!(dd.brackets[3].act_hint, "Act 3");
+    assert_eq!(dd.brackets[3].vendor_regex, "dualstring|my_custom_act2");
+    assert_eq!(dd.brackets[3].notes, "Custom Act 2 Deadeye note.");
+    assert_eq!(dd.brackets[4].act_hint, "Act 3");
     assert!(
-        dd.brackets[3].notes.contains("Azak Bog"),
+        dd.brackets[4].notes.contains("Azak Bog"),
         "untouched v0.3.0 Lv 31-65 default must upgrade to v0.3.1 Act 3 note, got {:?}",
-        dd.brackets[3].notes
+        dd.brackets[4].notes
     );
-    assert_eq!(dd.clamp_bracket_index(99), 8);
+    assert_eq!(dd.clamp_bracket_index(99), 9);
 
     // Assassin upgraded cleanly to 9 per-Act brackets; custom Lv 30-51 note propagates to
     // BOTH overlapping Acts (Act 3 Lv 33-45 AND Act 4 Lv 46-53), while untouched v0.3.0
@@ -969,7 +970,7 @@ fn v031_f2_f4_low_node_ggg_and_pob2_imports_emit_all_individual_acts_and_mapping
     let graph = load_embedded_tree().expect("load embedded tree");
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
     // 50 main + 4 asc = 54 nodes (exhausts passives during Act 3!).
-    let (act3_main, act3_asc) = split_main_and_asc(graph, &deadeye.brackets[3].passive_node_ids);
+    let (act3_main, act3_asc) = split_main_and_asc(graph, &deadeye.brackets[4].passive_node_ids);
     let low_nodes: Vec<u32> = act3_main
         .into_iter()
         .take(50)
@@ -1156,6 +1157,7 @@ fn v031_f3_f5_f6_full_v030_every_bracket_customized_upgrade_preserves_all_edits_
             gear_priorities: Vec::new(),
             spirit_gem_entries: Vec::new(),
             passive_node_ids: Vec::new(),
+            pob2_reference_gear: Default::default(),
         };
 
     let mut v030 = CompanionSession::new();
@@ -1367,12 +1369,12 @@ fn v031_f3_f5_f6_full_v030_every_bracket_customized_upgrade_preserves_all_edits_
         .iter()
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
-    for idx in 3..=6 {
+    for idx in 4..=7 {
         assert_eq!(dd.brackets[idx].notes, "DD custom b4 (31-65)");
         assert_eq!(dd.brackets[idx].vendor_regex, "dd_b4_rx");
     }
-    assert_eq!(dd.brackets[7].notes, "DD custom b5 (66-89)");
-    assert_eq!(dd.brackets[8].notes, "DD custom b6 (90-100)");
+    assert_eq!(dd.brackets[8].notes, "DD custom b5 (66-89)");
+    assert_eq!(dd.brackets[9].notes, "DD custom b6 (90-100)");
 
     // 2. Assassin: old b4 (52-74) and old b5 (75-84) BOTH overlap new b7 (66-84 Mapping · Waystones);
     //    BOTH custom notes (distinct whole notes preserved intact) and BOTH regex terms MUST survive!
@@ -1458,36 +1460,42 @@ fn v031_f6_per_act_skills_and_gear_priorities_are_pinned_accurately_across_all_3
     );
     assert!(
         dd.brackets[3]
+            .skill_links
+            .iter()
+            .any(|s| s.primary_gem == "Ice Shot")
+    );
+    assert!(
+        dd.brackets[4]
             .spirit_gems
             .contains(&"Wind Dancer".to_string())
     );
     assert!(
-        dd.brackets[3]
+        dd.brackets[4]
             .spirit_gems
             .contains(&"Mirage Deadeye".to_string())
     );
     assert!(
-        !dd.brackets[3]
+        !dd.brackets[4]
             .skill_links
             .iter()
             .any(|s| s.primary_gem == "Tornado Shot")
     );
-    assert!(dd.brackets[4].skill_links.iter().any(|s| {
+    assert!(dd.brackets[5].skill_links.iter().any(|s| {
         s.primary_gem == "Ice Shot" && s.support_gems.contains(&"Rapid Attacks II".to_string())
     }));
     assert!(
-        dd.brackets[5]
+        dd.brackets[6]
             .skill_links
             .iter()
             .any(|s| s.primary_gem == "Tornado Shot")
     );
     assert!(
-        dd.brackets[5]
+        dd.brackets[6]
             .spirit_gems
             .contains(&"Projected Mirage".to_string())
     );
     assert_eq!(
-        dd.brackets[7]
+        dd.brackets[8]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::BodyArmour)
@@ -1495,7 +1503,7 @@ fn v031_f6_per_act_skills_and_gear_priorities_are_pinned_accurately_across_all_3
         Some("Hyrri's Ire")
     );
     assert_eq!(
-        dd.brackets[8]
+        dd.brackets[9]
             .gear_priorities
             .iter()
             .find(|g| g.slot == GearSlot::Offhand)
@@ -1634,7 +1642,7 @@ fn v031_n1_six_single_act_ggg_ranges_with_over_88_passives_append_mapping_withou
     // with zero dropped nodes, zero overlaps, and zero gaps.
     let graph = load_embedded_tree().expect("embedded PoE 2 1.0 tree");
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    let full_nodes = &deadeye.brackets[7].passive_node_ids;
+    let full_nodes = &deadeye.brackets[8].passive_node_ids;
     let (expected_main, expected_asc) = split_main_and_asc(graph, full_nodes);
     assert!(
         expected_main.len() > 88,
@@ -1778,6 +1786,7 @@ fn v031_n2_n3_single_note_preserved_verbatim_whole_note_dedup_and_regex_overflow
             gear_priorities: Vec::new(),
             spirit_gem_entries: Vec::new(),
             passive_node_ids: Vec::new(),
+            pob2_reference_gear: Default::default(),
         };
 
     let mut v030 = CompanionSession::new();

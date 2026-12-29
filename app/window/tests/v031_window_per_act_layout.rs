@@ -138,8 +138,10 @@ fn v031_all_28_starter_brackets_render_per_act_grid_and_tree_slider_with_zero_ov
             );
         }
         assert!(
-            tab1_texts.iter().any(|t| t.contains("Mapping")),
-            "{pack_id} Tab 1 must render 'Mapping' card"
+            tab1_texts
+                .iter()
+                .any(|t| t.contains("Mapping") || t.contains("Maps")),
+            "{pack_id} Tab 1 must render 'Mapping' or 'Maps' progression entry"
         );
         for banned in banned_merged {
             assert!(
@@ -186,7 +188,7 @@ fn v031_all_28_starter_brackets_render_per_act_grid_and_tree_slider_with_zero_ov
         }
     }
 
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
 
     // F6: Pin rendered Act-specific skills & gear priorities on Tab 1 (tall viewport so gear
     // priorities below the fold are verified in real rendered UI text shapes too).
@@ -194,9 +196,9 @@ fn v031_all_28_starter_brackets_render_per_act_grid_and_tree_slider_with_zero_ov
     for (pack_id, bracket_idx, expected_texts) in [
         (
             "ice_shot_deadeye",
-            3usize, // Act 3 (Lv 33-45)
+            4usize, // Act 3 (Lv 33-45)
             &[
-                "Lv 33–45",
+                "33–45",
                 "Ice Shot",
                 "Wind Dancer",
                 "Mirage Deadeye",
@@ -205,23 +207,23 @@ fn v031_all_28_starter_brackets_render_per_act_grid_and_tree_slider_with_zero_ov
         ),
         (
             "ice_shot_deadeye",
-            5usize, // Act 5 (Lv 54-60)
-            &["Lv 54–60", "Tornado Shot", "Projected Mirage"][..],
+            6usize, // Act 5 (Lv 54-60)
+            &["54–60", "Tornado Shot", "Projected Mirage"][..],
         ),
         (
             "eclipse_blade_assassin",
             4usize, // Act 5 (Lv 54-60)
-            &["Lv 54–60", "Nightmare", "Eclipse", "Grim Bargain"][..],
+            &["54–60", "Nightmare", "Eclipse", "Grim Bargain"][..],
         ),
         (
             "minion_army_spirit_walker",
             2usize, // Act 2 Swap (Lv 22-32)
-            &["Lv 22–32", "Pain Offering", "Wild Protector"][..],
+            &["22–32", "Pain Offering", "Wild Protector"][..],
         ),
         (
             "minion_army_spirit_walker",
             5usize, // Act 5 (Lv 54-60)
-            &["Lv 54–60", "Sniper's Mark", "Skeletal Cleric"][..],
+            &["54–60", "Sniper's Mark", "Skeletal Cleric"][..],
         ),
     ] {
         app.select_build_and_sync(pack_id.to_string());

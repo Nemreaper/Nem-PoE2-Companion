@@ -179,7 +179,7 @@ fn f1_branch_first_dfs_reduces_jumps_across_all_21_bundled_brackets_and_separate
         }
     }
 
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
     assert!(
         total_dfs_jumps * 2 < total_bfs_jumps,
         "expected branch-first DFS ({total_dfs_jumps}) to slash non-adjacent jumps vs FIFO BFS ({total_bfs_jumps})"
@@ -196,7 +196,7 @@ fn f1_shortest_connected_path_and_next_frontier_advance_cleanly() {
         .expect("Ranger start");
 
     let empty_taken = BTreeSet::new();
-    let diff0 = project_step_diff(graph, &deadeye, 2, &empty_taken);
+    let diff0 = project_step_diff(graph, &deadeye, 3, &empty_taken);
 
     // Every initial frontier node in main tree must be directly adjacent to Ranger Start (50459).
     let main_frontier: Vec<usize> = diff0
@@ -224,7 +224,7 @@ fn f1_shortest_connected_path_and_next_frontier_advance_cleanly() {
         .iter()
         .find(|n| graph.nodes[n.node_idx].ascendancy.is_none() && n.order >= 8)
         .expect("deep main-tree node");
-    let path = shortest_connected_path_to_node(graph, &deadeye, 2, &empty_taken, target.skill_id);
+    let path = shortest_connected_path_to_node(graph, &deadeye, 3, &empty_taken, target.skill_id);
     assert!(path.len() >= 2, "expected multi-hop path, got {path:?}");
     assert_eq!(*path.last().unwrap(), target.skill_id);
     // First hop touches Ranger Start; every consecutive hop is adjacent; zero Start nodes included.
@@ -577,6 +577,7 @@ Requires: Level 24
             physical_dps: Some(60),
             total_dps: Some(80),
             defenses: ItemDefenseStats::default(),
+            implicit_mods: Vec::new(),
             mods: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 2_000,
@@ -667,7 +668,7 @@ fn f4_gem_catalog_resolves_100_percent_of_21_bundled_brackets_and_exact_attribut
         }
     }
 
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
     assert!(
         missing.is_empty(),
         "every bundled gem must resolve in PoB2 1.0 Gems.lua catalog; missing: {missing:?}"
@@ -694,6 +695,7 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         gear_priorities: Vec::new(),
         spirit_gem_entries: Vec::new(),
         passive_node_ids: Vec::new(),
+        pob2_reference_gear: Default::default(),
     };
 
     for (lvl, expected_act) in [
@@ -738,12 +740,13 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
             }
         }
     }
-    assert_eq!(checked, 28);
+    assert_eq!(checked, 29);
 
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    assert_eq!(deadeye.brackets[1].act_hint, "Act 1");
-    assert_eq!(deadeye.brackets[2].act_hint, "Act 2");
-    assert_eq!(deadeye.brackets[3].act_hint, "Act 3");
+    assert_eq!(deadeye.brackets[1].act_hint, "Act 1 · Lightning Arrow");
+    assert_eq!(deadeye.brackets[2].act_hint, "Act 1 · Ice Shot Swap");
+    assert_eq!(deadeye.brackets[3].act_hint, "Act 2");
+    assert_eq!(deadeye.brackets[4].act_hint, "Act 3");
 
     let huntress = bundled_build_pack_by_id("minion_army_spirit_walker").unwrap();
     assert_eq!(huntress.brackets[4].act_hint, "Minions · Act 4");
@@ -777,12 +780,13 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         notes: Some("My custom Lv 6-14 Act 1 bow note.".to_string()),
     });
 
-    // Inject stale v0.2.4 act_hint labels before persisting to disk.
+    // Inject stale v0.2.4 act_hint labels (and v0.2.4 user_modified = false) before persisting to disk.
     if let Some(pack) = legacy
         .builds
         .iter_mut()
         .find(|b| b.id == "ice_shot_deadeye")
     {
+        pack.user_modified = false;
         pack.brackets[1].act_hint = "Campaign · Act 2".to_string();
         pack.brackets[2].act_hint = "Campaign · Acts 2-3".to_string();
         pack.brackets[3].act_hint = "Campaign · Acts 4-6".to_string();
@@ -799,9 +803,10 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         .iter()
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
-    assert_eq!(up_deadeye.brackets[1].act_hint, "Act 1");
-    assert_eq!(up_deadeye.brackets[2].act_hint, "Act 2");
-    assert_eq!(up_deadeye.brackets[3].act_hint, "Act 3");
+    assert_eq!(up_deadeye.brackets[1].act_hint, "Act 1 · Lightning Arrow");
+    assert_eq!(up_deadeye.brackets[2].act_hint, "Act 1 · Ice Shot Swap");
+    assert_eq!(up_deadeye.brackets[3].act_hint, "Act 2");
+    assert_eq!(up_deadeye.brackets[4].act_hint, "Act 3");
     assert_eq!(
         up_deadeye.brackets[1].notes,
         "My custom Lv 6-14 Act 1 bow note."

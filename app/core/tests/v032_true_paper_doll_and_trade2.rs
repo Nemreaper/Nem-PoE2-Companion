@@ -238,9 +238,10 @@ fn v032_parses_and_routes_life_flask_mana_flask_charms_rings_and_weapon_sets() {
     assert_eq!(charm1.items[0].category, ClipboardItemCategory::Charm);
     assert!(
         charm1.items[0]
-            .mods
+            .implicit_mods
             .iter()
-            .any(|m| m == "Used when you start Bleeding")
+            .any(|m| m == "Used when you start Bleeding"),
+        "charm implicit line must route into implicit_mods"
     );
     assert!(
         !charm1.items[0]
@@ -434,6 +435,7 @@ fn v032_direct_trade2_urls_work_for_all_17_logical_slots_including_flasks_charms
         max_buyout_amount: Some(5),
         max_buyout_currency: Trade2Currency::Exalted,
         cap_req_level: true,
+        ..Trade2Settings::default()
     };
 
     // Equip Weapon Set II Wand + Focus so Set II resolves exact Wand/Focus categories.
@@ -882,6 +884,7 @@ fn f2_exact_poe2_item_class_takes_precedence_over_base_type_keywords_for_all_wea
             physical_dps: None,
             total_dps: None,
             defenses: Default::default(),
+            implicit_mods: Vec::new(),
             mods: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 200,
@@ -909,6 +912,7 @@ fn f2_exact_poe2_item_class_takes_precedence_over_base_type_keywords_for_all_wea
         physical_dps: None,
         total_dps: None,
         defenses: Default::default(),
+        implicit_mods: Vec::new(),
         mods: Vec::new(),
         is_unidentified: false,
         pasted_at_ms: 300,

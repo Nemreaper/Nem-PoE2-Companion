@@ -274,6 +274,7 @@ fn headless_tab1_and_tab2_render_cleanly_at_1280x820_and_960x600() {
 
 fn inspect_rail_shapes(
     shape: &egui::Shape,
+    clip: Rect,
     rail_start_x: f32,
     rail_shape_count: &mut usize,
     max_right: &mut f32,
@@ -281,13 +282,17 @@ fn inspect_rail_shapes(
     match shape {
         egui::Shape::Vec(children) => {
             for child in children {
-                inspect_rail_shapes(child, rail_start_x, rail_shape_count, max_right);
+                inspect_rail_shapes(child, clip, rail_start_x, rail_shape_count, max_right);
             }
         }
         egui::Shape::Noop => {}
         other => {
-            let rect = other.visual_bounding_rect();
-            if rect.is_finite() && rect.width() > 0.0 && rect.min.x >= rail_start_x {
+            let rect = other.visual_bounding_rect().intersect(clip);
+            if rect.is_finite()
+                && rect.width() > 0.0
+                && rect.height() > 0.0
+                && rect.min.x >= rail_start_x
+            {
                 *rail_shape_count += 1;
                 *max_right = max_right.max(rect.max.x);
             }
@@ -331,10 +336,10 @@ fn f2_tab2_click_next_rail_never_overflows_window_width_at_1280x820_or_960x600()
             max_right = 0.0;
             rail_shape_count = 0;
             for clipped in &output.shapes {
-                // Skip only the left canvas clip rect (which clips zoomed-in world geometry).
                 if clipped.clip_rect.max.x >= size.x * 0.85 {
                     inspect_rail_shapes(
                         &clipped.shape,
+                        clipped.clip_rect,
                         rail_start_x,
                         &mut rail_shape_count,
                         &mut max_right,
@@ -584,13 +589,13 @@ fn f7_selected_bracket_idx_clamps_across_bracket_counts_and_renders_live_21_brac
     assert_eq!(app.selected_bracket_idx, 9);
     assert_eq!(app.selected_tree_step_idx, 9);
 
-    // Simulate out-of-bounds persisted index on Deadeye (9 brackets, max index 8).
+    // Simulate out-of-bounds persisted index on Deadeye (10 brackets, max index 9).
     app.select_build_and_sync("ice_shot_deadeye".to_string());
     app.selected_bracket_idx = 99;
     app.selected_tree_step_idx = 99;
     app.clamp_selected_indices();
-    assert_eq!(app.selected_bracket_idx, 8);
-    assert_eq!(app.selected_tree_step_idx, 8);
+    assert_eq!(app.selected_bracket_idx, 9);
+    assert_eq!(app.selected_tree_step_idx, 9);
 
     // Verify rendering Deadeye Act 1 (index 1, 9 brackets) and Spirit Walker Mid CI (index 8, 10 brackets with
     // duplicate Tame Beast structured support badges) succeeds cleanly at 1280x820 and 960x600.
@@ -757,7 +762,7 @@ fn f2_all_21_bundled_brackets_render_within_1280x820_with_zero_overflow_or_colum
         }
     }
 
-    assert_eq!(total_brackets_checked, 28);
+    assert_eq!(total_brackets_checked, 29);
     assert!(global_max_right <= 1280.0 + 0.5);
     assert!(global_blue_max_right <= left_col_limit);
     app.release_background_workers();
@@ -771,13 +776,14 @@ fn f7_tab1_renders_structured_active_and_spirit_support_badges_and_aligns_act_hi
     // 1. F6 / F7 / v0.3.1: infer_act_from_bracket aligns with individual single-Act hints across all bundled brackets.
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
     assert_eq!(infer_act_from_bracket(&deadeye.brackets[0]), 1); // Act 1 · Start (Lv 1-5)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[1]), 1); // Act 1 (Lv 6-15)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[2]), 2); // Act 2 (Lv 16-32)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[3]), 3); // Act 3 (Lv 33-45)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[4]), 4); // Act 4 (Lv 46-53)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[5]), 5); // Act 5 (Lv 54-60)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[6]), 6); // Act 6 (Lv 61-65)
-    assert_eq!(infer_act_from_bracket(&deadeye.brackets[7]), 6); // Mapping · Early Maps
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[1]), 1); // Act 1 · Lightning Arrow (Lv 6-14)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[2]), 1); // Act 1 · Ice Shot Swap (Lv 15)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[3]), 2); // Act 2 (Lv 16-32)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[4]), 3); // Act 3 (Lv 33-45)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[5]), 4); // Act 4 (Lv 46-53)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[6]), 5); // Act 5 (Lv 54-60)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[7]), 6); // Act 6 (Lv 61-65)
+    assert_eq!(infer_act_from_bracket(&deadeye.brackets[8]), 6); // Mapping · Early Maps
 
     let assassin = bundled_build_pack_by_id("eclipse_blade_assassin").unwrap();
     assert_eq!(infer_act_from_bracket(&assassin.brackets[0]), 1); // Act 1

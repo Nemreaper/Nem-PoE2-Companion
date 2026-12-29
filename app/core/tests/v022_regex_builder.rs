@@ -129,8 +129,8 @@ fn all_21_bundled_brackets_across_all_9_slots_generate_valid_bounded_regexes() {
         }
     }
 
-    assert_eq!(total_brackets, 28);
-    assert_eq!(total_slots, 28 * 9);
+    assert_eq!(total_brackets, 29);
+    assert_eq!(total_slots, 29 * 9);
 }
 
 #[test]
@@ -207,6 +207,7 @@ fn hostile_metacharacters_and_quotes_are_sanitized_into_valid_regex() {
     let hostile = GearSlotPriority {
         slot: GearSlot::Weapon,
         recommended_base: Some("Hostile (Bow [Tier 1] +10% \"Quoted\" $a^b*c?\\".to_string()),
+        base_implicit_advice: None,
         ranked_stats: vec![
             "(foo) [bar] +10% \"quoted\" $a^b*c?".to_string(),
             "weird.{1,3}|pipe\\slash?".to_string(),
@@ -235,6 +236,7 @@ fn deduplication_and_any_vs_all_mode_semantics() {
     let boots = GearSlotPriority {
         slot: GearSlot::Boots,
         recommended_base: Some("Ruby Ring / Sapphire Ring".to_string()),
+        base_implicit_advice: None,
         ranked_stats: vec![
             "[Required] #% increased Movement Speed".to_string(),
             "# to maximum Energy Shield (local)".to_string(),
@@ -277,6 +279,7 @@ fn hard_250_char_cap_drops_trailing_tokens_without_corrupting_syntax() {
     let giant = GearSlotPriority {
         slot: GearSlot::BodyArmour,
         recommended_base: None,
+        base_implicit_advice: None,
         ranked_stats: stats,
         leveling_unique: None,
     };
@@ -298,6 +301,7 @@ fn hard_250_char_cap_drops_trailing_tokens_without_corrupting_syntax() {
     let single_huge = GearSlotPriority {
         slot: GearSlot::Helmet,
         recommended_base: None,
+        base_implicit_advice: None,
         ranked_stats: vec!["x".repeat(300)],
         leveling_unique: None,
     };
@@ -360,6 +364,7 @@ fn f1_multibyte_utf8_stats_and_bases_never_panic_and_produce_valid_regex() {
     let unicode_slot = GearSlotPriority {
         slot: GearSlot::BodyArmour,
         recommended_base: Some("Jeunesse éternelle / 최대 갑옷 (Dex Base)".to_string()),
+        base_implicit_advice: None,
         ranked_stats: vec![
             "Life – as much as possible".to_string(),
             "최대 생명력".to_string(),
@@ -486,6 +491,7 @@ fn f3_multibyte_char_limit_boundary_250_vs_251_and_bundled_tooltip_matches() {
     let slot_250 = GearSlotPriority {
         slot: GearSlot::Amulet,
         recommended_base: None,
+        base_implicit_advice: None,
         ranked_stats: vec!["é".repeat(250)],
         leveling_unique: None,
     };
@@ -497,6 +503,7 @@ fn f3_multibyte_char_limit_boundary_250_vs_251_and_bundled_tooltip_matches() {
     let slot_251 = GearSlotPriority {
         slot: GearSlot::Amulet,
         recommended_base: None,
+        base_implicit_advice: None,
         ranked_stats: vec!["é".repeat(251)],
         leveling_unique: None,
     };

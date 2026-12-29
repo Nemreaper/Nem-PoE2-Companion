@@ -221,6 +221,7 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
             gear_priorities: Vec::new(),
             spirit_gem_entries: Vec::new(),
             passive_node_ids: Vec::new(),
+            pob2_reference_gear: BTreeMap::new(),
         }],
         raw_ggg_doc: None,
         source_url: None,
@@ -246,6 +247,10 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
             },
         ],
         user_renamed: false,
+        user_modified: false,
+        recommended_quest_choices: BTreeMap::new(),
+        recommended_attribute_hints: BTreeMap::new(),
+        default_active_stage_idx: None,
     };
 
     let mut live = BTreeSet::new();

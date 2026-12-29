@@ -1,7 +1,9 @@
 //! Window crate library exports for Nem PoE2 Companion.
 
 pub mod app;
+pub mod batch_paste;
 pub mod gear_doll;
+pub mod left_rail;
 pub mod modals;
 pub mod paper_doll_icons;
 pub mod self_update;

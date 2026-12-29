@@ -18,14 +18,14 @@ Solo-first local desktop companion for **Path of Exile 2 (`1.0` — *Conquerors 
 1. **`1. Leveling Guide`**
    - Single-row continuous level bracket strip with `LIVE` marker across individual Acts 1–6 and Mapping brackets.
    - `Skill -> Support` rows with PoE 2 `1.0` gem attribute color badges (`Dex` Green / `Int` Blue / `Str` Red) and count summary.
-   - 9 plain-English `#1`–`#3` gear stat cards that click straight to selecting that exact slot on **`3. Gear & Trade`**.
+   - 9 `#1`–`#6` gear stat cards that click straight to selecting that exact slot on **`3. Gear & Trade`**.
    - **Next Passive Point** quick-jump card above contextual **Act Permanent Bonuses** and **Town Vendor Search** (with expandable per-slot Upgrade Regex Builder capped strictly at 250 characters).
 2. **`2. Passive Tree`**
    - Embedded offline PoE 2 `1.0` vector passive tree (`5,023` nodes, curved PoB2 orbit arcs, cursor-anchored zoom/pan, node search, and camera presets) with a clean 3-state legend (**Taken** / **Click Next** / **This Bracket**).
    - Connected branch-first step numbering (`1 -> 2 -> 3...`), bright Cyan **Next Up** frontier highlights, live `Client.txt` allocate/unallocate tracking, 1-click **Mark Path Taken**, and **Sync Count**.
 3. **`3. Gear & Trade`**
    - Authentic **1:1 PoE 2 Paper Doll** spatial layout powered by **64 embedded dark-fantasy transparent RGBA icons** (32 full-color equipped + 32 sculpted muted-slate empty reliefs) with dynamic per-build & per-Act weapon/off-hand auto-swapping, dual-wield Off Hand horizontal mirroring, synced notched **`[I]`/`[II]` Weapon Set** tabs, and button-free slot tiles.
-   - Single-row **Telemetry Strip** (live `Fire` / `Cold` / `Lightning` / `Chaos` resistance bars, `Equipped X/15`, `Life`, `Weapon DPS`, and `Paste Item (Ctrl+V)`) paired with a **Slot Inspector** featuring plain-English stat priorities, `Matched` / `Next open slot` quick-jump cues, and 1-click **Find Upgrade on Trade2**.
+   - Single-row **Telemetry Strip** (live `Fire` / `Cold` / `Lightning` / `Chaos` resistance bars, `Equipped X/15`, `Life`, `Weapon DPS`, and `Paste Item (Ctrl+V)`) paired with a **Slot Inspector** featuring `#1`–`#6` stat priorities, `Matched` / `Next open slot` quick-jump cues, and 1-click **Find Upgrade on Trade2** with **Instant Buyout Only** toggle.
    - **NeverSink Loot Filter Quick-Deploy Bar** — 5 official strictness tiers (`Regular`, `Semi-Strict` default, `Strict`, `Very Strict`, `Uber Strict`), 1-click **`Deploy Filter`**, live `[Item Filter]` reload confirmation from `Client.txt`, and direct links to [NeverSink-Filter-for-PoE2](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2) (MIT) and [FilterBlade.xyz](https://www.filterblade.xyz/?game=Poe2).
 - **`Campaign Bonuses (X/16)` Slide-Over Drawer** — right-aligned pill in the tab strip opening a clean per-build Acts 1–6 permanent bonus checklist (`24` Weapon Set Passives, `+100` Max Spirit, `+30%` Elemental Resists, `+20` Flat Life, `+5%` Max Life) with your current Act expanded first and completed Acts collapsed.
 - **Settings Gear Popover** — `Client.txt` & PoE 2 Filter Folder pickers, official Trade2 League & Seller Status selectors, build library management (Rename / Edit Bracket / Delete / Restore Starter Builds), and SHA-256 verified **Check Updates**.
@@ -35,10 +35,10 @@ Solo-first local desktop companion for **Path of Exile 2 (`1.0` — *Conquerors 
 
 Download the latest release from [GitHub Releases](https://github.com/Nemreaper/Nem-PoE2-Companion/releases/latest):
 
-- **Windows Installer (Recommended):** `Nem-PoE2-Companion-v0.4.0-windows-x64-setup.exe`
+- **Windows Installer (Recommended):** `Nem-PoE2-Companion-v0.5.0-windows-x64-setup.exe`
   - Per-user install into `%LOCALAPPDATA%\Programs\Nem PoE2 Companion` (no administrator prompt required).
   - Automatically upgrades prior versions while preserving your saved settings and builds in `%LOCALAPPDATA%\NemPoE2Companion`.
-- **Windows Portable ZIP:** `Nem-PoE2-Companion-v0.4.0-windows-x64.zip` — extract anywhere and run `NemPoE2Companion.exe`.
+- **Windows Portable ZIP:** `Nem-PoE2-Companion-v0.5.0-windows-x64.zip` — extract anywhere and run `NemPoE2Companion.exe`.
 
 ### Verify `SHA256SUMS.txt`
 
@@ -46,7 +46,7 @@ Every release publishes a `SHA256SUMS.txt` file covering all `.zip` and `.exe` a
 
 ```powershell
 # Windows (PowerShell) — compare the printed Hash against the matching line in SHA256SUMS.txt
-Get-FileHash .\Nem-PoE2-Companion-v0.4.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Nem-PoE2-Companion-v0.5.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Build From Source

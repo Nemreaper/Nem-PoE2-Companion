@@ -119,9 +119,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Mail Breaker (Dex/Int Base)"
+          "recommended_base": "Mail Breaker (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -129,54 +132,77 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "# to Maximum Darkness"
+            "# to Maximum Darkness",
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills"
           ],
-          "recommended_base": "Phantom Kris (Dex/Int Base)"
+          "recommended_base": "Phantom Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Narrow Hood (Dex Base)"
+          "recommended_base": "Narrow Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
-            "#% to Fire Resistance"
+            "#% to Fire Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Smuggler Coat (Dex Base)"
+          "recommended_base": "Smuggler Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
-            "# to Level of all Melee Skills"
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Swift Bracers (Dex Base)"
+          "recommended_base": "Swift Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
             "# to Level of all Melee Skills",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -184,18 +210,25 @@
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
             "#% to Lightning Resistance",
-            "Look for Rings with Physical or Elemental Damage added to Attacks"
+            "Look for Rings with Physical or Elemental Damage added to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Ruby Ring / Sapphire Ring"
+          "recommended_base": "Ruby Ring / Sapphire Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "#% to Chaos Resistance"
           ],
-          "recommended_base": "Plate Belt"
+          "recommended_base": "Plate Belt",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Early Game Act 1 opener links; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
@@ -342,9 +375,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Mail Breaker (Dex/Int Base)"
+          "recommended_base": "Mail Breaker (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -352,54 +388,77 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "# to Maximum Darkness"
+            "# to Maximum Darkness",
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills"
           ],
-          "recommended_base": "Phantom Kris (Dex/Int Base)"
+          "recommended_base": "Phantom Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Narrow Hood (Dex Base)"
+          "recommended_base": "Narrow Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
-            "#% to Fire Resistance"
+            "#% to Fire Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Smuggler Coat (Dex Base)"
+          "recommended_base": "Smuggler Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
-            "# to Level of all Melee Skills"
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Swift Bracers (Dex Base)"
+          "recommended_base": "Swift Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
             "# to Level of all Melee Skills",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -407,18 +466,25 @@
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
             "#% to Lightning Resistance",
-            "Look for Rings with Physical or Elemental Damage added to Attacks"
+            "Look for Rings with Physical or Elemental Damage added to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Ruby Ring / Sapphire Ring"
+          "recommended_base": "Ruby Ring / Sapphire Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "#% to Chaos Resistance"
           ],
-          "recommended_base": "Plate Belt"
+          "recommended_base": "Plate Belt",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Early Game Act 2 links with Bloodstalker and 1st Trial (First Blood); cap Lightning Res."
@@ -581,9 +647,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Mail Breaker (Dex/Int Base)"
+          "recommended_base": "Mail Breaker (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -591,54 +660,77 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "# to Maximum Darkness"
+            "# to Maximum Darkness",
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills"
           ],
-          "recommended_base": "Phantom Kris (Dex/Int Base)"
+          "recommended_base": "Phantom Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Narrow Hood (Dex Base)"
+          "recommended_base": "Narrow Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
-            "#% to Fire Resistance"
+            "#% to Fire Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Smuggler Coat (Dex Base)"
+          "recommended_base": "Smuggler Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
-            "# to Level of all Melee Skills"
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Swift Bracers (Dex Base)"
+          "recommended_base": "Swift Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
             "# to Level of all Melee Skills",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -646,18 +738,25 @@
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
             "#% to Lightning Resistance",
-            "Look for Rings with Physical or Elemental Damage added to Attacks"
+            "Look for Rings with Physical or Elemental Damage added to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Ruby Ring / Sapphire Ring"
+          "recommended_base": "Ruby Ring / Sapphire Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "#% to Chaos Resistance"
           ],
-          "recommended_base": "Plate Belt"
+          "recommended_base": "Plate Belt",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "2nd Trial unlocks Reaper's Touch; claim Azak Bog (+30 Spirit) and Jiquani's Machinarium (+10% Fire Res)."
@@ -832,9 +931,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Mail Breaker (Dex/Int Base)"
+          "recommended_base": "Mail Breaker (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -842,54 +944,77 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "# to Maximum Darkness"
+            "# to Maximum Darkness",
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills"
           ],
-          "recommended_base": "Phantom Kris (Dex/Int Base)"
+          "recommended_base": "Phantom Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Narrow Hood (Dex Base)"
+          "recommended_base": "Narrow Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
-            "#% to Fire Resistance"
+            "#% to Fire Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Smuggler Coat (Dex Base)"
+          "recommended_base": "Smuggler Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
-            "# to Level of all Melee Skills"
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Swift Bracers (Dex Base)"
+          "recommended_base": "Swift Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
             "# to Level of all Melee Skills",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -897,18 +1022,25 @@
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
             "#% to Lightning Resistance",
-            "Look for Rings with Physical or Elemental Damage added to Attacks"
+            "Look for Rings with Physical or Elemental Damage added to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Ruby Ring / Sapphire Ring"
+          "recommended_base": "Ruby Ring / Sapphire Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "#% to Chaos Resistance"
           ],
-          "recommended_base": "Plate Belt"
+          "recommended_base": "Plate Belt",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Upgrade supports to Tier II (Crescendo II, Swift Affliction II, Retreat II); prepare for Lv 52 Nightmare and Eclipse."
@@ -1116,9 +1248,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Mail Breaker (Dex/Int Base)"
+          "recommended_base": "Mail Breaker (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -1126,54 +1261,77 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "# to Maximum Darkness"
+            "# to Maximum Darkness",
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills"
           ],
-          "recommended_base": "Phantom Kris (Dex/Int Base)"
+          "recommended_base": "Phantom Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Narrow Hood (Dex Base)"
+          "recommended_base": "Narrow Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
-            "#% to Fire Resistance"
+            "#% to Fire Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Smuggler Coat (Dex Base)"
+          "recommended_base": "Smuggler Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
-            "# to Level of all Melee Skills"
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Swift Bracers (Dex Base)"
+          "recommended_base": "Swift Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
             "# to Level of all Melee Skills",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -1181,18 +1339,25 @@
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
             "#% to Lightning Resistance",
-            "Look for Rings with Physical or Elemental Damage added to Attacks"
+            "Look for Rings with Physical or Elemental Damage added to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Ruby Ring / Sapphire Ring"
+          "recommended_base": "Ruby Ring / Sapphire Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "#% to Chaos Resistance"
           ],
-          "recommended_base": "Plate Belt"
+          "recommended_base": "Plate Belt",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Nightmare and Eclipse come online; claim Blighted Crypt (+40 Spirit) for Grim Bargain + Jagged Edge and The Cistern (+5% Max Life)."
@@ -1407,9 +1572,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Mail Breaker (Dex/Int Base)"
+          "recommended_base": "Mail Breaker (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -1417,54 +1585,77 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "# to Maximum Darkness"
+            "# to Maximum Darkness",
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills"
           ],
-          "recommended_base": "Phantom Kris (Dex/Int Base)"
+          "recommended_base": "Phantom Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Narrow Hood (Dex Base)"
+          "recommended_base": "Narrow Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
-            "#% to Fire Resistance"
+            "#% to Fire Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Smuggler Coat (Dex Base)"
+          "recommended_base": "Smuggler Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
           "ranked_stats": [
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
-            "# to Level of all Melee Skills"
+            "# to Level of all Melee Skills",
+            "#% increased Attack Speed",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Swift Bracers (Dex Base)"
+          "recommended_base": "Swift Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "#% to Lightning Resistance"
+            "#% to Lightning Resistance",
+            "#% increased Evasion Rating (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Lizardscale Boots (Dex Base)"
+          "recommended_base": "Lizardscale Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
           "ranked_stats": [
             "# to maximum Life",
             "# to Level of all Melee Skills",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit",
+            "#% increased Critical Hit Chance",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Bloodstone Amulet"
+          "recommended_base": "Bloodstone Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -1472,18 +1663,25 @@
             "Adds # to # Physical Damage to Attacks",
             "# to maximum Life",
             "#% to Lightning Resistance",
-            "Look for Rings with Physical or Elemental Damage added to Attacks"
+            "Look for Rings with Physical or Elemental Damage added to Attacks",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Ruby Ring / Sapphire Ring"
+          "recommended_base": "Ruby Ring / Sapphire Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "# to maximum Life",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance",
+            "# to Strength",
+            "#% to Chaos Resistance"
           ],
-          "recommended_base": "Plate Belt"
+          "recommended_base": "Plate Belt",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Full Early Game campaign tree (86 main + 4 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping."
@@ -1747,9 +1945,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Plate Piercer (Dex/Int Base)"
+          "recommended_base": "Plate Piercer (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -1757,9 +1958,12 @@
             "#% increased Physical Damage (local)",
             "Adds # to # Physical Damage (local)",
             "#% increased Attack Speed (local)",
-            "#% increased Critical Hit Chance (local)"
+            "#% increased Critical Hit Chance (local)",
+            "# to Level of all Melee Skills",
+            "#% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Spectral Kris (Dex/Int Base)"
+          "recommended_base": "Spectral Kris (Dex/Int Base)",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
@@ -1768,9 +1972,11 @@
             "# to maximum Life",
             "#% increased Critical Hit Chance",
             "#% to Fire Resistance",
-            "#% to Cold Resistance"
+            "#% to Cold Resistance",
+            "#% increased Energy Shield (local)"
           ],
-          "recommended_base": "Trapper Hood (Dex Base)"
+          "recommended_base": "Trapper Hood (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
@@ -1779,9 +1985,11 @@
             "#% increased Evasion Rating (local)",
             "# to maximum Life",
             "#% to Cold Resistance",
-            "Gain Deflection Rating equal to #% of Evasion Rating"
+            "Gain Deflection Rating equal to #% of Evasion Rating",
+            "#% increased Energy Shield (local)"
           ],
-          "recommended_base": "Swiftstalker Coat (Dex Base)"
+          "recommended_base": "Swiftstalker Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
@@ -1793,7 +2001,8 @@
             "#% increased Attack Speed",
             "# to Dexterity"
           ],
-          "recommended_base": "Barbed Bracers (Dex Base)"
+          "recommended_base": "Barbed Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
@@ -1805,7 +2014,8 @@
             "#% to Lightning Resistance",
             "Gain Deflection Rating equal to #% of Evasion Rating"
           ],
-          "recommended_base": "Quickslip Shoes (Dex/Int Base)"
+          "recommended_base": "Quickslip Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
@@ -1814,9 +2024,11 @@
             "# to maximum Life",
             "# to Level of all Melee Skills",
             "#% increased Critical Hit Chance",
-            "# to all Attributes"
+            "# to all Attributes",
+            "# to Spirit"
           ],
-          "recommended_base": "Solar Amulet"
+          "recommended_base": "Solar Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -1828,7 +2040,8 @@
             "#% to Lightning Resistance",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Prismatic Ring / Amethyst Ring"
+          "recommended_base": "Prismatic Ring / Amethyst Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
@@ -1836,10 +2049,13 @@
             "+(80-100) to maximum Life",
             "(30-50)% increased Flask Life Recovery rate",
             "(30-40)% more maximum Physical Attack Damage",
-            "30% less minimum Physical Attack Damage"
+            "30% less minimum Physical Attack Damage",
+            "# to maximum Life",
+            "#% to Fire Resistance"
           ],
           "recommended_base": "Ornate Belt",
-          "leveling_unique": "Ryslatha's Coil"
+          "leveling_unique": "Ryslatha's Coil",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Full Midgame tree (123 nodes)."
@@ -2119,7 +2335,8 @@
             "#% increased Critical Hit Chance (local)",
             "Ambushing Hits inflict Corrupted Blood equal to #% of Damage"
           ],
-          "recommended_base": "Plate Piercer (Dex/Int Base)"
+          "recommended_base": "Plate Piercer (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -2128,9 +2345,11 @@
             "+(5-7.5)% to Critical Hit Chance (local)",
             "Hits with this Weapon Impale 5 times (local)",
             "Extracting Impales causes you to recover 1% of Extracted damage as life over 4 seconds",
-            "Targets you have Extracted Impale from cannot ever recover life"
+            "Targets you have Extracted Impale from cannot ever recover life",
+            "#% increased Physical Damage (local)"
           ],
-          "leveling_unique": "Belmund's Bane"
+          "leveling_unique": "Belmund's Bane",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
@@ -2142,7 +2361,8 @@
             "#% to Fire Resistance",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Ancestral Tiara (Int Base)"
+          "recommended_base": "Ancestral Tiara (Int Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
@@ -2154,7 +2374,8 @@
             "#% to Lightning Resistance",
             "Gain Deflection Rating equal to #% of Evasion Rating"
           ],
-          "recommended_base": "Swiftstalker Coat (Dex Base)"
+          "recommended_base": "Swiftstalker Coat (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
@@ -2166,7 +2387,8 @@
             "#% increased Critical Hit Chance",
             "#% increased Attack Speed"
           ],
-          "recommended_base": "Polished Bracers (Dex Base)"
+          "recommended_base": "Polished Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
@@ -2178,7 +2400,8 @@
             "#% to Lightning Resistance",
             "Gain Deflection Rating equal to #% of Evasion Rating"
           ],
-          "recommended_base": "Daggerfoot Shoes (Dex/Int Base)"
+          "recommended_base": "Daggerfoot Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
@@ -2190,7 +2413,8 @@
             "#% increased Critical Damage Bonus",
             "#% increased Global Armour, Evasion and Energy Shield"
           ],
-          "recommended_base": "Stellar Amulet"
+          "recommended_base": "Stellar Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -2204,7 +2428,8 @@
             "#% to Fire Resistance",
             "#% to Lightning Resistance"
           ],
-          "recommended_base": "Prismatic Ring"
+          "recommended_base": "Prismatic Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
@@ -2212,9 +2437,12 @@
             "+(80-100) to maximum Life",
             "(30-50)% increased Flask Life Recovery rate",
             "(30-40)% more maximum Physical Attack Damage",
-            "30% less minimum Physical Attack Damage"
+            "30% less minimum Physical Attack Damage",
+            "# to maximum Life",
+            "#% to Fire Resistance"
           ],
-          "leveling_unique": "Ryslatha's Coil"
+          "leveling_unique": "Ryslatha's Coil",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Full Endgame tree (130 nodes)."
@@ -2498,7 +2726,8 @@
             "Gain # Mana per enemy killed",
             "#% increased Critical Hit Chance (local)"
           ],
-          "recommended_base": "Crescent Dagger (Dex/Int Base)"
+          "recommended_base": "Crescent Dagger (Dex/Int Base)",
+          "base_implicit_advice": "Highest base-crit Dagger (Mail Breaker / Plate Piercer / Crescent Dagger) for crit scaling."
         },
         {
           "slot": "Offhand",
@@ -2507,9 +2736,11 @@
             "+(3.9-9.15)% to Critical Hit Chance (local)",
             "Hits with this Weapon Impale (4-6) times (local)",
             "Extracting Impales causes you to recover 1% of Extracted damage as life over 4 seconds",
-            "Targets you have Extracted Impale from cannot ever recover life"
+            "Targets you have Extracted Impale from cannot ever recover life",
+            "#% increased Physical Damage (local)"
           ],
-          "leveling_unique": "Belmund's Bane"
+          "leveling_unique": "Belmund's Bane",
+          "base_implicit_advice": "Matching high-crit offhand Dagger (Spectral Kris / Phantom Kris) for dual-wield synergy."
         },
         {
           "slot": "Helmet",
@@ -2521,7 +2752,8 @@
             "#% to Fire Resistance",
             "#% to Lightning Resistance"
           ],
-          "recommended_base": "Freebooter Cap (Dex Base)"
+          "recommended_base": "Freebooter Cap (Dex Base)",
+          "base_implicit_advice": "Evasion/ES hybrid hood for Ghost Dance sustain and high base crit/defences."
         },
         {
           "slot": "BodyArmour",
@@ -2530,9 +2762,11 @@
             "#% increased Evasion Rating (local)",
             "#% to Fire Resistance",
             "#% to Cold Resistance",
-            "Gain Deflection Rating equal to #% of Evasion Rating"
+            "Gain Deflection Rating equal to #% of Evasion Rating",
+            "# to maximum Life"
           ],
-          "recommended_base": "Slipstrike Vest (Dex Base)"
+          "recommended_base": "Slipstrike Vest (Dex Base)",
+          "base_implicit_advice": "Evasion/ES coat; aim for high combined Evasion + ES and Spirit if needed."
         },
         {
           "slot": "Gloves",
@@ -2544,7 +2778,8 @@
             "#% increased Attack Speed",
             "Critical Strikes have Culling Strike"
           ],
-          "recommended_base": "Stalking Bracers (Dex Base)"
+          "recommended_base": "Stalking Bracers (Dex Base)",
+          "base_implicit_advice": "Evasion/ES gloves prioritizing flat Physical damage, Attack Speed, and Melee gem levels."
         },
         {
           "slot": "Boots",
@@ -2556,7 +2791,8 @@
             "Gain Deflection Rating equal to #% of Evasion Rating",
             "Immune to Chill"
           ],
-          "recommended_base": "Drakeskin Boots (Dex Base)"
+          "recommended_base": "Drakeskin Boots (Dex Base)",
+          "base_implicit_advice": "Evasion/ES boots with highest Movement Speed tier and uncapped elemental resists."
         },
         {
           "slot": "Amulet",
@@ -2568,7 +2804,8 @@
             "#% increased Critical Hit Chance",
             "Allocates #"
           ],
-          "recommended_base": "Gold Amulet"
+          "recommended_base": "Gold Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) or Jade/Lapis Amulet for Dex/Int gem requirements."
         },
         {
           "slot": "Rings",
@@ -2581,19 +2818,33 @@
             "#% to Cold Resistance",
             "#% to Fire Resistance"
           ],
-          "recommended_base": "Topaz Ring / Prismatic Ring"
+          "recommended_base": "Topaz Ring / Prismatic Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Amethyst Ring implicits matching your lowest uncapped resistance."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "Legacy of <Mage's Legacy> (local)",
-            "All Mage's Legacies have (25-50)% increased effect per duplicate Mage's Legacy you have (local)"
+            "All Mage's Legacies have (25-50)% increased effect per duplicate Mage's Legacy you have (local)",
+            "# to maximum Life",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
           "recommended_base": "Utility Belt",
-          "leveling_unique": "Mageblood"
+          "leveling_unique": "Mageblood",
+          "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
       "notes": "Full Aspirational tree (128 nodes) including Weapon2 swap Runic Shortsword."
     }
-  ]
+  ],
+  "recommended_quest_choices": {
+    "venom_crypts": "ailment_threshold",
+    "tribal_medicine": "ele_deflection_es",
+    "tawhoa_test": "dex_5",
+    "tasalio_test": "int_5",
+    "ngamahu_test": "fire_res_5",
+    "goddess_of_justice": "life_flask_30"
+  }
 }

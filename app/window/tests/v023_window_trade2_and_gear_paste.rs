@@ -290,30 +290,22 @@ fn headless_event_paste_guards_live_zone_badge_and_tab5_trade2_settings() {
     let (ctx, mut app) = build_isolated_app(&temp);
 
     app.select_build_and_sync("ice_shot_deadeye".to_string());
-    app.select_bracket_and_sync_step(2); // david_deadeye_b3 (Lv 15-30, Acts 2-3)
+    app.select_bracket_and_sync_step(3); // david_deadeye_b3 (Act 2)
     app.active_tab = AppTab::LevelingGuide;
 
     let size = Vec2::new(1280.0, 2600.0);
 
-    // 1. Offline -> Guide Fallback + Act 2 Permanent Bonuses.
+    // 1. Offline Act 2 stage -> Left Command Rail reflects Act 2 & -10% resistance penalty.
     let (_, _, _, text_rects) = render_frame(&ctx, &mut app, size, vec![]);
-    assert!(
-        text_rects
-            .iter()
-            .any(|(t, _)| t == "ACT 2 PERMANENT BONUSES")
-    );
-    assert!(text_rects.iter().any(|(t, _)| t == "Guide Fallback"));
+    assert!(text_rects.iter().any(|(t, _)| t.contains("Act 2")));
+    assert!(text_rects.iter().any(|(t, _)| t.contains("Penalty: -10%")));
 
-    // 2. Live Zone G2_2 -> Live Zone badge + Act 2 Permanent Bonuses.
+    // 2. Live Zone G2_2 -> Left Command Rail updates to Lv 24 & Act 2 (-10% penalty).
     app.session.local_status.zone_id = Some("G2_2".to_string());
     app.session.local_status.level = 24;
     let (_, _, _, text_rects) = render_frame(&ctx, &mut app, size, vec![]);
-    assert!(
-        text_rects
-            .iter()
-            .any(|(t, _)| t == "ACT 2 PERMANENT BONUSES")
-    );
-    assert!(text_rects.iter().any(|(t, _)| t == "Live Zone"));
+    assert!(text_rects.iter().any(|(t, _)| t.contains("Act 2")));
+    assert!(text_rects.iter().any(|(t, _)| t.contains("Lv 24")));
 
     // 3. Non-item Event::Paste is ignored; modal open blocks Event::Paste.
     let _ = render_frame(
@@ -469,6 +461,6 @@ fn all_21_bundled_brackets_with_top_upgrades_trade2_and_live_act_have_zero_overf
         }
     }
 
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
     app.release_background_workers();
 }

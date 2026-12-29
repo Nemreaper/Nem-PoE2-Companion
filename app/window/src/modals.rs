@@ -8,12 +8,16 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Frame, Margin, Order, Rect, RichText, ScrollArea, Sense,
     Stroke, StrokeKind, pos2, vec2,
 };
+use std::collections::BTreeMap;
+
 use nem_poe2_core::{
-    BONUS_CATALOG, BonusCatalogRow, SessionEvent, Trade2Status, VERIFIED_TRADE2_LEAGUES,
+    BONUS_CATALOG, BonusCatalogRow, CAMPAIGN_QUEST_CHOICES, CampaignQuestChoiceDef, GearSlot,
+    GearSlotPriority, ManualStatOffset, SessionEvent, SkillLink, Trade2Currency, Trade2Status,
+    VERIFIED_TRADE2_LEAGUES, evaluate_bracket_gem_floor, evaluate_single_gem_floor,
     resolve_display_act,
 };
 
-use crate::app::{CompanionApp, ImportModalTab, now_unix_ms};
+use crate::app::{CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
 use crate::self_update_config::CURRENT_VERSION;
 use crate::theme::{
     self, BG_BASE, BG_ELEVATED, BG_OBSIDIAN, BG_TOPBAR, BG_WELL, BORDER, BORDER_HI, BORDER_STRONG,
@@ -40,6 +44,19 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
 
     let mut close_req = false;
     let mut toggle_req: Option<(String, bool)> = None;
+    let mut quest_choice_req: Option<(String, Option<String>)> = None;
+
+    let active_build_id = app.session.active_build_id.clone();
+    let recommended_quests: BTreeMap<String, String> = app
+        .session
+        .active_build()
+        .map(|b| b.recommended_quest_choices.clone())
+        .unwrap_or_default();
+    let chosen_quests: BTreeMap<String, String> = app
+        .session
+        .quest_choices_for(&active_build_id)
+        .cloned()
+        .unwrap_or_default();
 
     // 1. Dimmed backdrop covering the full screen; clicking outside drawer dismisses it.
     egui::Area::new(egui::Id::unique("v04_bonus_drawer_backdrop"))
@@ -199,7 +216,10 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                                 (body_w - 10.0).max(180.0),
                                                 row,
                                                 false,
+                                                &recommended_quests,
+                                                &chosen_quests,
                                                 &mut toggle_req,
+                                                &mut quest_choice_req,
                                             );
                                         }
                                     }
@@ -276,7 +296,10 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                                             cw,
                                                             row,
                                                             true,
+                                                            &recommended_quests,
+                                                            &chosen_quests,
                                                             &mut toggle_req,
+                                                            &mut quest_choice_req,
                                                         );
                                                     }
                                                 }
@@ -295,26 +318,51 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
             now_ms: now_unix_ms(),
         });
     }
+    if let Some((choice_id, option_id)) = quest_choice_req {
+        app.dispatch_session_event(SessionEvent::SetCampaignQuestChoice {
+            build_id: app.session.active_build_id.clone(),
+            choice_id,
+            option_id,
+        });
+    }
     if close_req {
         app.bonus_drawer_open = false;
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_drawer_bonus_row(
     ui: &mut egui::Ui,
     width: f32,
     row: &'static BonusCatalogRow,
     done: bool,
+    recommended_quests: &BTreeMap<String, String>,
+    chosen_quests: &BTreeMap<String, String>,
     toggle_req: &mut Option<(String, bool)>,
+    quest_choice_req: &mut Option<(String, Option<String>)>,
 ) {
+    let attached_choices: Vec<&'static CampaignQuestChoiceDef> = CAMPAIGN_QUEST_CHOICES
+        .iter()
+        .filter(|c| c.parent_bonus_id == row.id)
+        .collect();
+    let venom_needs_pick = row.id == "b10" && done && !chosen_quests.contains_key("venom_crypts");
+
     Frame::new()
         .fill(BG_WELL)
-        .stroke(Stroke::new(1.0, Color32::from_rgb(0x1C, 0x26, 0x3B)))
+        .stroke(Stroke::new(
+            1.0,
+            if venom_needs_pick {
+                GOLD_V04
+            } else {
+                Color32::from_rgb(0x1C, 0x26, 0x3B)
+            },
+        ))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(11, 8))
         .show(ui, |ui| {
             let inner_w = (width - 24.0).max(140.0);
             ui.set_width(inner_w);
+            ui.spacing_mut().item_spacing.y = 6.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let mut checked = done;
@@ -323,7 +371,7 @@ fn render_drawer_bonus_row(
                 }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.label(
                             RichText::new(format!("Act {}", row.act))
@@ -337,6 +385,15 @@ fn render_drawer_bonus_row(
                                 .size(12.5)
                                 .color(if done { INK_MUTED } else { INK }),
                         );
+                        if venom_needs_pick {
+                            theme::tag_badge(
+                                ui,
+                                "Claimed — pick option",
+                                GOLD_TXT,
+                                GOLD_SOFT,
+                                GOLD_V04,
+                            );
+                        }
                     });
                     ui.label(RichText::new(row.label).size(11.0).color(INK_MUTED));
                 });
@@ -365,6 +422,94 @@ fn render_drawer_bonus_row(
                     }
                 });
             });
+
+            // Verified Campaign Quest Choices attached to `b10` (Act 3 Venom Crypts) or `b12` (5 Act 4 choices).
+            if !attached_choices.is_empty() {
+                for choice in attached_choices {
+                    let chosen = chosen_quests.get(choice.id).map(String::as_str);
+                    let rec = recommended_quests.get(choice.id).map(String::as_str);
+                    Frame::new()
+                        .fill(BG_OBSIDIAN)
+                        .stroke(Stroke::new(1.0, BORDER_V04))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_width((inner_w - 18.0).max(120.0));
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(choice.quest_name)
+                                        .strong()
+                                        .size(11.0)
+                                        .color(CYAN_V04),
+                                );
+                                if chosen.is_some() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("Clear").clicked() {
+                                                *quest_choice_req =
+                                                    Some((choice.id.to_string(), None));
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+                                for opt in choice.options {
+                                    let is_selected = chosen == Some(opt.id);
+                                    let is_rec = rec.is_some_and(|r| {
+                                        r.eq_ignore_ascii_case(opt.id)
+                                            || r.eq_ignore_ascii_case(opt.short_label)
+                                            || r.eq_ignore_ascii_case(opt.label)
+                                    });
+                                    let btn_lbl = if is_rec {
+                                        format!("★ {}", opt.short_label)
+                                    } else {
+                                        opt.short_label.to_string()
+                                    };
+                                    let btn = egui::Button::new(
+                                        RichText::new(btn_lbl).strong().size(10.5).color(
+                                            if is_selected {
+                                                INK
+                                            } else if is_rec {
+                                                GOLD_TXT
+                                            } else {
+                                                INK_MUTED
+                                            },
+                                        ),
+                                    )
+                                    .fill(if is_selected {
+                                        Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 46)
+                                    } else {
+                                        BG_WELL
+                                    })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if is_selected {
+                                            GREEN
+                                        } else if is_rec {
+                                            GOLD_V04
+                                        } else {
+                                            BORDER_V04
+                                        },
+                                    ))
+                                    .corner_radius(CornerRadius::same(4));
+                                    if ui
+                                        .add(btn)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(opt.label)
+                                        .clicked()
+                                    {
+                                        *quest_choice_req =
+                                            Some((choice.id.to_string(), Some(opt.id.to_string())));
+                                    }
+                                }
+                            });
+                        });
+                }
+            }
         });
 }
 
@@ -392,14 +537,6 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
     let mut auto_detect_req = false;
     let mut check_updates_req = false;
     let mut next_trade_settings: Option<nem_poe2_core::Trade2Settings> = None;
-    let mut open_edit_bracket = false;
-    let mut restore_starters_req = false;
-    let mut start_rename: Option<(String, String)> = None;
-    let mut commit_rename = false;
-    let mut cancel_rename = false;
-    let mut start_delete: Option<String> = None;
-    let mut confirm_delete: Option<String> = None;
-    let mut cancel_delete = false;
 
     // Transparent outside-click catcher so clicking anywhere outside the popover dismisses it.
     let area_resp = egui::Area::new(egui::Id::unique("v04_settings_popover"))
@@ -670,107 +807,86 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                         });
                                 });
                             });
+
+                            // 3b. R10 Buyout Currency (all 12 verified currencies), Max Gold Fee (`fee.max`),
+                            //     and Str/Dex/Int attribute requirement cap toggle (`req_filters.str/dex/int`).
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.vertical(|ui| {
+                                    ui.set_width(col_w);
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    ui.label(
+                                        RichText::new("BUYOUT CURRENCY")
+                                            .strong()
+                                            .size(10.5)
+                                            .color(INK_MUTED),
+                                    );
+                                    egui::ComboBox::from_id_salt("v05_settings_currency_combo")
+                                        .selected_text(ts.max_buyout_currency.display_label())
+                                        .width(col_w)
+                                        .show_ui(ui, |ui| {
+                                            for cur in Trade2Currency::ALL {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut ts.max_buyout_currency,
+                                                        cur,
+                                                        cur.display_label(),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    ts_changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.vertical(|ui| {
+                                    ui.set_width(col_w);
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    ui.label(
+                                        RichText::new("MAX GOLD FEE (INSTANT BUYOUT)")
+                                            .strong()
+                                            .size(10.5)
+                                            .color(INK_MUTED),
+                                    );
+                                    let fee_resp = ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut app.settings_trade_max_fee_input,
+                                        )
+                                        .desired_width(col_w)
+                                        .hint_text("e.g. 50000 (blank = no cap)"),
+                                    );
+                                    if fee_resp.changed() {
+                                        let parsed = app
+                                            .settings_trade_max_fee_input
+                                            .trim()
+                                            .parse::<u32>()
+                                            .ok()
+                                            .filter(|&v| v > 0);
+                                        if ts.max_gold_fee != parsed {
+                                            ts.max_gold_fee = parsed;
+                                            ts_changed = true;
+                                        }
+                                    }
+                                });
+                            });
+                            if ui
+                                .checkbox(
+                                    &mut ts.cap_req_attributes,
+                                    RichText::new(
+                                        "Cap Trade2 Str / Dex / Int requirements to Character Stat Tally",
+                                    )
+                                    .size(11.0)
+                                    .color(INK_SECONDARY),
+                                )
+                                .changed()
+                            {
+                                ts_changed = true;
+                            }
                             if ts_changed {
                                 next_trade_settings = Some(ts);
                             }
 
-                            // 4. Quiet Build Library management row (Rename / Edit Bracket / Delete / Restore).
-                            let active_build = app
-                                .session
-                                .active_build()
-                                .map(|b| (b.id.clone(), b.name.clone()));
-                            let missing_starters = app.session.missing_starter_build_count();
-                            let (sep_r, _) =
-                                ui.allocate_exact_size(vec2(body_w, 1.0), Sense::hover());
-                            ui.painter().line_segment(
-                                [sep_r.left_center(), sep_r.right_center()],
-                                Stroke::new(1.0, BORDER_V04),
-                            );
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(
-                                    RichText::new("BUILD:").strong().size(10.5).color(INK_DIM),
-                                );
-                                if let Some((bid, bname)) = &active_build {
-                                    if app.renaming_build_id.as_deref() == Some(bid.as_str()) {
-                                        let r = ui.add(
-                                            egui::TextEdit::singleline(&mut app.rename_build_input)
-                                                .desired_width(160.0)
-                                                .char_limit(48),
-                                        );
-                                        if r.lost_focus()
-                                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                        {
-                                            commit_rename = true;
-                                        }
-                                        if theme::accent_button(
-                                            ui,
-                                            "Save",
-                                            GREEN,
-                                            GREEN_SOFT,
-                                            GREEN,
-                                            !busy_install,
-                                        )
-                                        .clicked()
-                                        {
-                                            commit_rename = true;
-                                        }
-                                        if ui.small_button("Cancel").clicked() {
-                                            cancel_rename = true;
-                                        }
-                                    } else if app.confirm_delete_build_id.as_deref()
-                                        == Some(bid.as_str())
-                                    {
-                                        ui.label(
-                                            RichText::new("Delete active build?")
-                                                .strong()
-                                                .size(11.0)
-                                                .color(RED),
-                                        );
-                                        if theme::accent_button(
-                                            ui,
-                                            "Confirm",
-                                            RED,
-                                            RED_SOFT,
-                                            RED,
-                                            !busy_install,
-                                        )
-                                        .clicked()
-                                        {
-                                            confirm_delete = Some(bid.clone());
-                                        }
-                                        if ui.small_button("Cancel").clicked() {
-                                            cancel_delete = true;
-                                        }
-                                    } else {
-                                        if settings_ghost_btn(ui, "Rename", !busy_install).clicked()
-                                        {
-                                            start_rename = Some((bid.clone(), bname.clone()));
-                                        }
-                                        if settings_ghost_btn(ui, "Edit Bracket", !busy_install)
-                                            .clicked()
-                                        {
-                                            open_edit_bracket = true;
-                                        }
-                                        if settings_ghost_btn(ui, "Delete", !busy_install).clicked()
-                                        {
-                                            start_delete = Some(bid.clone());
-                                        }
-                                    }
-                                }
-                                if missing_starters > 0
-                                    && settings_ghost_btn(
-                                        ui,
-                                        &format!("Restore Starters ({missing_starters})"),
-                                        !busy_install,
-                                    )
-                                    .clicked()
-                                {
-                                    restore_starters_req = true;
-                                }
-                            });
-
-                            // 5. Footer divider + Option A1 Self-Updater status & Check Updates CTA.
+                            // 4. Footer divider + Option A1 Self-Updater status & Check Updates CTA.
                             let (sep2, _) =
                                 ui.allocate_exact_size(vec2(body_w, 1.0), Sense::hover());
                             ui.painter().line_segment(
@@ -871,34 +987,6 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
     }
     if check_updates_req {
         app.updater.start_check(true);
-    }
-    if let Some((bid, bname)) = start_rename {
-        app.confirm_delete_build_id = None;
-        app.renaming_build_id = Some(bid);
-        app.rename_build_input = bname;
-    }
-    if commit_rename {
-        let _ = app.commit_inline_build_rename();
-    }
-    if cancel_rename {
-        app.renaming_build_id = None;
-        app.rename_build_input.clear();
-    }
-    if let Some(bid) = start_delete {
-        app.renaming_build_id = None;
-        app.confirm_delete_build_id = Some(bid);
-    }
-    if let Some(bid) = confirm_delete {
-        app.confirm_delete_build(bid);
-    }
-    if cancel_delete {
-        app.confirm_delete_build_id = None;
-    }
-    if open_edit_bracket {
-        app.open_import_modal(ImportModalTab::EditBracket);
-    }
-    if restore_starters_req {
-        app.restore_starter_builds();
     }
     if close_req {
         app.close_settings_popover();
@@ -1049,6 +1137,15 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     CYAN,
                 ) {
                     app.import_modal_tab = ImportModalTab::Pob2;
+                    app.import_modal_feedback = None;
+                }
+                if theme::seg_button(
+                    ui,
+                    "Maxroll URL",
+                    app.import_modal_tab == ImportModalTab::MaxrollUrl,
+                    CYAN,
+                ) {
+                    app.import_modal_tab = ImportModalTab::MaxrollUrl;
                     app.import_modal_feedback = None;
                 }
                 if theme::seg_button(
@@ -1244,9 +1341,55 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                                     .hint_text("eNr... (Paste PoB2 share code here)"),
                             );
                         });
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut app.import_pob2_load_gear,
+                        RichText::new("Also load PoB2 reference gear into Paper Doll (opt-in)")
+                            .size(11.5)
+                            .color(INK_SECONDARY),
+                    );
+                    ui.add_space(6.0);
                     if theme::primary_button(ui, "Parse PoB2 Share Code", !busy_install).clicked() {
                         app.import_pob2_from_text();
+                    }
+                }
+                ImportModalTab::MaxrollUrl => {
+                    ui.label(
+                        RichText::new(
+                            "Paste a public Maxroll PoE 2 Planner or Build Guide URL (strictly user-initiated HTTPS fetch, zero background scraping, 5-minute local profile cache):",
+                        )
+                        .size(12.0)
+                        .color(INK_SECONDARY),
+                    );
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.import_maxroll_url_input)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("https://maxroll.gg/poe2/planner/<id> or .../build-guides/<slug>"),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "Imports click-by-click passive history, ADR-0006 hover-only +5 attribute hints, leveling skill steps, slot priorities, reference gear, and recommended Act 3–4 quest choices.",
+                        )
+                        .size(11.0)
+                        .color(INK_MUTED),
+                    );
+                    ui.add_space(8.0);
+                    let btn_label = if app.maxroll_importing {
+                        "Importing Maxroll Build..."
+                    } else {
+                        "Import Maxroll URL"
+                    };
+                    if theme::primary_button(
+                        ui,
+                        btn_label,
+                        !busy_install && !app.maxroll_importing,
+                    )
+                    .clicked()
+                    {
+                        app.import_maxroll_from_url(ctx);
                     }
                 }
                 ImportModalTab::EditBracket => {
@@ -1298,6 +1441,1019 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
         });
 
     app.import_modal_open = open;
+}
+
+// ============================================================================
+// V0.5.0 LOADOUT ACTION MODAL (Rename / New Blank / Bind / Import JSON / Delete)
+// ============================================================================
+
+const POE2_CLASSES: &[&str] = &[
+    "Ranger",
+    "Huntress",
+    "Shadow",
+    "Monk",
+    "Warrior",
+    "Marauder",
+    "Witch",
+    "Sorceress",
+    "Mercenary",
+    "Duelist",
+    "Druid",
+    "Templar",
+];
+
+pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) {
+    let Some(mut modal) = app.loadout_action_modal.clone() else {
+        return;
+    };
+    let mut keep_open = true;
+    let mut clear_modal = false;
+
+    let title = match &modal {
+        LoadoutActionModal::Rename { .. } => "Rename Build Loadout",
+        LoadoutActionModal::NewBlank { .. } => "New Blank Build Loadout",
+        LoadoutActionModal::BindCharacter { .. } => "Bind PoE 2 Character",
+        LoadoutActionModal::ImportJson { .. } => "Import Build Loadout JSON",
+        LoadoutActionModal::ConfirmDelete { .. } => "Delete Build Loadout",
+    };
+
+    egui::Window::new(title)
+        .id(egui::Id::unique("v05_loadout_action_modal"))
+        .collapsible(false)
+        .resizable(false)
+        .default_width(440.0)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .open(&mut keep_open)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            match &mut modal {
+                LoadoutActionModal::Rename { build_id, input } => {
+                    ui.label(RichText::new("Build display name:").size(12.0).color(INK_MUTED));
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(input)
+                            .desired_width(380.0)
+                            .char_limit(48),
+                    );
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.horizontal(|ui| {
+                        if (theme::primary_button(ui, "Save Name", true).clicked() || enter)
+                            && !input.trim().is_empty()
+                        {
+                            app.renaming_build_id = Some(build_id.clone());
+                            app.rename_build_input = input.clone();
+                            if app.commit_inline_build_rename() {
+                                clear_modal = true;
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_modal = true;
+                        }
+                    });
+                }
+                LoadoutActionModal::NewBlank {
+                    name,
+                    class_name,
+                    ascendancy,
+                } => {
+                    ui.label(RichText::new("Loadout name:").size(12.0).color(INK_MUTED));
+                    ui.add(
+                        egui::TextEdit::singleline(name)
+                            .desired_width(380.0)
+                            .char_limit(48)
+                            .hint_text("My League Starter"),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Base Class:").size(12.0).color(INK_MUTED));
+                        egui::ComboBox::from_id_salt("v05_new_blank_class")
+                            .selected_text(class_name.as_str())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for &cls in POE2_CLASSES {
+                                    ui.selectable_value(class_name, cls.to_string(), cls);
+                                }
+                            });
+                    });
+                    ui.label(
+                        RichText::new("Ascendancy (optional):")
+                            .size(12.0)
+                            .color(INK_MUTED),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(ascendancy)
+                            .desired_width(240.0)
+                            .char_limit(32)
+                            .hint_text("e.g. Deadeye, Assassin, Spirit Walker"),
+                    );
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Create Blank Loadout", true).clicked() {
+                            let asc = if ascendancy.trim().is_empty() {
+                                None
+                            } else {
+                                Some(ascendancy.trim().to_string())
+                            };
+                            app.create_blank_build(name.clone(), class_name.clone(), asc);
+                            clear_modal = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_modal = true;
+                        }
+                    });
+                }
+                LoadoutActionModal::BindCharacter { build_id, input } => {
+                    ui.label(
+                        RichText::new(
+                            "Bind this build to a PoE 2 character name (leave empty to unbind):",
+                        )
+                        .size(12.0)
+                        .color(INK_MUTED),
+                    );
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(input)
+                            .desired_width(380.0)
+                            .char_limit(40)
+                            .hint_text("Exact in-game character name"),
+                    );
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Save Binding", true).clicked() || enter {
+                            let opt = if input.trim().is_empty() {
+                                None
+                            } else {
+                                Some(input.clone())
+                            };
+                            app.bind_character_to_build(build_id.clone(), opt);
+                            clear_modal = true;
+                        }
+                        if ui.button("Unbind").clicked() {
+                            app.bind_character_to_build(build_id.clone(), None);
+                            clear_modal = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_modal = true;
+                        }
+                    });
+                }
+                LoadoutActionModal::ImportJson { text, error } => {
+                    ui.label(
+                        RichText::new("Paste a plan-only Build Loadout JSON envelope or load a .json file (<= 2 MiB):")
+                            .size(11.5)
+                            .color(INK_MUTED),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Load .json File...").clicked()
+                            && let Some(path) = rfd::FileDialog::new()
+                                .set_title("Import Build Loadout JSON")
+                                .add_filter("Build Loadout JSON", &["json"])
+                                .pick_file()
+                        {
+                            match std::fs::read(&path) {
+                                Ok(bytes) => match app.import_build_loadout_json_bytes(&bytes) {
+                                    Ok(_) => clear_modal = true,
+                                    Err(err) => *error = Some(err),
+                                },
+                                Err(err) => *error = Some(format!("Could not read file: {err}")),
+                            }
+                        }
+                    });
+                    ScrollArea::vertical()
+                        .id_salt("v05_import_json_scroll")
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(text)
+                                    .font(egui::FontId::monospace(10.5))
+                                    .desired_rows(7)
+                                    .desired_width(400.0)
+                                    .hint_text("{\"schema_version\": 1, \"format\": \"nem-poe2-build-loadout\", ...}"),
+                            );
+                        });
+                    if let Some(err) = error {
+                        ui.label(RichText::new(err.as_str()).size(11.5).color(RED));
+                    }
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Import JSON", !text.trim().is_empty())
+                            .clicked()
+                        {
+                            match app.import_build_loadout_json_bytes(text.as_bytes()) {
+                                Ok(_) => clear_modal = true,
+                                Err(err) => *error = Some(err),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_modal = true;
+                        }
+                    });
+                }
+                LoadoutActionModal::ConfirmDelete {
+                    build_id,
+                    build_name,
+                } => {
+                    ui.label(
+                        RichText::new(format!(
+                            "Delete '{build_name}' and all its saved progress, equipped gear, offsets, and bonus tracking?"
+                        ))
+                        .size(12.0)
+                        .color(INK),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Bundled starters can always be recovered via ⋯ -> Restore Starters.",
+                        )
+                        .size(11.0)
+                        .color(INK_MUTED),
+                    );
+                    ui.horizontal(|ui| {
+                        if theme::accent_button(ui, "Delete Build", RED, RED_SOFT, RED, true)
+                            .clicked()
+                        {
+                            app.confirm_delete_build(build_id.clone());
+                            clear_modal = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            clear_modal = true;
+                        }
+                    });
+                }
+            }
+        });
+
+    if !keep_open || clear_modal {
+        app.loadout_action_modal = None;
+    } else {
+        app.loadout_action_modal = Some(modal);
+    }
+}
+
+// ============================================================================
+// V0.5.0 ADDITIVE ± OFFSET POPOVER (LEFT COMMAND RAIL)
+// ============================================================================
+
+pub fn render_offset_popover(app: &mut CompanionApp, ctx: &egui::Context) {
+    if !app.offset_popover_open {
+        return;
+    }
+    let build_id = app.session.active_build_id.clone();
+    if build_id.is_empty() {
+        app.offset_popover_open = false;
+        return;
+    }
+    let mut offset: ManualStatOffset = app.session.manual_stat_offset_for(&build_id);
+    let mut changed = false;
+    let mut reset_req = false;
+    let mut close_req = false;
+
+    let screen = ctx.content_rect();
+    let pos = pos2(
+        (screen.left() + 230.0).min(screen.right() - 280.0),
+        screen.top() + 120.0,
+    );
+
+    egui::Area::new(egui::Id::unique("v05_offset_popover"))
+        .order(Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(BG_BASE)
+                .stroke(Stroke::new(1.0, BORDER_HI))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(248.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Additive ± Stat Offsets")
+                                .strong()
+                                .size(12.5)
+                                .color(INK),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Done").clicked() {
+                                close_req = true;
+                            }
+                        });
+                    });
+                    ui.label(
+                        RichText::new(
+                            "Add jewels, temporary buffs, or missing gear deltas on top of your Character Stat Tally.",
+                        )
+                        .size(10.5)
+                        .color(INK_MUTED),
+                    );
+
+                    for (label, val) in [
+                        ("Strength", &mut offset.str_offset),
+                        ("Dexterity", &mut offset.dex_offset),
+                        ("Intelligence", &mut offset.int_offset),
+                        ("Fire Res %", &mut offset.fire_res_offset),
+                        ("Cold Res %", &mut offset.cold_res_offset),
+                        ("Lightning Res %", &mut offset.lightning_res_offset),
+                        ("Chaos Res %", &mut offset.chaos_res_offset),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(label).size(11.0).color(INK_SECONDARY));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add(egui::DragValue::new(val).speed(1).range(-500..=500)).changed() {
+                                    changed = true;
+                                }
+                            });
+                        });
+                    }
+
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if theme::accent_button(
+                            ui,
+                            "Reset to 0",
+                            GOLD_TXT,
+                            GOLD_SOFT,
+                            GOLD,
+                            !offset.is_zero(),
+                        )
+                        .clicked()
+                        {
+                            reset_req = true;
+                        }
+                    });
+                });
+        });
+
+    if reset_req {
+        app.dispatch_session_event(SessionEvent::ResetManualStatOffset { build_id });
+        app.set_toast("Reset manual stat offsets to 0.", false);
+    } else if changed {
+        app.dispatch_session_event(SessionEvent::SetManualStatOffset { build_id, offset });
+    }
+    if close_req {
+        app.offset_popover_open = false;
+    }
+}
+
+// ============================================================================
+// V0.5.0 EDIT STAGE DRAWER (Ticket 03 foundation, expanded in Ticket 04)
+// ============================================================================
+
+pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
+    if !app.edit_stage_drawer_open {
+        return;
+    }
+    let Some(mut draft) = app.edit_stage_draft.clone() else {
+        app.edit_stage_drawer_open = false;
+        return;
+    };
+    let build_id = app.session.active_build_id.clone();
+    let stage_idx = app.selected_bracket_idx;
+    let can_merge_next = app.session.active_build().is_some_and(|b| {
+        if stage_idx + 1 >= b.brackets.len() {
+            return false;
+        }
+        let a = &b.brackets[stage_idx];
+        let next = &b.brackets[stage_idx + 1];
+        a.max_level.saturating_add(1) == next.min_level
+            && nem_poe2_core::infer_act_from_bracket(a)
+                == nem_poe2_core::infer_act_from_bracket(next)
+    });
+
+    let screen = ctx.content_rect();
+    let drawer_w = 500.0_f32.min((screen.width() - 32.0).max(320.0));
+    let drawer_rect = Rect::from_min_max(pos2(screen.right() - drawer_w, screen.top()), screen.max);
+
+    let mut close_req = false;
+    let mut save_req = false;
+    let mut split_req: Option<u8> = None;
+    let mut merge_req = false;
+
+    egui::Area::new(egui::Id::unique("v05_edit_stage_backdrop"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(3, 5, 10, 175));
+            if resp.clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+                && !drawer_rect.contains(pos)
+            {
+                close_req = true;
+            }
+        });
+
+    egui::Area::new(egui::Id::unique("v05_edit_stage_panel"))
+        .order(Order::Foreground)
+        .fixed_pos(drawer_rect.min)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(BG_BASE)
+                .stroke(Stroke::new(1.0, BORDER_HI))
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    let inner_w = (drawer_w - 2.0).max(280.0);
+                    let inner_h = (screen.height() - 2.0).max(240.0);
+                    ui.set_min_size(vec2(inner_w, inner_h));
+                    ui.set_max_size(vec2(inner_w, inner_h));
+
+                    Frame::new()
+                        .fill(BG_TOPBAR)
+                        .stroke(Stroke::new(1.0, BORDER_V04))
+                        .inner_margin(Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.set_width((inner_w - 32.0).max(200.0));
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Edit Stage · {} (Lv {}-{})",
+                                        draft.act_hint, draft.min_level, draft.max_level
+                                    ))
+                                    .strong()
+                                    .size(14.5)
+                                    .color(INK),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Close").clicked() {
+                                            close_req = true;
+                                        }
+                                        if theme::primary_button(ui, "Save Stage", true).clicked() {
+                                            save_req = true;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+
+                    Frame::new()
+                        .fill(BG_BASE)
+                        .inner_margin(Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            let body_w = (inner_w - 32.0).max(200.0);
+                            let body_h = (inner_h - 68.0).max(160.0);
+                            ui.set_min_size(vec2(body_w, body_h));
+                            ui.set_max_size(vec2(body_w, body_h));
+                            ScrollArea::vertical()
+                                .id_salt("v05_edit_stage_scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_width((body_w - 8.0).max(180.0));
+                                    ui.spacing_mut().item_spacing.y = 8.0;
+
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("Act / Label:")
+                                                .size(11.5)
+                                                .color(INK_MUTED),
+                                        );
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut draft.act_hint)
+                                                .desired_width(150.0),
+                                        );
+                                        ui.label(RichText::new("Lv:").size(11.5).color(INK_MUTED));
+                                        ui.add(
+                                            egui::DragValue::new(&mut draft.min_level)
+                                                .range(1..=100),
+                                        );
+                                        ui.label("-");
+                                        ui.add(
+                                            egui::DragValue::new(&mut draft.max_level)
+                                                .range(1..=100),
+                                        );
+                                    });
+
+                                    // Live Gem Attribute Floor preview for this draft!
+                                    let preview_lv = draft.max_level.max(draft.min_level).max(1);
+                                    let draft_floor =
+                                        evaluate_bracket_gem_floor(&draft, preview_lv);
+                                    Frame::new()
+                                        .fill(BG_WELL)
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if draft_floor.has_unknown_gems() {
+                                                GOLD_V04
+                                            } else {
+                                                BORDER_V04
+                                            },
+                                        ))
+                                        .corner_radius(CornerRadius::same(5))
+                                        .inner_margin(Margin::symmetric(8, 5))
+                                        .show(ui, |ui| {
+                                            ui.set_width((body_w - 28.0).max(160.0));
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Live Gem Floor (Lv {preview_lv}): S{} D{} I{}",
+                                                        draft_floor.str_req,
+                                                        draft_floor.dex_req,
+                                                        draft_floor.int_req
+                                                    ))
+                                                    .monospace()
+                                                    .strong()
+                                                    .size(10.5)
+                                                    .color(CYAN_V04),
+                                                );
+                                                if !draft_floor.unknown_gems.is_empty() {
+                                                    theme::tag_badge(
+                                                        ui,
+                                                        &format!(
+                                                            "Unknown: {}",
+                                                            draft_floor.unknown_gems.join(", ")
+                                                        ),
+                                                        GOLD_TXT,
+                                                        GOLD_SOFT,
+                                                        GOLD_V04,
+                                                    );
+                                                }
+                                            });
+                                        });
+
+                                    // Active Skill Gems & Supports Editor.
+                                    ui.separator();
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("ACTIVE SKILL GEMS & SUPPORTS")
+                                                .strong()
+                                                .size(10.5)
+                                                .color(BRAND),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("+ Add Skill").clicked() {
+                                                    draft.skill_links.push(SkillLink {
+                                                        primary_gem: String::new(),
+                                                        support_gems: Vec::new(),
+                                                        note: None,
+                                                        change_tag: None,
+                                                    });
+                                                }
+                                            },
+                                        );
+                                    });
+                                    let mut remove_skill_idx: Option<usize> = None;
+                                    for (idx, link) in draft.skill_links.iter_mut().enumerate() {
+                                        let is_primary_unknown = !link.primary_gem.trim().is_empty()
+                                            && evaluate_single_gem_floor(
+                                                &link.primary_gem,
+                                                preview_lv,
+                                                false,
+                                            )
+                                            .is_none();
+                                        Frame::new()
+                                            .fill(BG_WELL)
+                                            .stroke(Stroke::new(1.0, BORDER_V04))
+                                            .corner_radius(CornerRadius::same(5))
+                                            .inner_margin(Margin::symmetric(8, 5))
+                                            .show(ui, |ui| {
+                                                ui.set_width((body_w - 28.0).max(160.0));
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Skill:")
+                                                            .size(10.5)
+                                                            .color(INK_MUTED),
+                                                    );
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut link.primary_gem,
+                                                        )
+                                                        .id_salt(("v05_edit_skill_p", idx))
+                                                        .desired_width(180.0),
+                                                    );
+                                                    if is_primary_unknown {
+                                                        theme::tag_badge(
+                                                            ui,
+                                                            "Unknown",
+                                                            GOLD_TXT,
+                                                            GOLD_SOFT,
+                                                            GOLD_V04,
+                                                        );
+                                                    }
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(
+                                                            egui::Align::Center,
+                                                        ),
+                                                        |ui| {
+                                                            if ui.small_button("×").clicked() {
+                                                                remove_skill_idx = Some(idx);
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                                let mut sup_csv = link.support_gems.join(", ");
+                                                let sup_resp = ui.add(
+                                                    egui::TextEdit::singleline(&mut sup_csv)
+                                                        .id_salt(("v05_edit_skill_s", idx))
+                                                        .desired_width((body_w - 44.0).max(150.0))
+                                                        .hint_text(
+                                                            "Supports (comma-separated, e.g. Rapid Attacks I, Martial Tempo)",
+                                                        ),
+                                                );
+                                                if sup_resp.changed() {
+                                                    link.support_gems = sup_csv
+                                                        .split(',')
+                                                        .map(|s| s.trim().to_string())
+                                                        .filter(|s| !s.is_empty())
+                                                        .collect();
+                                                }
+                                                let unk_sups: Vec<&str> = link
+                                                    .support_gems
+                                                    .iter()
+                                                    .filter(|s| {
+                                                        evaluate_single_gem_floor(
+                                                            s, preview_lv, true,
+                                                        )
+                                                        .is_none()
+                                                    })
+                                                    .map(String::as_str)
+                                                    .collect();
+                                                if !unk_sups.is_empty() {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "⚠ Unknown support: {}",
+                                                            unk_sups.join(", ")
+                                                        ))
+                                                        .size(9.5)
+                                                        .color(GOLD_TXT),
+                                                    );
+                                                }
+                                            });
+                                    }
+                                    if let Some(i) = remove_skill_idx {
+                                        draft.skill_links.remove(i);
+                                    }
+
+                                    // Spirit Gems Editor.
+                                    ui.separator();
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("SPIRIT GEMS")
+                                                .strong()
+                                                .size(10.5)
+                                                .color(CYAN_V04),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("+ Add Spirit").clicked() {
+                                                    draft.spirit_gems.push(String::new());
+                                                }
+                                            },
+                                        );
+                                    });
+                                    let mut remove_spirit_idx: Option<usize> = None;
+                                    for (idx, sp) in draft.spirit_gems.iter_mut().enumerate() {
+                                        let unk = !sp.trim().is_empty()
+                                            && evaluate_single_gem_floor(sp, preview_lv, false)
+                                                .is_none();
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(sp)
+                                                    .id_salt(("v05_edit_spirit", idx))
+                                                    .desired_width(220.0)
+                                                    .hint_text("e.g. Herald of Ice"),
+                                            );
+                                            if unk {
+                                                theme::tag_badge(
+                                                    ui,
+                                                    "Unknown",
+                                                    GOLD_TXT,
+                                                    GOLD_SOFT,
+                                                    GOLD_V04,
+                                                );
+                                            }
+                                            if ui.small_button("×").clicked() {
+                                                remove_spirit_idx = Some(idx);
+                                            }
+                                        });
+                                    }
+                                    if let Some(i) = remove_spirit_idx {
+                                        draft.spirit_gems.remove(i);
+                                    }
+
+                                    // Gear Priority Ladders (#1-#6) + Base/Implicit Advice Editor.
+                                    ui.separator();
+                                    ui.label(
+                                        RichText::new("GEAR PRIORITY LADDER (#1–#6) & BASE ADVICE")
+                                            .strong()
+                                            .size(10.5)
+                                            .color(BRAND),
+                                    );
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                                        for &slot in &GearSlot::ALL {
+                                            if theme::seg_button(
+                                                ui,
+                                                slot.display_name(),
+                                                app.edit_stage_selected_slot == slot,
+                                                BRAND,
+                                            ) {
+                                                app.edit_stage_selected_slot = slot;
+                                            }
+                                        }
+                                    });
+                                    let sel_slot = app.edit_stage_selected_slot;
+                                    if !draft.gear_priorities.iter().any(|g| g.slot == sel_slot) {
+                                        draft.gear_priorities.push(GearSlotPriority {
+                                            slot: sel_slot,
+                                            recommended_base: None,
+                                            base_implicit_advice: None,
+                                            ranked_stats: Vec::new(),
+                                            leveling_unique: None,
+                                        });
+                                    }
+                                    if let Some(gp) = draft
+                                        .gear_priorities
+                                        .iter_mut()
+                                        .find(|g| g.slot == sel_slot)
+                                    {
+                                        while gp.ranked_stats.len() < 6 {
+                                            gp.ranked_stats.push(String::new());
+                                        }
+                                        let mut rec_base =
+                                            gp.recommended_base.clone().unwrap_or_default();
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("Base:")
+                                                    .size(10.5)
+                                                    .color(INK_MUTED),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::TextEdit::singleline(&mut rec_base)
+                                                        .id_salt(("v05_edit_base", sel_slot))
+                                                        .desired_width(160.0),
+                                                )
+                                                .changed()
+                                            {
+                                                gp.recommended_base =
+                                                    (!rec_base.trim().is_empty())
+                                                        .then_some(rec_base);
+                                            }
+                                            let mut uniq =
+                                                gp.leveling_unique.clone().unwrap_or_default();
+                                            ui.label(
+                                                RichText::new("Unique:")
+                                                    .size(10.5)
+                                                    .color(INK_MUTED),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::TextEdit::singleline(&mut uniq)
+                                                        .id_salt(("v05_edit_uniq", sel_slot))
+                                                        .desired_width(120.0),
+                                                )
+                                                .changed()
+                                            {
+                                                gp.leveling_unique =
+                                                    (!uniq.trim().is_empty()).then_some(uniq);
+                                            }
+                                        });
+
+                                        let mut advice =
+                                            gp.base_implicit_advice.clone().unwrap_or_default();
+                                        ui.label(
+                                            RichText::new("Base / Implicit Advice:")
+                                                .size(10.5)
+                                                .color(INK_MUTED),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut advice)
+                                                    .id_salt(("v05_edit_advice", sel_slot))
+                                                    .desired_width((body_w - 20.0).max(160.0)),
+                                            )
+                                            .changed()
+                                        {
+                                            gp.base_implicit_advice =
+                                                (!advice.trim().is_empty()).then_some(advice);
+                                        }
+
+                                        for idx in 0..6 {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("#{}", idx + 1))
+                                                        .monospace()
+                                                        .strong()
+                                                        .size(10.5)
+                                                        .color(if idx < 3 {
+                                                            BRAND
+                                                        } else {
+                                                            INK_DIM
+                                                        }),
+                                                );
+                                                ui.add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut gp.ranked_stats[idx],
+                                                    )
+                                                    .id_salt(("v05_edit_stat", sel_slot, idx))
+                                                    .desired_width((body_w - 50.0).max(150.0)),
+                                                );
+                                            });
+                                        }
+                                    }
+
+                                    ui.separator();
+                                    ui.label(
+                                        RichText::new("Vendor Search Regex:")
+                                            .strong()
+                                            .size(11.0)
+                                            .color(INK_MUTED),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut draft.vendor_regex)
+                                            .font(egui::FontId::monospace(11.0))
+                                            .desired_width(body_w - 16.0),
+                                    );
+
+                                    ui.label(
+                                        RichText::new("Coaching Notes:")
+                                            .strong()
+                                            .size(11.0)
+                                            .color(INK_MUTED),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut draft.notes)
+                                            .desired_rows(4)
+                                            .desired_width(body_w - 16.0),
+                                    );
+
+                                    ui.separator();
+                                    ui.label(
+                                        RichText::new("STAGE STRUCTURE (SPLIT / MERGE)")
+                                            .strong()
+                                            .size(10.5)
+                                            .color(BRONZE),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("Split at level:")
+                                                .size(11.5)
+                                                .color(INK_MUTED),
+                                        );
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut app.edit_stage_split_level_input,
+                                            )
+                                            .desired_width(48.0),
+                                        );
+                                        let parsed_split = app
+                                            .edit_stage_split_level_input
+                                            .trim()
+                                            .parse::<u8>()
+                                            .ok();
+                                        let can_split = parsed_split.is_some_and(|lv| {
+                                            lv > draft.min_level && lv <= draft.max_level
+                                        });
+                                        if theme::accent_button(
+                                            ui,
+                                            "Split Stage",
+                                            CYAN,
+                                            CYAN_SOFT,
+                                            CYAN,
+                                            can_split,
+                                        )
+                                        .clicked()
+                                            && let Some(lv) = parsed_split
+                                        {
+                                            split_req = Some(lv);
+                                        }
+                                        if theme::accent_button(
+                                            ui,
+                                            "Merge With Next",
+                                            GOLD_TXT,
+                                            GOLD_SOFT,
+                                            GOLD,
+                                            can_merge_next,
+                                        )
+                                        .clicked()
+                                        {
+                                            merge_req = true;
+                                        }
+                                    });
+                                });
+                        });
+                });
+        });
+
+    if save_req {
+        draft
+            .skill_links
+            .retain(|l| !l.primary_gem.trim().is_empty());
+        draft.spirit_gems.retain(|s| !s.trim().is_empty());
+        for gp in &mut draft.gear_priorities {
+            gp.ranked_stats.retain(|s| !s.trim().is_empty());
+        }
+        app.dispatch_session_event(SessionEvent::UpdateStage {
+            build_id,
+            stage_idx,
+            stage: draft,
+        });
+        app.sync_edit_buffers_from_selected_bracket();
+        app.refresh_slot_regex_builder_for_current_bracket(false);
+        app.set_toast("Saved stage changes.", false);
+        app.edit_stage_drawer_open = false;
+        app.edit_stage_draft = None;
+    } else if let Some(lv) = split_req {
+        app.dispatch_session_event(SessionEvent::SplitStage {
+            build_id,
+            stage_idx,
+            split_level: lv,
+        });
+        app.clamp_selected_indices();
+        app.set_toast(format!("Split stage at Lv {lv}."), false);
+        app.edit_stage_drawer_open = false;
+        app.edit_stage_draft = None;
+    } else if merge_req {
+        app.dispatch_session_event(SessionEvent::MergeAdjacentStages {
+            build_id,
+            first_stage_idx: stage_idx,
+        });
+        app.clamp_selected_indices();
+        app.set_toast("Merged adjacent same-Act stages.", false);
+        app.edit_stage_drawer_open = false;
+        app.edit_stage_draft = None;
+    } else if close_req {
+        app.edit_stage_drawer_open = false;
+        app.edit_stage_draft = None;
+    } else {
+        app.edit_stage_draft = Some(draft);
+    }
+}
+
+// ============================================================================
+// V0.5.0 OPT-IN LOAD POB2 REFERENCE GEAR CONFIRMATION MODAL (TICKET 06)
+// ============================================================================
+
+pub fn render_pob2_gear_confirm_modal(app: &mut CompanionApp, ctx: &egui::Context) {
+    if !app.pob2_gear_confirm_open {
+        return;
+    }
+    let build_id = app.session.active_build_id.clone();
+    let conflicts = app
+        .session
+        .pob2_reference_gear_conflicts(&build_id, app.selected_bracket_idx);
+    let slot_count = app
+        .session
+        .pob2_reference_gear_for(&build_id, app.selected_bracket_idx)
+        .map(|(_, m)| m.len())
+        .unwrap_or(0);
+
+    let mut open = true;
+    let mut confirm_req = false;
+    let mut cancel_req = false;
+
+    egui::Window::new("Load PoB2 Reference Gear")
+        .id(egui::Id::unique("v05_pob2_gear_confirm_modal"))
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.label(
+                RichText::new(format!(
+                    "Load {slot_count} PoB2 reference gear slot(s) into the Paper Doll for this stage?"
+                ))
+                .strong()
+                .size(12.5)
+                .color(INK),
+            );
+            if !conflicts.is_empty() {
+                let conflict_names: Vec<&str> =
+                    conflicts.iter().map(|s| s.display_name()).collect();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "The following live equipped slots will be overwritten: {}. Untouched slots stay preserved unless cleared below.",
+                            conflict_names.join(", ")
+                        ))
+                        .size(11.5)
+                        .color(GOLD_TXT),
+                    )
+                    .wrap(),
+                );
+            }
+            ui.checkbox(
+                &mut app.pob2_gear_clear_others,
+                RichText::new("Clear other slots first")
+                    .size(11.5)
+                    .color(INK_SECONDARY),
+            );
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "Load PoB2 Gear", slot_count > 0).clicked() {
+                    confirm_req = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel_req = true;
+                }
+            });
+        });
+
+    if confirm_req {
+        let clear_others = app.pob2_gear_clear_others;
+        let _ = app.apply_load_pob2_reference_gear(clear_others);
+    } else if cancel_req || !open {
+        app.pob2_gear_confirm_open = false;
+    }
 }
 
 #[allow(dead_code)]

@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use eframe::egui;
 use nem_poe2_core::{
-    DEFAULT_TAIL_POLL_INTERVAL, LogEvent, LogTailer, NeverSinkDeployReceipt, NeverSinkError,
-    NeverSinkStrictness, TailerEvent, deploy_neversink_filter,
+    DEFAULT_TAIL_POLL_INTERVAL, LogEvent, LogTailer, MaxrollError, MaxrollImportReceipt,
+    NeverSinkDeployReceipt, NeverSinkError, NeverSinkStrictness, TailerEvent,
+    deploy_neversink_filter, import_maxroll_url,
 };
 
 /// Running read-only `Client.txt` tailer thread handle.
@@ -123,12 +124,34 @@ impl Drop for NeverSinkDeployWorker {
     }
 }
 
+struct MaxrollImportWorker {
+    rx: Receiver<Result<MaxrollImportReceipt, MaxrollError>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl MaxrollImportWorker {
+    fn shutdown(mut self) {
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for MaxrollImportWorker {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Owns all non-updater background workers (`LogTailer` + on-demand NeverSink
-/// deploy worker) so `release_background_workers()` and
-/// `restart_background_workers()` execute cleanly in deterministic order.
+/// deploy worker + on-demand Maxroll URL import worker) so `release_background_workers()`
+/// and `restart_background_workers()` execute cleanly in deterministic order.
 pub struct BackgroundWorkers {
     tailer: Option<LogTailerWorker>,
     neversink: Option<NeverSinkDeployWorker>,
+    maxroll: Option<MaxrollImportWorker>,
     tail_poll_interval: Duration,
 }
 
@@ -171,6 +194,7 @@ impl BackgroundWorkers {
             Self {
                 tailer,
                 neversink: None,
+                maxroll: None,
                 tail_poll_interval,
             },
             seed_events,
@@ -250,6 +274,52 @@ impl BackgroundWorkers {
         result
     }
 
+    pub fn is_maxroll_importing(&self) -> bool {
+        self.maxroll.is_some()
+    }
+
+    /// Spawns a strictly user-initiated one-shot thread to fetch, cache, and
+    /// parse a Maxroll PoE 2 Planner or Build Guide URL.
+    pub fn start_maxroll_import(
+        &mut self,
+        ctx: egui::Context,
+        raw_url: String,
+        data_dir: PathBuf,
+    ) -> Result<(), String> {
+        if self.maxroll.is_some() {
+            return Err("A Maxroll URL import is already in progress.".to_string());
+        }
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name("nem-maxroll-import".into())
+            .spawn(move || {
+                let res = import_maxroll_url(&raw_url, &data_dir);
+                let _ = tx.send(res);
+                ctx.request_repaint();
+            })
+            .map_err(|e| format!("Could not spawn Maxroll import thread: {e}"))?;
+        self.maxroll = Some(MaxrollImportWorker {
+            rx,
+            handle: Some(handle),
+        });
+        Ok(())
+    }
+
+    /// Polls the on-demand Maxroll URL import worker and joins it once complete.
+    pub fn poll_maxroll_import(&mut self) -> Option<Result<MaxrollImportReceipt, MaxrollError>> {
+        let result = match self.maxroll.as_ref()?.rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(MaxrollError::Network(
+                "Maxroll import worker exited unexpectedly".to_string(),
+            ))),
+        };
+        if let Some(worker) = self.maxroll.take() {
+            worker.shutdown();
+        }
+        result
+    }
+
     /// Updates `Client.txt` path and restarts only the read-only `LogTailer`.
     pub fn restart_tailer(&mut self, new_path: Option<PathBuf>) -> (Vec<LogEvent>, Option<String>) {
         let (events, _end_offset, err) = self.restart_tailer_with_offset(new_path);
@@ -284,6 +354,9 @@ impl BackgroundWorkers {
         }
         if let Some(ns) = self.neversink.take() {
             ns.shutdown();
+        }
+        if let Some(mr) = self.maxroll.take() {
+            mr.shutdown();
         }
     }
 

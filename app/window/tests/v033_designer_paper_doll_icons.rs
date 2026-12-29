@@ -380,7 +380,7 @@ fn v033_app_build_switch_immediately_refreshes_level_act_bracket_step_and_persis
     let temp = tempfile::tempdir().expect("tempdir");
     let (ctx, mut app) = build_isolated_app(&temp);
 
-    // Build A: Deadeye at Lv 42, Act 3 (bracket 3, step 3).
+    // Build A: Deadeye at Lv 42, Act 3 (bracket 4, step 4).
     app.select_build_and_sync("ice_shot_deadeye".to_string());
     app.dispatch_session_event(SessionEvent::Log(LogEvent::LevelUp {
         character_name: "RangerAlpha".to_string(),
@@ -396,8 +396,8 @@ fn v033_app_build_switch_immediately_refreshes_level_act_bracket_step_and_persis
         zone_name: "Sandswept Marsh".to_string(),
     }));
     assert_eq!(app.session.local_status.level, 42);
-    assert_eq!(app.selected_bracket_idx, 3);
-    assert_eq!(app.selected_tree_step_idx, 3);
+    assert_eq!(app.selected_bracket_idx, 4);
+    assert_eq!(app.selected_tree_step_idx, 4);
 
     // Build B: Assassin at Lv 12, Act 1 (bracket 0, step 0).
     app.select_build_and_sync("eclipse_blade_assassin".to_string());
@@ -419,19 +419,17 @@ fn v033_app_build_switch_immediately_refreshes_level_act_bracket_step_and_persis
     assert_eq!(app.session.local_status.level, 12);
     assert_eq!(app.selected_bracket_idx, 0);
 
-    // Switch back to Deadeye -> MUST immediately restore Lv 42, Act 3, bracket 3, step 3 & telemetry text!
+    // Switch back to Deadeye -> MUST immediately restore Lv 42, Act 3, bracket 4, step 4 & telemetry text!
     app.select_build_and_sync("ice_shot_deadeye".to_string());
     assert_eq!(app.session.local_status.level, 42);
-    assert_eq!(app.selected_bracket_idx, 3);
-    assert_eq!(app.selected_tree_step_idx, 3);
+    assert_eq!(app.selected_bracket_idx, 4);
+    assert_eq!(app.selected_tree_step_idx, 4);
 
     let frame = render_frame(&ctx, &mut app, Vec2::new(1280.0, 820.0), vec![]);
     assert!(
-        frame
-            .text_rects
-            .iter()
-            .any(|(t, _)| t.contains("Act 3") && t.contains("Lv 42")),
-        "Telemetry strip must immediately display Act 3 · Lv 42 on switching back to Deadeye"
+        frame.text_rects.iter().any(|(t, _)| t.contains("Act 3"))
+            && frame.text_rects.iter().any(|(t, _)| t.contains("Lv 42")),
+        "Left Command Rail must immediately display Act 3 and Lv 42 on switching back to Deadeye"
     );
 
     // Restart app -> Build A & Build B progress remain intact!
@@ -441,7 +439,7 @@ fn v033_app_build_switch_immediately_refreshes_level_act_bracket_step_and_persis
     let (_ctx2, mut app2) = build_isolated_app(&temp);
     assert_eq!(app2.session.active_build_id, "ice_shot_deadeye");
     assert_eq!(app2.session.local_status.level, 42);
-    assert_eq!(app2.selected_bracket_idx, 3);
+    assert_eq!(app2.selected_bracket_idx, 4);
 
     app2.select_build_and_sync("eclipse_blade_assassin".to_string());
     assert_eq!(app2.session.local_status.level, 12);
@@ -692,6 +690,7 @@ fn f6_element_specific_priority_checkmarks_and_f8_long_item_name_zero_overflow_a
     let cold_weapon_prio = GearSlotPriority {
         slot: GearSlot::Weapon,
         recommended_base: Some("Dualstring Bow".to_string()),
+        base_implicit_advice: None,
         ranked_stats: vec![
             "Adds # to # Cold Damage (local)".to_string(),
             "#% to Cold Resistance".to_string(),

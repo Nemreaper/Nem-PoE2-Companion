@@ -201,11 +201,11 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
     let mut session = CompanionSession::new();
     assert_eq!(session.active_build_id, "eclipse_blade_assassin");
 
-    // 3 bundled live Maxroll PoE 2 1.0 packs: 9 Assassin, 10 Spirit Walker, 9 Deadeye (28 total).
+    // 3 bundled live Maxroll PoE 2 1.0 packs: 9 Assassin, 10 Spirit Walker, 10 Deadeye (29 total).
     let packs = bundled_build_packs();
     assert_eq!(packs.len(), 3);
     let total_brackets: usize = packs.iter().map(|p| p.brackets.len()).sum();
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
 
     let expected_ranges = [
         (
@@ -241,7 +241,8 @@ fn session_handles_ascendancy_level_ups_bracket_advance_and_build_switch_suggest
             "ice_shot_deadeye",
             vec![
                 (1, 5),
-                (6, 15),
+                (6, 14),
+                (15, 15),
                 (16, 32),
                 (33, 45),
                 (46, 53),

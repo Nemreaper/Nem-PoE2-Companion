@@ -14,17 +14,17 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextureHandle, Ui, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2,
 };
 use nem_poe2_core::{
     EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation, GearEvaluationSummary,
-    GearSlotPriority, ItemRarity, LevelBracket, NeverSinkStrictness, SessionEvent,
-    SlotUpgradeGrade, WeaponSet, aggregate_equipped_totals_for_weapon_set, normalize_stat_phrase,
-    resolve_trade2_stat_id,
+    GearSlotPriority, ItemRarity, LevelBracket, NeverSinkStrictness, ResistanceKind, SessionEvent,
+    SlotUpgradeGrade, Trade2Status, WeaponSet, aggregate_equipped_totals_for_weapon_set,
+    is_generic_elemental_resistance_priority, normalize_stat_phrase, resolve_trade2_stat_id,
 };
 
-use crate::app::CompanionApp;
+use crate::app::{CompanionApp, now_unix_ms};
 use crate::paper_doll_icons::{
     PaperDollIconKey, fit_aspect_rect, resolve_slot_icon_key, slot_icon_uv,
 };
@@ -47,7 +47,6 @@ const HOVER_BORDER: Color32 = Color32::from_rgb(0x3E, 0x54, 0x7A);
 const CHARM_FRAME_BG: Color32 = Color32::from_rgb(0x0A, 0x0F, 0x1A);
 const CHARM_FRAME_BORDER: Color32 = Color32::from_rgb(0x2A, 0x38, 0x54);
 const META_WELL_BORDER: Color32 = Color32::from_rgb(0x1B, 0x24, 0x36);
-const TRACK_BG: Color32 = Color32::from_rgb(0x1B, 0x24, 0x36);
 
 const TXT_PRIMARY: Color32 = Color32::from_rgb(0xED, 0xF2, 0xFA);
 const TXT_MUTED: Color32 = Color32::from_rgb(0x8F, 0xA1, 0xBE);
@@ -60,11 +59,6 @@ const ACCENT_ORANGE_DARK_TXT: Color32 = Color32::from_rgb(0x08, 0x0C, 0x14);
 const ACCENT_CYAN: Color32 = Color32::from_rgb(0x1C, 0xC8, 0xEE);
 const ACCENT_CYAN_TXT: Color32 = Color32::from_rgb(0x7D, 0xE6, 0xFC);
 const ACCENT_GREEN_TXT: Color32 = Color32::from_rgb(0x86, 0xEF, 0xAC);
-
-const RES_FIRE: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
-const RES_COLD: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
-const RES_LIGHT: Color32 = Color32::from_rgb(0xFA, 0xCC, 0x15);
-const RES_CHAOS: Color32 = Color32::from_rgb(0xC0, 0x84, 0xFC);
 
 const RARITY_RARE: Color32 = Color32::from_rgb(0xE6, 0xC1, 0x67);
 const RARITY_RARE_NAME: Color32 = Color32::from_rgb(0xF7, 0xDF, 0xA0);
@@ -238,151 +232,235 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui
     let mut switch_weapon_set_req: Option<WeaponSet> = None;
     let mut select_ns_strictness_req: Option<NeverSinkStrictness> = None;
     let mut deploy_neversink_req = false;
+    let mut toggle_batch_paste_req = false;
+    let mut load_pob2_gear_req = false;
+    let mut open_edit_ladder_req = false;
+    let mut toggle_instant_buyout_req = false;
+
+    let flex_target = app.active_resistance_flex_target();
+    let has_pob2_gear = app
+        .session
+        .pob2_reference_gear_for(&active_build.id, app.selected_bracket_idx)
+        .is_some();
+    let batch_paste_on = app.batch_paste.is_enabled();
+    let batch_paste_remaining_s =
+        (app.batch_paste.remaining_idle_ms(now_unix_ms()) / 1000).min(120);
 
     let raw_avail_w = ui.available_width().floor();
-    let avail_w = (raw_avail_w - if raw_avail_w < 1100.0 { 12.0 } else { 0.0 }).max(240.0);
+    let avail_w = raw_avail_w.max(240.0);
     ui.set_max_width(avail_w);
 
     // -----------------------------------------------------------------------
-    // 1. COMPACT 1-ROW TELEMETRY STRIP (C5: Plain-English Resistances + Stat Chips)
+    // 1. RESPONSIVE 3-ZONE PAPER DOLL + RIGHT INSPECTOR (`03-Design.md` width math):
+    //    Stats & resistances live in the persistent Left Command Rail.
+    //    - Side-by-side at >= 860px (1280x820: 636px doll [scale 1.00 >= 0.96] + 10px + right;
+    //      960x600 collapsed rail: 500px doll [scale >= 0.78] + 10px + 378px right)
+    //    - Stacked cleanly below 860px (960x600 expanded rail: 720px unclipped doll above inspector)
     // -----------------------------------------------------------------------
-    render_telemetry_strip(ui, avail_w, &totals, &mut do_paste_clipboard);
-
-    // -----------------------------------------------------------------------
-    // 2. MAIN 2-COLUMN WORKSPACE (Left 656px Paper Doll | Right Slot Inspector)
-    // -----------------------------------------------------------------------
-    let split_gap = if avail_w >= 1100.0 { 14.0 } else { 10.0 };
-    let left_w = if avail_w >= 1100.0 {
-        656.0_f32.min((avail_w - split_gap - 340.0).max(500.0))
+    let side_by_side = avail_w >= 860.0;
+    let split_gap = 10.0_f32;
+    let left_w = if side_by_side {
+        if avail_w >= 1000.0 {
+            636.0_f32.min((avail_w - split_gap - 340.0).max(496.0))
+        } else {
+            500.0_f32.min((avail_w - split_gap - 340.0).max(494.0))
+        }
     } else {
-        ((avail_w - split_gap) * 0.54).floor().clamp(460.0, 656.0)
+        avail_w
     };
-    let right_w = (avail_w - split_gap - left_w).floor().max(280.0);
+    let right_w = if side_by_side {
+        (avail_w - split_gap - left_w).floor().max(280.0)
+    } else {
+        avail_w
+    };
 
-    // Compute clean symmetric stage dimensions: at 1280px (`left_w = 656`), stage inner width
-    // is 654px and stage height >= 524px, giving exact `s = 1.000` (`620 × 516` canvas).
     let stage_w = (left_w - 2.0).max(458.0);
     let min_scale_for_w =
         ((stage_w - 8.0) / PAPER_DOLL_CANVAS_WIDTH).clamp(PAPER_DOLL_MIN_SCALE, 1.0);
     let desired_stage_h = (PAPER_DOLL_CANVAS_HEIGHT * min_scale_for_w + 16.0).ceil();
     let avail_workspace_h = (ui.available_height() - 4.0).max(0.0);
-    let stage_h = if avail_w >= 1100.0 {
+    let stage_h = if side_by_side {
         (avail_workspace_h - 42.0).max(desired_stage_h).min(560.0)
     } else {
         desired_stage_h
     };
     let panel_min_h = 40.0 + stage_h + 2.0;
 
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = split_gap;
+    let render_doll_pane = |ui: &mut Ui,
+                            pane_w: f32,
+                            switch_ws: &mut Option<WeaponSet>,
+                            select_slot: &mut Option<EquippedSlot>,
+                            do_paste: &mut Option<Option<EquippedSlot>>,
+                            toggle_batch: &mut bool,
+                            load_pob2: &mut bool| {
+        ui.set_width(pane_w);
+        ui.set_max_width(pane_w);
+        Frame::new()
+            .fill(PANEL_BG)
+            .stroke(Stroke::new(1.0, PANEL_BORDER))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::ZERO)
+            .show(ui, |ui| {
+                let inner_w = (pane_w - 2.0).max(200.0);
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
 
-        // LEFT PANE: PoE 2 Paper Doll Panel.
-        ui.allocate_ui_with_layout(
-            vec2(left_w, panel_min_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_width(left_w);
-                ui.set_max_width(left_w);
-                Frame::new()
-                    .fill(PANEL_BG)
-                    .stroke(Stroke::new(1.0, PANEL_BORDER))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::ZERO)
-                    .show(ui, |ui| {
-                        let inner_w = (left_w - 2.0).max(200.0);
-                        ui.set_width(inner_w);
-                        ui.set_max_width(inner_w);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-
-                        // 40px Panel Header Bar.
-                        render_doll_panel_header(ui, inner_w, active_weapon_set);
-
-                        // Stage Area hosting the centered 620x516 coordinate canvas.
-                        let (stage_rect, _) =
-                            ui.allocate_exact_size(vec2(inner_w, stage_h), Sense::hover());
-                        let layout = compute_paper_doll_layout(stage_rect, active_weapon_set);
-
-                        paint_doll_stage_backdrop(ui.painter(), stage_rect, &layout);
-
-                        // Notched [I] | [II] Weapon Set tabs atop Main Hand & Off Hand (synced).
-                        render_weapon_set_tabs(
-                            ui,
-                            "mh_swap",
-                            layout.main_hand_tabs,
-                            layout.scale,
-                            active_weapon_set,
-                            equipped_map.contains_key(&EquippedSlot::Weapon),
-                            equipped_map.contains_key(&EquippedSlot::Weapon2),
-                            &mut switch_weapon_set_req,
-                        );
-                        render_weapon_set_tabs(
-                            ui,
-                            "oh_swap",
-                            layout.off_hand_tabs,
-                            layout.scale,
-                            active_weapon_set,
-                            equipped_map.contains_key(&EquippedSlot::Offhand),
-                            equipped_map.contains_key(&EquippedSlot::Offhand2),
-                            &mut switch_weapon_set_req,
-                        );
-
-                        // Render all 15 slots with ZERO in-slot buttons!
-                        for (&slot, &slot_rect) in &layout.slot_rects {
-                            let (icon_key, tex_opt) = slot_icons
-                                .get(&slot)
-                                .cloned()
-                                .unwrap_or((PaperDollIconKey::SlotHelmet, None));
-                            render_designer_doll_slot(
-                                ui,
-                                slot_rect,
-                                layout.scale,
-                                slot,
-                                app.selected_paper_doll_slot == slot,
-                                equipped_map.get(&slot),
-                                gear_eval.evaluations.iter().find(|e| e.slot == slot),
-                                icon_key,
-                                tex_opt.as_ref(),
-                                &mut select_slot_req,
-                            );
-                        }
-                    });
-            },
-        );
-
-        // RIGHT PANE: Full-Height Slot Inspector & Trade2.
-        ui.allocate_ui_with_layout(
-            vec2(right_w, panel_min_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_width(right_w);
-                ui.set_max_width(right_w);
-                render_selected_slot_inspector(
-                    app,
+                render_doll_panel_header(
                     ui,
-                    right_w,
-                    panel_min_h,
-                    &bracket,
-                    &equipped_map,
-                    &totals,
-                    &gear_eval,
+                    inner_w,
                     active_weapon_set,
-                    selected_icon_key,
-                    selected_icon_handle.as_ref(),
-                    &mut switch_weapon_set_req,
-                    &mut select_slot_req,
-                    &mut do_paste_clipboard,
-                    &mut do_drawer_parse,
-                    &mut do_clear_slot,
-                    &mut do_clear_all,
-                    &mut do_trade_slot,
-                    &mut do_copy_trade_url,
-                    &mut do_trade_unique,
-                    &mut select_ns_strictness_req,
-                    &mut deploy_neversink_req,
+                    batch_paste_on,
+                    batch_paste_remaining_s,
+                    has_pob2_gear,
+                    do_paste,
+                    toggle_batch,
+                    load_pob2,
                 );
-            },
+
+                let (stage_rect, _) =
+                    ui.allocate_exact_size(vec2(inner_w, stage_h), Sense::hover());
+                let layout = compute_paper_doll_layout(stage_rect, active_weapon_set);
+
+                paint_doll_stage_backdrop(ui.painter(), stage_rect, &layout);
+
+                render_weapon_set_tabs(
+                    ui,
+                    "mh_swap",
+                    layout.main_hand_tabs,
+                    layout.scale,
+                    active_weapon_set,
+                    equipped_map.contains_key(&EquippedSlot::Weapon),
+                    equipped_map.contains_key(&EquippedSlot::Weapon2),
+                    switch_ws,
+                );
+                render_weapon_set_tabs(
+                    ui,
+                    "oh_swap",
+                    layout.off_hand_tabs,
+                    layout.scale,
+                    active_weapon_set,
+                    equipped_map.contains_key(&EquippedSlot::Offhand),
+                    equipped_map.contains_key(&EquippedSlot::Offhand2),
+                    switch_ws,
+                );
+
+                for (&slot, &slot_rect) in &layout.slot_rects {
+                    let (icon_key, tex_opt) = slot_icons
+                        .get(&slot)
+                        .cloned()
+                        .unwrap_or((PaperDollIconKey::SlotHelmet, None));
+                    render_designer_doll_slot(
+                        ui,
+                        slot_rect,
+                        layout.scale,
+                        slot,
+                        selected_slot == slot,
+                        equipped_map.get(&slot),
+                        gear_eval.evaluations.iter().find(|e| e.slot == slot),
+                        icon_key,
+                        tex_opt.as_ref(),
+                        select_slot,
+                    );
+                }
+            });
+    };
+
+    if side_by_side {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = split_gap;
+
+            ui.allocate_ui_with_layout(
+                vec2(left_w, panel_min_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    render_doll_pane(
+                        ui,
+                        left_w,
+                        &mut switch_weapon_set_req,
+                        &mut select_slot_req,
+                        &mut do_paste_clipboard,
+                        &mut toggle_batch_paste_req,
+                        &mut load_pob2_gear_req,
+                    );
+                },
+            );
+
+            ui.allocate_ui_with_layout(
+                vec2(right_w, panel_min_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(right_w);
+                    ui.set_max_width(right_w);
+                    render_selected_slot_inspector(
+                        app,
+                        ui,
+                        right_w,
+                        panel_min_h,
+                        &bracket,
+                        &equipped_map,
+                        &totals,
+                        &gear_eval,
+                        active_weapon_set,
+                        flex_target,
+                        selected_icon_key,
+                        selected_icon_handle.as_ref(),
+                        &mut switch_weapon_set_req,
+                        &mut select_slot_req,
+                        &mut do_paste_clipboard,
+                        &mut do_drawer_parse,
+                        &mut do_clear_slot,
+                        &mut do_clear_all,
+                        &mut do_trade_slot,
+                        &mut do_copy_trade_url,
+                        &mut do_trade_unique,
+                        &mut select_ns_strictness_req,
+                        &mut deploy_neversink_req,
+                        &mut open_edit_ladder_req,
+                        &mut toggle_instant_buyout_req,
+                    );
+                },
+            );
+        });
+    } else {
+        render_doll_pane(
+            ui,
+            left_w,
+            &mut switch_weapon_set_req,
+            &mut select_slot_req,
+            &mut do_paste_clipboard,
+            &mut toggle_batch_paste_req,
+            &mut load_pob2_gear_req,
         );
-    });
+        ui.add_space(10.0);
+        render_selected_slot_inspector(
+            app,
+            ui,
+            right_w,
+            360.0,
+            &bracket,
+            &equipped_map,
+            &totals,
+            &gear_eval,
+            active_weapon_set,
+            flex_target,
+            selected_icon_key,
+            selected_icon_handle.as_ref(),
+            &mut switch_weapon_set_req,
+            &mut select_slot_req,
+            &mut do_paste_clipboard,
+            &mut do_drawer_parse,
+            &mut do_clear_slot,
+            &mut do_clear_all,
+            &mut do_trade_slot,
+            &mut do_copy_trade_url,
+            &mut do_trade_unique,
+            &mut select_ns_strictness_req,
+            &mut deploy_neversink_req,
+            &mut open_edit_ladder_req,
+            &mut toggle_instant_buyout_req,
+        );
+    }
 
     // Apply deferred actions cleanly outside borrow scopes.
     if let Some(ws) = switch_weapon_set_req {
@@ -454,204 +532,36 @@ pub fn render_gear_and_trade_tab(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui
     if deploy_neversink_req {
         app.deploy_neversink_filter_now(ctx);
     }
-}
-
-// ---------------------------------------------------------------------------
-// 1. Compact 1-Row Telemetry Strip (C5: FIRE / COLD / LIGHTNING / CHAOS + Plain-English Chips)
-// ---------------------------------------------------------------------------
-
-fn render_telemetry_strip(
-    ui: &mut Ui,
-    avail_w: f32,
-    totals: &EquippedGearTotals,
-    do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
-) {
-    let compact = avail_w < 1100.0;
-    let res_bar_w = if compact { 68.0 } else { 96.0 };
-
-    let full_stats_tooltip = format!(
-        "STR {} · DEX {} · INT {} · SPIRIT {}\nArmour {} · Evasion {} · Energy Shield {}",
-        totals.strength,
-        totals.dexterity,
-        totals.intelligence,
-        totals.total_spirit,
-        totals.total_armour,
-        totals.total_evasion,
-        totals.total_energy_shield
-    );
-
-    Frame::new()
-        .fill(PANEL_BG)
-        .stroke(Stroke::new(1.0, PANEL_BORDER))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(14, 8))
-        .show(ui, |ui| {
-            let inner_w = (avail_w - 30.0).max(200.0);
-            ui.set_width(inner_w);
-            ui.set_max_width(inner_w);
-            ui.set_min_height(32.0);
-
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = if compact { 8.0 } else { 14.0 };
-
-                // Left: 4 Mini Resistance Progress Bars (plain-English LIGHTNING label!).
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = if compact { 8.0 } else { 12.0 };
-                    render_mini_res_bar(ui, res_bar_w, "FIRE", totals.fire_res, RES_FIRE);
-                    render_mini_res_bar(ui, res_bar_w, "COLD", totals.cold_res, RES_COLD);
-                    render_mini_res_bar(ui, res_bar_w, "LIGHTNING", totals.lightning_res, RES_LIGHT);
-                    render_mini_res_bar(ui, res_bar_w, "CHAOS", totals.chaos_res, RES_CHAOS);
-                });
-
-                // Right-aligned: Stat Chips + Paste Item (Ctrl+V) cyan button.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = if compact { 6.0 } else { 8.0 };
-
-                    let paste_btn = egui::Button::new(
-                        RichText::new(if compact {
-                            "Paste (Ctrl+V)"
-                        } else {
-                            "Paste Item (Ctrl+V)"
-                        })
-                        .strong()
-                        .size(if compact { 10.5 } else { 11.5 })
-                        .color(ACCENT_CYAN_TXT),
-                    )
-                    .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
-                    .stroke(Stroke::new(1.0, ACCENT_CYAN))
-                    .corner_radius(CornerRadius::same(6))
-                    .min_size(vec2(0.0, 28.0));
-                    if ui
-                        .add(paste_btn)
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(
-                            "Read PoE 2 Ctrl+C / Alt+Ctrl+C item tooltip(s) from clipboard (100% local)",
-                        )
-                        .clicked()
-                    {
-                        *do_paste_clipboard = Some(None);
-                    }
-
-                    render_telemetry_chip(
-                        ui,
-                        "WEAPON DPS",
-                        &totals.weapon_total_dps.to_string(),
-                        ACCENT_ORANGE,
-                        &full_stats_tooltip,
-                    );
-                    let life_str = if totals.max_life >= 0 {
-                        format!("+{}", totals.max_life)
-                    } else {
-                        totals.max_life.to_string()
-                    };
-                    render_telemetry_chip(
-                        ui,
-                        "LIFE",
-                        &life_str,
-                        ACCENT_GREEN_TXT,
-                        &full_stats_tooltip,
-                    );
-                    render_telemetry_chip(
-                        ui,
-                        "EQUIPPED",
-                        &format!("{}/15", totals.equipped_count),
-                        TXT_PRIMARY,
-                        &full_stats_tooltip,
-                    );
-                });
-            });
-        });
-}
-
-fn render_mini_res_bar(ui: &mut Ui, width: f32, label: &str, value: i32, bar_color: Color32) {
-    let val_color = if value >= 75 {
-        ACCENT_GREEN_TXT
-    } else {
-        bar_color
-    };
-    let resp = ui
-        .allocate_ui_with_layout(
-            vec2(width, 28.0),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_width(width);
-                ui.set_max_width(width);
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).strong().size(10.0).color(TXT_MUTED));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{value}%"))
-                                .monospace()
-                                .strong()
-                                .size(10.0)
-                                .color(val_color),
-                        );
-                    });
-                });
-                let (track, _) = ui.allocate_exact_size(vec2(width, 4.0), Sense::hover());
-                let painter = ui.painter();
-                painter.rect_filled(track, CornerRadius::same(2), TRACK_BG);
-                let frac = (value.clamp(0, 75) as f32) / 75.0;
-                if frac > 0.0 {
-                    let fill_rect = Rect::from_min_size(
-                        track.min,
-                        vec2((track.width() * frac).max(2.0), track.height()),
-                    );
-                    painter.rect_filled(fill_rect, CornerRadius::same(2), bar_color);
-                }
-            },
-        )
-        .response;
-    resp.on_hover_text(format!("{label} Resistance: {value}% / 75% cap"));
-}
-
-fn render_telemetry_chip(ui: &mut Ui, label: &str, value: &str, value_color: Color32, hover: &str) {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        label,
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::monospace(10.5),
-            color: TXT_MUTED,
-            ..Default::default()
-        },
-    );
-    job.append(
-        " ",
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::monospace(10.5),
-            color: TXT_MUTED,
-            ..Default::default()
-        },
-    );
-    job.append(
-        value,
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::monospace(11.0),
-            color: value_color,
-            ..Default::default()
-        },
-    );
-    Frame::new()
-        .fill(WELL_BG)
-        .stroke(Stroke::new(1.0, PANEL_BORDER))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.label(job);
-        })
-        .response
-        .on_hover_text(hover);
+    if toggle_batch_paste_req {
+        app.toggle_batch_paste(now_unix_ms());
+    }
+    if load_pob2_gear_req {
+        app.request_load_pob2_reference_gear();
+    }
+    if open_edit_ladder_req {
+        app.open_edit_stage_drawer(app.selected_bracket_idx);
+    }
+    if toggle_instant_buyout_req {
+        app.toggle_trade2_instant_buyout_only();
+    }
 }
 
 // ---------------------------------------------------------------------------
 // 2. Left Pane: Paper Doll Header, Stage Backdrop, Weapon Tabs & 15 Icon Slots
 // ---------------------------------------------------------------------------
 
-fn render_doll_panel_header(ui: &mut Ui, width: f32, active_weapon_set: WeaponSet) {
+#[allow(clippy::too_many_arguments)]
+fn render_doll_panel_header(
+    ui: &mut Ui,
+    width: f32,
+    active_weapon_set: WeaponSet,
+    batch_paste_on: bool,
+    batch_paste_remaining_s: u64,
+    has_pob2_gear: bool,
+    do_paste_clipboard: &mut Option<Option<EquippedSlot>>,
+    toggle_batch_paste_req: &mut bool,
+    load_pob2_gear_req: &mut bool,
+) {
     let (header_rect, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(
@@ -669,15 +579,16 @@ fn render_doll_panel_header(ui: &mut Ui, width: f32, active_weapon_set: WeaponSe
         Stroke::new(1.0, PANEL_BORDER),
     );
 
-    let inner = header_rect.shrink2(vec2(14.0, 0.0));
+    let compact = width < 560.0;
+    let inner = header_rect.shrink2(vec2(10.0, 0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.set_width(inner.width());
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(
                 RichText::new("YOUR GEAR")
                     .strong()
-                    .size(11.5)
+                    .size(11.0)
                     .color(ACCENT_ORANGE),
             );
             Frame::new()
@@ -687,23 +598,119 @@ fn render_doll_panel_header(ui: &mut Ui, width: f32, active_weapon_set: WeaponSe
                     Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 115),
                 ))
                 .corner_radius(CornerRadius::same(4))
-                .inner_margin(Margin::symmetric(7, 2))
+                .inner_margin(Margin::symmetric(6, 2))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new(format!("Weapon Set {}", active_weapon_set.label()))
+                        RichText::new(format!("Set {}", active_weapon_set.label()))
                             .monospace()
-                            .size(11.0)
+                            .size(10.5)
                             .color(RARITY_UNIQUE_NAME),
                     );
                 });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let hint = if width >= 560.0 {
-                    "Click any slot to inspect · Ctrl+V places item automatically"
+                ui.spacing_mut().item_spacing.x = 5.0;
+
+                // Paste (Ctrl+V) cyan CTA.
+                let paste_lbl = if compact {
+                    "Paste"
                 } else {
-                    "Click slot · Ctrl+V places item"
+                    "Paste (Ctrl+V)"
                 };
-                ui.label(RichText::new(hint).size(11.0).color(TXT_DIM));
+                let paste_btn = egui::Button::new(
+                    RichText::new(paste_lbl)
+                        .strong()
+                        .size(10.5)
+                        .color(ACCENT_CYAN_TXT),
+                )
+                .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
+                .stroke(Stroke::new(1.0, ACCENT_CYAN))
+                .corner_radius(CornerRadius::same(5))
+                .min_size(vec2(0.0, 24.0));
+                if ui
+                    .add(paste_btn)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(
+                        "Read PoE 2 Ctrl+C / Alt+Ctrl+C item tooltip(s) from clipboard (100% local)",
+                    )
+                    .clicked()
+                {
+                    *do_paste_clipboard = Some(None);
+                }
+
+                // Auto-pausing Batch Paste ON/OFF toggle.
+                let batch_lbl = if batch_paste_on {
+                    if compact {
+                        "Batch: ON"
+                    } else {
+                        "Batch Paste: ON"
+                    }
+                } else if compact {
+                    "Batch: OFF"
+                } else {
+                    "Batch Paste: OFF"
+                };
+                let batch_btn = egui::Button::new(
+                    RichText::new(batch_lbl)
+                        .strong()
+                        .size(10.5)
+                        .color(if batch_paste_on {
+                            ACCENT_GREEN_TXT
+                        } else {
+                            TXT_MUTED
+                        }),
+                )
+                .fill(if batch_paste_on { GREEN_SOFT } else { WELL_BG })
+                .stroke(Stroke::new(
+                    1.0,
+                    if batch_paste_on { GREEN } else { PANEL_BORDER },
+                ))
+                .corner_radius(CornerRadius::same(5))
+                .min_size(vec2(0.0, 24.0));
+                let batch_tip = if batch_paste_on {
+                    format!(
+                        "Batch Paste ON ({batch_paste_remaining_s}s idle timeout) — press Ctrl+C on items in PoE 2; auto-pauses on leaving Gear & Trade or after 2 min idle"
+                    )
+                } else {
+                    "Toggle Batch Paste Mode ON to equip each item you Ctrl+C in PoE 2 automatically (ignores current clipboard, auto-pauses on tab leave or 2 min idle)".to_string()
+                };
+                if ui
+                    .add(batch_btn)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(batch_tip)
+                    .clicked()
+                {
+                    *toggle_batch_paste_req = true;
+                }
+
+                // Opt-in Load PoB2 Gear button (visible whenever active build carries PoB2 reference gear).
+                if has_pob2_gear {
+                    let pob_lbl = if compact {
+                        "PoB2 Gear"
+                    } else {
+                        "Load PoB2 Gear"
+                    };
+                    let pob_btn = egui::Button::new(
+                        RichText::new(pob_lbl)
+                            .strong()
+                            .size(10.5)
+                            .color(GOLD),
+                    )
+                    .fill(GOLD_SOFT)
+                    .stroke(Stroke::new(1.0, GOLD))
+                    .corner_radius(CornerRadius::same(5))
+                    .min_size(vec2(0.0, 24.0));
+                    if ui
+                        .add(pob_btn)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(
+                            "Load this stage's PoB2 reference gear into supplied slots (confirms before overwriting live gear)",
+                        )
+                        .clicked()
+                    {
+                        *load_pob2_gear_req = true;
+                    }
+                }
             });
         });
     });
@@ -1095,6 +1102,7 @@ fn render_selected_slot_inspector(
     totals: &EquippedGearTotals,
     gear_eval: &GearEvaluationSummary,
     active_weapon_set: WeaponSet,
+    flex_target: Option<ResistanceKind>,
     icon_key: PaperDollIconKey,
     icon_tex: Option<&TextureHandle>,
     switch_weapon_set_req: &mut Option<WeaponSet>,
@@ -1108,6 +1116,8 @@ fn render_selected_slot_inspector(
     do_trade_unique: &mut Option<String>,
     select_ns_strictness_req: &mut Option<NeverSinkStrictness>,
     deploy_neversink_req: &mut bool,
+    open_edit_ladder_req: &mut bool,
+    toggle_instant_buyout_req: &mut bool,
 ) {
     let slot = app.selected_paper_doll_slot;
     let equipped = equipped_map.get(&slot);
@@ -1264,124 +1274,163 @@ fn render_selected_slot_inspector(
                         .into_iter()
                         .find(|s| *s != slot && !equipped_map.contains_key(s));
 
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
+                    // 1. Slot Hero (`VQA-1`): Top row holds Icon + Slot Title + [Set I][Set II];
+                    //    `Recommended: ...` sits on its own full-width line below so long base names never collide.
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
 
-                        let box_sz = 38.0;
-                        let (icon_box, _) =
-                            ui.allocate_exact_size(vec2(box_sz, box_sz), Sense::hover());
-                        let p = ui.painter();
-                        p.rect_filled(icon_box, CornerRadius::same(7), CHARM_FRAME_BG);
-                        p.rect_stroke(
-                            icon_box,
-                            CornerRadius::same(7),
-                            Stroke::new(1.0, Color32::from_rgb(0x3D, 0x53, 0x7B)),
-                            StrokeKind::Inside,
-                        );
-                        if let Some(tex) = icon_tex {
-                            let fit = fit_aspect_rect(icon_box.shrink(4.0), tex.resolution_vec2());
-                            let uv = slot_icon_uv(slot, icon_key);
-                            p.image(tex.id(), fit, uv, Color32::WHITE);
-                        }
+                            let box_sz = 34.0;
+                            let (icon_box, _) =
+                                ui.allocate_exact_size(vec2(box_sz, box_sz), Sense::hover());
+                            let p = ui.painter();
+                            p.rect_filled(icon_box, CornerRadius::same(7), CHARM_FRAME_BG);
+                            p.rect_stroke(
+                                icon_box,
+                                CornerRadius::same(7),
+                                Stroke::new(1.0, Color32::from_rgb(0x3D, 0x53, 0x7B)),
+                                StrokeKind::Inside,
+                            );
+                            if let Some(tex) = icon_tex {
+                                let fit =
+                                    fit_aspect_rect(icon_box.shrink(4.0), tex.resolution_vec2());
+                                let uv = slot_icon_uv(slot, icon_key);
+                                p.image(tex.id(), fit, uv, Color32::WHITE);
+                            }
 
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                ui.label(
-                                    RichText::new(slot.display_name())
-                                        .strong()
-                                        .size(15.5)
-                                        .color(TXT_PRIMARY),
+                            ui.label(
+                                RichText::new(slot.display_name())
+                                    .strong()
+                                    .size(15.0)
+                                    .color(TXT_PRIMARY),
+                            );
+                            if all_matched {
+                                status_pill(
+                                    ui,
+                                    &format!("✓ {matched_prios}/{total_prios} Matched"),
+                                    ACCENT_GREEN_TXT,
+                                    Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 36),
+                                    Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 108),
                                 );
-                                if all_matched {
-                                    status_pill(
-                                        ui,
-                                        &format!("✓ {matched_prios}/{total_prios} Matched"),
-                                        ACCENT_GREEN_TXT,
-                                        Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 36),
-                                        Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 108),
-                                    );
-                                }
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.label(
-                                    RichText::new("Recommended:")
-                                        .size(11.5)
-                                        .color(TXT_MUTED),
+                            }
+
+                            if slot.weapon_set().is_some() {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        if inspector_seg_btn(
+                                            ui,
+                                            "Set II",
+                                            active_weapon_set == WeaponSet::Set2,
+                                        ) {
+                                            *switch_weapon_set_req = Some(WeaponSet::Set2);
+                                        }
+                                        if inspector_seg_btn(
+                                            ui,
+                                            "Set I",
+                                            active_weapon_set == WeaponSet::Set1,
+                                        ) {
+                                            *switch_weapon_set_req = Some(WeaponSet::Set1);
+                                        }
+                                    },
                                 );
-                                ui.label(
-                                    RichText::new(rec_base_text)
-                                        .strong()
-                                        .size(11.5)
-                                        .color(TXT_PRIMARY),
-                                );
-                            });
+                            }
                         });
 
-                        if slot.weapon_set().is_some() {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if inspector_seg_btn(
-                                        ui,
-                                        "Set II",
-                                        active_weapon_set == WeaponSet::Set2,
-                                    ) {
-                                        *switch_weapon_set_req = Some(WeaponSet::Set2);
-                                    }
-                                    if inspector_seg_btn(
-                                        ui,
-                                        "Set I",
-                                        active_weapon_set == WeaponSet::Set1,
-                                    ) {
-                                        *switch_weapon_set_req = Some(WeaponSet::Set1);
-                                    }
-                                },
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.label(RichText::new("Recommended:").size(11.0).color(TXT_MUTED));
+                            ui.label(
+                                RichText::new(rec_base_text)
+                                    .strong()
+                                    .size(11.0)
+                                    .color(TXT_PRIMARY),
                             );
-                        }
+                        });
                     });
 
-                    // 2. Primary CTA: Orange when upgrade needed; calm slate when slot is 3/3 Matched.
+                    // 2. Consolidated Primary Trade2 CTA (`VQA-2` + `R10` Instant Buyout Only toggle):
+                    //    Pairs Auto-Flex Trade2 search cleanly with 1-click Instant Buyout (`status: "securable"`).
+                    let instant_buyout_on =
+                        app.session.trade2_settings.status == Trade2Status::Securable;
+                    let buyout_toggle_w = 100.0_f32;
+                    let cta_gap = 6.0_f32;
+                    let primary_cta_w = (body_w - buyout_toggle_w - cta_gap).max(160.0);
                     let cta_label = format!("Find Upgrade on Trade2 — {}", slot.display_name());
+                    let flex_hover_note = flex_target
+                        .map(|t| format!(" (Auto-Flex -> {})", t.short_label()))
+                        .unwrap_or_default();
                     let cta_clicked = ui
-                        .allocate_ui_with_layout(
-                            vec2(body_w, 29.0),
-                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                            |ui| {
-                                let cta_btn = if all_matched {
-                                    egui::Button::new(
-                                        RichText::new(cta_label)
-                                            .strong()
-                                            .size(12.0)
-                                            .color(TXT_PRIMARY),
-                                    )
-                                    .fill(PLATE_BG)
-                                    .stroke(Stroke::new(1.0, PANEL_BORDER_HI))
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(vec2(body_w, 29.0))
+                        .horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = cta_gap;
+                            let cta_btn = if all_matched {
+                                egui::Button::new(
+                                    RichText::new(&cta_label)
+                                        .strong()
+                                        .size(11.0)
+                                        .color(TXT_PRIMARY),
+                                )
+                                .fill(PLATE_BG)
+                                .stroke(Stroke::new(1.0, PANEL_BORDER_HI))
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(vec2(primary_cta_w, 29.0))
+                            } else {
+                                egui::Button::new(
+                                    RichText::new(&cta_label)
+                                        .strong()
+                                        .size(11.0)
+                                        .color(ACCENT_ORANGE_DARK_TXT),
+                                )
+                                .fill(ACCENT_ORANGE)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(vec2(primary_cta_w, 29.0))
+                            };
+                            let clicked = ui
+                                .add(cta_btn)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(format!(
+                                    "Open pre-filtered official pathofexile.com/trade2 search{flex_hover_note} (top 5 mapped stats, 100% local URL)"
+                                ))
+                                .clicked();
+
+                            let buyout_btn = egui::Button::new(
+                                RichText::new("Instant Buyout")
+                                    .strong()
+                                    .size(10.0)
+                                    .color(if instant_buyout_on {
+                                        ACCENT_GREEN_TXT
+                                    } else {
+                                        TXT_MUTED
+                                    }),
+                            )
+                            .fill(if instant_buyout_on { GREEN_SOFT } else { WELL_BG })
+                            .stroke(Stroke::new(
+                                1.0,
+                                if instant_buyout_on {
+                                    GREEN
                                 } else {
-                                    egui::Button::new(
-                                        RichText::new(cta_label)
-                                            .strong()
-                                            .size(12.5)
-                                            .color(ACCENT_ORANGE_DARK_TXT),
-                                    )
-                                    .fill(ACCENT_ORANGE)
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(vec2(body_w, 29.0))
-                                };
-                                ui.add(cta_btn)
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(
-                                        "Open pre-filtered official pathofexile.com/trade2 search in your browser (100% local URL)",
-                                    )
-                                    .clicked()
-                            },
-                        )
+                                    PANEL_BORDER_HI
+                                },
+                            ))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(vec2(buyout_toggle_w, 29.0));
+                            if ui
+                                .add(buyout_btn)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text(if instant_buyout_on {
+                                    "Instant Buyout Only ON (query.status = securable). Click to include In Person listings."
+                                } else {
+                                    "Click to filter Trade2 searches strictly to Instant Buyout Only (query.status = securable)."
+                                })
+                                .clicked()
+                            {
+                                *toggle_instant_buyout_req = true;
+                            }
+                            clicked
+                        })
                         .inner;
                     if cta_clicked {
                         *do_trade_slot = Some(slot);
@@ -1508,6 +1557,12 @@ fn render_selected_slot_inspector(
                     if let Some(lvl) = plan.req_level_max {
                         meta_parts.push(format!("Lv <= {lvl}"));
                     }
+                    if app.session.trade2_settings.status == Trade2Status::Securable {
+                        meta_parts.push("Instant Buyout".to_string());
+                    }
+                    if let Some(fee) = plan.gold_fee_max {
+                        meta_parts.push(format!("Fee <= {fee}"));
+                    }
                     if !plan.mapped_stats.is_empty() {
                         meta_parts.push(format!("{} stats", plan.mapped_stats.len()));
                     } else {
@@ -1594,9 +1649,18 @@ fn render_selected_slot_inspector(
                             });
                     }
 
-                    // 6. Build Stat Priorities Card (or Flask/Charm Tips).
+                    // 6. Stacked #1-#6 Gear Priority Ladder Card (or Flask/Charm Tips).
                     if let Some(gp) = priority {
-                        render_build_priorities_card(ui, body_w, gp, equipped.is_some(), eval);
+                        render_build_priorities_card(
+                            ui,
+                            body_w,
+                            gp,
+                            equipped.is_some(),
+                            eval,
+                            flex_target,
+                            do_trade_unique,
+                            open_edit_ladder_req,
+                        );
                     } else if slot.is_flask_or_charm() {
                         render_flask_charm_tips_card(ui, body_w, slot);
                     }
@@ -2148,66 +2212,123 @@ fn render_equipped_item_card(
                             }
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let total_mods = item.implicit_mods.len() + item.mods.len();
                             let lvl_part = item
                                 .item_level
                                 .map(|lv| format!("iLvl {lv} · "))
                                 .or_else(|| item.requires_level.map(|lv| format!("Req Lv {lv} · ")))
                                 .unwrap_or_default();
                             ui.label(
-                                RichText::new(format!("{lvl_part}{}", rarity_label(item.rarity)))
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(title_col),
+                                RichText::new(format!(
+                                    "{lvl_part}{total_mods} mods · {}",
+                                    rarity_label(item.rarity)
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(title_col),
                             );
                         });
                     });
                 });
 
-            // Mod list with green `✓` priority matches (capped cleanly at 4 visible lines so NeverSink fits above fold at 1280x820).
+            // Uncapped mod readout: separate IMPLICIT section + scrollable full explicit list (`v0.5.0`).
             Frame::new()
                 .fill(Color32::TRANSPARENT)
-                .inner_margin(Margin::symmetric(11, 5))
+                .inner_margin(Margin::symmetric(11, 6))
                 .show(ui, |ui| {
                     ui.set_width((cw - 22.0).max(120.0));
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = 3.0;
 
-                    if item.mods.is_empty() {
+                    if item.implicit_mods.is_empty() && item.mods.is_empty() {
                         ui.label(
                             RichText::new(format!("{} ({})", item.base_type, item.item_class))
                                 .size(11.0)
                                 .color(TXT_MUTED),
                         );
                     } else {
-                        for m in item.mods.iter().take(4) {
-                            let is_hit = mod_matches_any_priority(m, priority);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                ui.label(
-                                    RichText::new(if is_hit { "✓" } else { "·" })
-                                        .strong()
-                                        .size(11.0)
-                                        .color(if is_hit { ACCENT_GREEN_TXT } else { TXT_DIM }),
-                                );
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(m).size(11.0).color(if is_hit {
-                                            ACCENT_GREEN_TXT
-                                        } else {
-                                            TXT_MOD
-                                        }),
-                                    )
-                                    .wrap(),
-                                );
+                        ScrollArea::vertical()
+                            .id_salt(("v05_equipped_item_mods", &item.item_name, item.item_level))
+                            .max_height(230.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.set_width((cw - 28.0).max(116.0));
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.spacing_mut().interact_size.y = 14.0;
+
+                                if !item.implicit_mods.is_empty() {
+                                    ui.label(
+                                        RichText::new("IMPLICIT")
+                                            .monospace()
+                                            .strong()
+                                            .size(9.5)
+                                            .color(GOLD),
+                                    );
+                                    for imp in &item.implicit_mods {
+                                        let is_hit = mod_matches_any_priority(imp, priority);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            ui.label(
+                                                RichText::new(if is_hit { "✓" } else { "◆" })
+                                                    .strong()
+                                                    .size(10.5)
+                                                    .color(if is_hit {
+                                                        ACCENT_GREEN_TXT
+                                                    } else {
+                                                        GOLD
+                                                    }),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(imp).size(11.0).color(
+                                                        if is_hit {
+                                                            ACCENT_GREEN_TXT
+                                                        } else {
+                                                            RARITY_RARE_NAME
+                                                        },
+                                                    ),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
+                                    }
+                                    if !item.mods.is_empty() {
+                                        ui.add_space(2.0);
+                                        let (sep_rect, _) = ui.allocate_exact_size(
+                                            vec2((cw - 32.0).max(100.0), 1.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            sep_rect,
+                                            0.0,
+                                            Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 18),
+                                        );
+                                        ui.add_space(2.0);
+                                    }
+                                }
+
+                                for m in &item.mods {
+                                    let is_hit = mod_matches_any_priority(m, priority);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 5.0;
+                                        ui.label(
+                                            RichText::new(if is_hit { "✓" } else { "·" })
+                                                .strong()
+                                                .size(11.0)
+                                                .color(if is_hit {
+                                                    ACCENT_GREEN_TXT
+                                                } else {
+                                                    TXT_DIM
+                                                }),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(RichText::new(m).size(11.0).color(
+                                                if is_hit { ACCENT_GREEN_TXT } else { TXT_MOD },
+                                            ))
+                                            .wrap(),
+                                        );
+                                    });
+                                }
                             });
-                        }
-                        if item.mods.len() > 4 {
-                            ui.label(
-                                RichText::new(format!("+{} more mod(s)", item.mods.len() - 4))
-                                    .monospace()
-                                    .size(9.5)
-                                    .color(TXT_DIM),
-                            );
-                        }
                     }
 
                     if let Some(ev) = eval
@@ -2321,54 +2442,131 @@ pub fn mod_matches_any_priority(mod_line: &str, priority: Option<&GearSlotPriori
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_build_priorities_card(
     ui: &mut Ui,
     body_w: f32,
     gp: &GearSlotPriority,
     has_equipped_item: bool,
     eval: Option<&EquippedSlotEvaluation>,
+    flex_target: Option<ResistanceKind>,
+    do_trade_unique: &mut Option<String>,
+    open_edit_ladder_req: &mut bool,
 ) {
+    let has_flex_stat = gp
+        .ranked_stats
+        .iter()
+        .any(|s| is_generic_elemental_resistance_priority(s));
+
     Frame::new()
         .fill(PLATE_BG)
         .stroke(Stroke::new(1.0, PANEL_BORDER))
         .corner_radius(CornerRadius::same(7))
-        .inner_margin(Margin::symmetric(12, 6))
+        .inner_margin(Margin::symmetric(12, 7))
         .show(ui, |ui| {
             let cw = (body_w - 26.0).max(140.0);
             ui.set_width(cw);
             ui.set_max_width(cw);
-            ui.spacing_mut().item_spacing.y = 2.5;
+            ui.spacing_mut().item_spacing.y = 3.0;
 
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("BUILD STAT PRIORITIES")
+                    RichText::new("BUILD STAT PRIORITIES (#1–#6)")
                         .strong()
                         .size(10.5)
                         .color(ACCENT_ORANGE),
                 );
-                if let Some(base) = gp.recommended_base.as_deref() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(truncate_chars(base, 26))
-                                .strong()
-                                .size(10.5)
-                                .color(ACCENT_CYAN),
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Edit Ladder")
+                                    .strong()
+                                    .size(10.0)
+                                    .color(TXT_PRIMARY),
+                            )
+                            .fill(WELL_BG)
+                            .stroke(Stroke::new(1.0, PANEL_BORDER_HI))
+                            .corner_radius(CornerRadius::same(4)),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(
+                            "Open Edit Stage drawer to edit this slot's #1-#6 priority ladder",
+                        )
+                        .clicked()
+                    {
+                        *open_edit_ladder_req = true;
+                    }
+                    if let Some(target) = flex_target
+                        && has_flex_stat
+                    {
+                        status_pill(
+                            ui,
+                            &format!("Flex → {}", target.short_label()),
+                            ACCENT_CYAN_TXT,
+                            Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 32),
+                            ACCENT_CYAN,
                         );
-                    });
-                }
+                    }
+                });
             });
 
-            for (idx, stat) in gp.ranked_stats.iter().take(3).enumerate() {
+            if let Some(advice) = gp.base_implicit_advice.as_deref()
+                && !advice.trim().is_empty()
+            {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Base / Implicit: {}", advice.trim()))
+                            .size(10.5)
+                            .color(ACCENT_CYAN_TXT),
+                    )
+                    .wrap(),
+                );
+            } else if let Some(base) = gp.recommended_base.as_deref()
+                && !base.trim().is_empty()
+            {
+                ui.label(
+                    RichText::new(format!("Base: {}", truncate_chars(base, 36)))
+                        .size(10.5)
+                        .color(ACCENT_CYAN_TXT),
+                );
+            }
+
+            if let Some(uniq) = gp.leveling_unique.as_deref()
+                && !uniq.trim().is_empty()
+            {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("Unique tip: {}", uniq.trim()))
+                            .size(10.5)
+                            .color(GOLD),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button("Trade Unique")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            *do_trade_unique = Some(uniq.to_string());
+                        }
+                    });
+                });
+            }
+
+            for (idx, stat) in gp.ranked_stats.iter().take(6).enumerate() {
                 let (sep_rect, _) = ui.allocate_exact_size(vec2(cw, 1.0), Sense::hover());
                 ui.painter().rect_filled(
                     sep_rect,
                     0.0,
                     Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 14),
                 );
+                let is_primary = idx < 3;
                 let rank_color = match idx {
                     0 => ACCENT_ORANGE,
                     1 => ACCENT_CYAN,
-                    _ => TXT_MUTED,
+                    2 => TXT_MUTED,
+                    _ => TXT_DIM,
                 };
                 let matched = eval.is_some_and(|e| e.matched_stats.iter().any(|m| m == stat));
 
@@ -2378,15 +2576,23 @@ fn render_build_priorities_card(
                         RichText::new(format!("#{}", idx + 1))
                             .monospace()
                             .strong()
-                            .size(11.0)
+                            .size(if is_primary { 11.0 } else { 10.0 })
                             .color(rank_color),
                     );
                     let display_stat = nem_poe2_core::humanize_stat_priority_label(stat);
+                    let flex_suffix = if let Some(target) = flex_target
+                        && is_generic_elemental_resistance_priority(stat)
+                    {
+                        format!(" (→ {})", target.short_label())
+                    } else {
+                        String::new()
+                    };
+                    let row_text = format!("{display_stat}{flex_suffix}");
                     ui.add(
                         egui::Label::new(
-                            RichText::new(truncate_chars(&display_stat, 38))
-                                .size(11.5)
-                                .color(TXT_PRIMARY),
+                            RichText::new(truncate_chars(&row_text, 36))
+                                .size(if is_primary { 11.5 } else { 10.5 })
+                                .color(if is_primary { TXT_PRIMARY } else { TXT_MUTED }),
                         )
                         .truncate(),
                     )
@@ -2401,7 +2607,7 @@ fn render_build_priorities_card(
                                     Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 38),
                                     Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 115),
                                 );
-                            } else {
+                            } else if is_primary {
                                 status_pill(
                                     ui,
                                     "UPGRADE TARGET",
@@ -2409,12 +2615,16 @@ fn render_build_priorities_card(
                                     Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 30),
                                     Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 102),
                                 );
+                            } else {
+                                ui.label(
+                                    RichText::new("BONUS").monospace().size(9.5).color(TXT_DIM),
+                                );
                             }
                         } else {
                             ui.label(
-                                RichText::new("TARGET")
+                                RichText::new(if is_primary { "TARGET" } else { "NICE" })
                                     .monospace()
-                                    .size(10.0)
+                                    .size(9.5)
                                     .color(TXT_DIM),
                             );
                         }

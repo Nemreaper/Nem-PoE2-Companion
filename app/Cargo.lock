@@ -1788,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "nem-poe2-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "nem-poe2-window"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "arboard",
  "chrono",

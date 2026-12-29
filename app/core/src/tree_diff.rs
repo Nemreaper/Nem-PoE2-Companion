@@ -128,6 +128,9 @@ pub struct TreeStepDiff {
     pub ordered_new_nodes: Vec<StepNodeSummary>,
     /// All immediate unallocated frontier nodes ordered by branch-first step order.
     pub next_frontier_nodes: Vec<StepNodeSummary>,
+    /// Single highest-priority unallocated passive node (`next_frontier_nodes.first()`),
+    /// governing the sole `NEXT` callout badge on Tab 2 (`v0.5.0`, `A2`).
+    pub primary_next_node: Option<usize>,
     /// Previously allocated nodes kept in this step.
     pub previous_nodes: Vec<StepNodeSummary>,
     /// Nodes present in the previous step that were respecced out of this step.
@@ -498,43 +501,78 @@ pub fn project_step_diff(
         }
     }
 
-    // Order `next_frontier_nodes` by `ordered_new_nodes` order first, then any
-    // unallocated previous-step frontier nodes by cumulative branch-first order.
+    // Order `next_frontier_nodes` main-tree first, then ascendancy (matching
+    // `branch_first_order_new_nodes` so unallocated main-tree nodes always take
+    // `primary_next_node` priority over off-screen ascendancy clusters):
+    // 1. main-tree `ordered_new_nodes` frontier
+    // 2. main-tree `previous_nodes` frontier (cumulative branch-first order)
+    // 3. ascendancy `ordered_new_nodes` frontier
+    // 4. ascendancy `previous_nodes` frontier (cumulative branch-first order)
     let mut next_frontier_nodes: Vec<StepNodeSummary> = Vec::new();
     let mut seen_frontier: HashSet<usize> = HashSet::new();
+
     for item in &ordered_new_nodes {
-        if is_next_frontier[item.node_idx] && seen_frontier.insert(item.node_idx) {
+        if graph.nodes[item.node_idx].ascendancy.is_none()
+            && is_next_frontier[item.node_idx]
+            && seen_frontier.insert(item.node_idx)
+        {
             next_frontier_nodes.push(item.clone());
         }
     }
+
     let has_prev_frontier = previous_nodes
         .iter()
         .any(|p| is_next_frontier[p.node_idx] && !seen_frontier.contains(&p.node_idx));
-    if has_prev_frontier {
+    let cumulative_prev_order: Vec<usize> = if has_prev_frontier {
         let cumulative_target: HashSet<usize> = current_set
             .iter()
             .copied()
             .filter(|&idx| graph.nodes[idx].kind != NodeKind::Start)
             .collect();
-        let cumulative_order = branch_first_order_new_nodes(
+        branch_first_order_new_nodes(
             graph,
             &current_set,
             &HashSet::new(),
             &cumulative_target,
             class_start_idx,
             asc_start_idx,
-        );
-        let prev_by_idx: HashMap<usize, &StepNodeSummary> =
-            previous_nodes.iter().map(|p| (p.node_idx, p)).collect();
-        for idx in cumulative_order {
-            if is_next_frontier[idx]
-                && seen_frontier.insert(idx)
-                && let Some(summary) = prev_by_idx.get(&idx)
-            {
-                next_frontier_nodes.push((*summary).clone());
-            }
+        )
+    } else {
+        Vec::new()
+    };
+    let prev_by_idx: HashMap<usize, &StepNodeSummary> =
+        previous_nodes.iter().map(|p| (p.node_idx, p)).collect();
+
+    for &idx in &cumulative_prev_order {
+        if graph.nodes[idx].ascendancy.is_none()
+            && is_next_frontier[idx]
+            && seen_frontier.insert(idx)
+            && let Some(summary) = prev_by_idx.get(&idx)
+        {
+            next_frontier_nodes.push((*summary).clone());
         }
     }
+
+    for item in &ordered_new_nodes {
+        if graph.nodes[item.node_idx].ascendancy.is_some()
+            && is_next_frontier[item.node_idx]
+            && seen_frontier.insert(item.node_idx)
+        {
+            next_frontier_nodes.push(item.clone());
+        }
+    }
+
+    for &idx in &cumulative_prev_order {
+        if graph.nodes[idx].ascendancy.is_some()
+            && is_next_frontier[idx]
+            && seen_frontier.insert(idx)
+            && let Some(summary) = prev_by_idx.get(&idx)
+        {
+            next_frontier_nodes.push((*summary).clone());
+        }
+    }
+
+    let primary_next_node = next_frontier_nodes.first().map(|s| s.node_idx);
 
     TreeStepDiff {
         step_index: clamped_idx,
@@ -552,6 +590,7 @@ pub fn project_step_diff(
         total_allocated_count,
         ordered_new_nodes,
         next_frontier_nodes,
+        primary_next_node,
         previous_nodes,
         removed_nodes,
         active_step_bounds,

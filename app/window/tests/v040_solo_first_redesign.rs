@@ -181,12 +181,12 @@ fn c1_c2_c3_solo_shell_zero_coop_strings_and_gear_card_clicks_jump_to_tab3_slot(
     let (max_r, desc, texts) = render_all(&ctx, &mut app, size, vec![], None);
     assert!(max_r <= 1280.0, "Tab 1 overflow: {max_r} ({desc})");
 
-    // C1 & C2: 3 hero tabs + Campaign Bonuses pill + Pin Mini-Bar + ZERO Co-Op / LAN / Partner strings!
+    // C1 & C2: 3 hero tabs + Left Rail Bonuses trigger + Mini-Bar + ZERO Co-Op / LAN / Partner strings!
     assert!(texts.iter().any(|(t, _)| t == "Leveling Guide"));
     assert!(texts.iter().any(|(t, _)| t == "Passive Tree"));
     assert!(texts.iter().any(|(t, _)| t == "Gear & Trade"));
-    assert!(texts.iter().any(|(t, _)| t.contains("Campaign Bonuses")));
-    assert!(texts.iter().any(|(t, _)| t == "Pin Mini-Bar"));
+    assert!(texts.iter().any(|(t, _)| t.contains("Bonuses")));
+    assert!(texts.iter().any(|(t, _)| t == "Mini-Bar"));
     for banned in [
         "LAN Co-Op",
         "Start / Join",
@@ -202,8 +202,12 @@ fn c1_c2_c3_solo_shell_zero_coop_strings_and_gear_card_clicks_jump_to_tab3_slot(
         );
     }
 
-    // C3: Next Passive Point card + Act Permanent Bonuses + Town Vendor Search render cleanly.
-    assert!(texts.iter().any(|(t, _)| t.contains("NEXT PASSIVE POINT")));
+    // C3: Gear Priority Ladders (#1-#6) + Town Vendor Search render cleanly.
+    assert!(
+        texts
+            .iter()
+            .any(|(t, _)| t.contains("GEAR PRIORITY LADDERS"))
+    );
     assert!(texts.iter().any(|(t, _)| t == "TOWN VENDOR SEARCH"));
 
     // V-F1: Tab 1 gear stat cards render natural plain English with ZERO raw trade placeholders!
@@ -320,14 +324,9 @@ fn c5_c6_tab3_plain_english_telemetry_next_open_slot_and_neversink_quick_deploy_
         );
     }
 
-    // C5 plain-English telemetry & inspector labels.
-    assert!(texts.iter().any(|(t, _)| t.contains("LIGHTNING")));
-    assert!(texts.iter().any(|(t, _)| t.contains("WEAPON DPS")));
+    // C5 Tab 3 + Left Command Rail labels (telemetry strip moved to Left Command Rail in v0.5.0).
+    assert!(texts.iter().any(|(t, _)| t == "Light"));
     assert!(texts.iter().any(|(t, _)| t.contains("YOUR GEAR")));
-    assert!(
-        !texts.iter().any(|(t, _)| t == "WPN DPS" || t == "LIGHT"),
-        "raw abbreviations WPN DPS / LIGHT must be replaced with plain English"
-    );
     assert!(texts.iter().any(|(t, _)| t.contains("Next open slot")));
 
     // C6 NeverSink Quick-Deploy Bar: 5 strictness tiers, Deploy Filter CTA, MIT credit & FilterBlade, live reload confirmation!

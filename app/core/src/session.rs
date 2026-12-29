@@ -4,23 +4,35 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::bonuses::{
-    BonusRewardSummary, bonus_by_id, bonus_for_friendly_zone_name, bonus_for_verified_zone_id,
-    claimed_totals_for_ids, is_non_campaign_scene_name,
+    BonusRewardSummary, ResistancePenaltyStage, bonus_by_id, bonus_for_friendly_zone_name,
+    bonus_for_verified_zone_id, claimed_totals_for_ids, infer_act_from_bracket, infer_live_act,
+    is_non_campaign_scene_name, quest_choice_by_id, quest_choice_option,
 };
 use crate::bundled_packs::{
     STARTER_BUILD_IDS, bundled_build_packs, canonicalize_legacy_build_id,
     is_shipped_bundled_default_notes, is_shipped_bundled_default_regex, is_starter_build_id,
+    map_legacy_starter_bracket_id,
+};
+use crate::character_stats::{
+    CharacterStatTally, ManualStatOffset, OfflineManualOverride, ResolvedLevelAndStage,
+    compute_character_stat_tally, resolve_effective_level_and_stage,
 };
 use crate::gear_paste::{
     EquippedItem, EquippedSlot, GearEvaluationSummary, WeaponSet,
     evaluate_equipped_gear_for_weapon_set, parse_poe2_clipboard_items, resolve_target_slot_in_set,
 };
+use crate::importers::{
+    realistic_campaign_ascendancy_budget, realistic_campaign_main_passive_budget,
+};
 use crate::log_parser::LogEvent;
-use crate::model::{BuildPack, BuildSource, FilterReloadStatus, LevelBracket, PlayerStatus};
+use crate::model::{
+    AttributeChoice, BuildPack, BuildSource, FilterReloadStatus, GearSlot, GearSlotPriority,
+    LevelBracket, PassiveTreeStep, PlayerStatus, parse_build_loadout_json,
+};
 use crate::neversink::{DeployedFilterInfo, NeverSinkStrictness};
 use crate::storage::STATE_SCHEMA_VERSION;
 use crate::trade_search::Trade2Settings;
-use crate::tree_graph::load_embedded_tree;
+use crate::tree_graph::{PassiveTreeGraph, load_embedded_tree};
 
 /// Persisted `Client.txt` byte watermark preventing already-processed passive
 /// log lines from replaying across restarts (`F1`).
@@ -73,6 +85,10 @@ pub struct BuildProgress {
     pub active_bracket_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_tree_step_idx: Option<usize>,
+    /// Last campaign Act (`1..=6`) observed via `Client.txt`, preserved across
+    /// campaign hideout visits at `level < 65` (`v0.5.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_campaign_act: Option<u8>,
 }
 
 impl Default for BuildProgress {
@@ -86,6 +102,7 @@ impl Default for BuildProgress {
             area_level: None,
             active_bracket_id: None,
             selected_tree_step_idx: None,
+            last_campaign_act: None,
         }
     }
 }
@@ -101,6 +118,7 @@ impl BuildProgress {
             && self.area_level.is_none()
             && self.active_bracket_id.is_none()
             && self.selected_tree_step_idx.is_none()
+            && self.last_campaign_act.is_none()
     }
 }
 
@@ -155,6 +173,7 @@ pub enum SessionEffect {
 
 /// All inputs accepted by [`CompanionSession::apply`].
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum SessionEvent {
     /// Live parsed line from `Client.txt`.
     Log(LogEvent),
@@ -247,6 +266,82 @@ pub enum SessionEvent {
     /// Dismiss the active zone prompt card, recording `(active_build_id, bonus_id)`
     /// in `dismissed_zone_bonuses_by_build` and persisting immediately (`v0.4.0` bugfix).
     DismissZonePrompt,
+    /// Explicitly pick (`Some(Str|Dex|Int)`) or unpick (`None` -> `?`) a selectable
+    /// `+5 Attribute` passive node on `build_id` (`v0.5.0`, `ADR-0006`).
+    SetSelectableAttributePick {
+        build_id: String,
+        skill_id: u32,
+        choice: Option<AttributeChoice>,
+    },
+    /// Set additive manual stat offsets for `build_id` (`v0.5.0`).
+    SetManualStatOffset {
+        build_id: String,
+        offset: ManualStatOffset,
+    },
+    /// Reset additive manual stat offsets to zero for `build_id` (`v0.5.0`).
+    ResetManualStatOffset { build_id: String },
+    /// Set offline manual Level & Act/Mapping override for `build_id` (`v0.5.0`).
+    SetOfflineManualOverride {
+        build_id: String,
+        level: u8,
+        stage: ResistancePenaltyStage,
+    },
+    /// Clear offline manual override for `build_id` (`v0.5.0`).
+    ClearOfflineManualOverride { build_id: String },
+    /// Pick (`Some(option_id)`) or clear (`None`) one of the 6 verified Campaign
+    /// Quest Choices on `build_id` (`v0.5.0`). Selecting `venom_crypts` auto-claims `b10`.
+    SetCampaignQuestChoice {
+        build_id: String,
+        choice_id: String,
+        option_id: Option<String>,
+    },
+    /// Create a brand-new blank custom Build Loadout with default Act 1–6 + Mapping stages (`v0.5.0`).
+    CreateBlankLoadout {
+        name: String,
+        class_name: String,
+        ascendancy: Option<String>,
+    },
+    /// Duplicate an existing Build Loadout plan-only (`" (Copy)"`, clean character state) (`v0.5.0`).
+    DuplicateBuildPack { build_id: String },
+    /// Bind or unbind a PoE 2 character name to `build_id` (`v0.5.0`).
+    BindCharacter {
+        build_id: String,
+        character_name: Option<String>,
+    },
+    /// Replace a full Progression Stage (`LevelBracket`) inside `build_id`, marking
+    /// `user_modified = true` (`v0.5.0`).
+    UpdateStage {
+        build_id: String,
+        stage_idx: usize,
+        stage: LevelBracket,
+    },
+    /// Split stage `stage_idx` at `min_level < split_level <= max_level` into two contiguous
+    /// stages, slicing lower passives to the lower budget and marking `user_modified = true` (`v0.5.0`).
+    SplitStage {
+        build_id: String,
+        stage_idx: usize,
+        split_level: u8,
+    },
+    /// Merge contiguous same-Act stages `first_stage_idx` (`[a, b]`) and `first_stage_idx + 1`
+    /// (`[b+1, c]`), keeping the later stage's skills/gear/passives and concatenating distinct notes (`v0.5.0`).
+    MergeAdjacentStages {
+        build_id: String,
+        first_stage_idx: usize,
+    },
+    /// Import a plan-only Build Loadout JSON envelope (`<= 2 MiB`, reserved starter ID protection) (`v0.5.0`).
+    ImportBuildLoadoutJson { raw_bytes: Vec<u8> },
+    /// Explicitly set or clear Story 16 manual stage override for `build_id` (`v0.5.0`).
+    SetManualStageOverride { build_id: String, manual: bool },
+    /// Clear Story 16 manual stage override and jump back to the live character level's stage (`v0.5.0`).
+    ResumeLiveStage { build_id: String },
+    /// Opt-in load of PoB2 reference gear for `stage_idx` (falling back to nearest earlier
+    /// non-empty stage, or first non-empty stage if none earlier), replacing ONLY supplied
+    /// slots unless `clear_other_slots` is `true` (`v0.5.0`).
+    LoadPob2ReferenceGear {
+        build_id: String,
+        stage_idx: usize,
+        clear_other_slots: bool,
+    },
 }
 
 /// Minimal read-only deserialization shim for legacy `v0.1.0`–`v0.2.3`
@@ -336,11 +431,32 @@ pub struct CompanionSession {
     /// Last deployed NeverSink preset receipt metadata (`v0.4.0`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neversink_deployed: Option<DeployedFilterInfo>,
+    /// Per-build explicit `+5 Attribute` passive picks (`build_id` -> `skill_id` -> `Str|Dex|Int`).
+    /// Absent entries stay unpicked (`?`) and never inflate Character Stat Tally (`v0.5.0`, `ADR-0006`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub selectable_attribute_picks: BTreeMap<String, BTreeMap<u32, AttributeChoice>>,
+    /// Per-build additive signed manual stat offsets (`v0.5.0`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub manual_stat_offsets: BTreeMap<String, ManualStatOffset>,
+    /// Per-build offline manual Level & Act/Mapping override (`v0.5.0`, `F6`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub offline_overrides: BTreeMap<String, OfflineManualOverride>,
+    /// Per-build flag indicating the player manually picked a Progression Stage
+    /// differing from live auto-advance (`v0.5.0`, Story 16).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub manual_stage_overrides: BTreeSet<String>,
+    /// Per-build chosen Campaign Quest Choices (`build_id` -> `choice_id` -> `option_id`) (`v0.5.0`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub quest_choices_by_build: BTreeMap<String, BTreeMap<String, String>>,
     /// Transient routing flag set on explicit user build selection (`handle_select_build`)
     /// so subsequent `Client.txt` zone events route to the selected local build until a
     /// live `LevelUp` arrives for a different local character (`v0.3.3 F3`).
     #[serde(skip)]
     zone_follows_active_build: bool,
+    /// Transient set of build IDs that received a live (non-seed) `SessionEvent::Log`
+    /// during this runtime session (`v0.5.0` 4-tier Level/Act precedence).
+    #[serde(skip)]
+    live_log_observed_builds: BTreeSet<String>,
 }
 
 impl Default for CompanionSession {
@@ -384,7 +500,13 @@ impl CompanionSession {
             build_progress: BTreeMap::new(),
             neversink_strictness: NeverSinkStrictness::SemiStrict,
             neversink_deployed: None,
+            selectable_attribute_picks: BTreeMap::new(),
+            manual_stat_offsets: BTreeMap::new(),
+            offline_overrides: BTreeMap::new(),
+            manual_stage_overrides: BTreeSet::new(),
+            quest_choices_by_build: BTreeMap::new(),
             zone_follows_active_build: false,
+            live_log_observed_builds: BTreeSet::new(),
         }
     }
 
@@ -579,6 +701,42 @@ impl CompanionSession {
         }
         self.build_progress = canonical_prog;
 
+        // Remap v0.5.0 per-build maps cleanly if any legacy keys ever appear.
+        let old_picks = std::mem::take(&mut self.selectable_attribute_picks);
+        for (key, picks) in old_picks {
+            let canonical = canonicalize_legacy_build_id(&key).to_string();
+            let entry = self
+                .selectable_attribute_picks
+                .entry(canonical)
+                .or_default();
+            for (sid, choice) in picks {
+                entry.entry(sid).or_insert(choice);
+            }
+        }
+        let old_offsets = std::mem::take(&mut self.manual_stat_offsets);
+        for (key, offset) in old_offsets {
+            let canonical = canonicalize_legacy_build_id(&key).to_string();
+            self.manual_stat_offsets.entry(canonical).or_insert(offset);
+        }
+        let old_offline = std::mem::take(&mut self.offline_overrides);
+        for (key, ov) in old_offline {
+            let canonical = canonicalize_legacy_build_id(&key).to_string();
+            self.offline_overrides.entry(canonical).or_insert(ov);
+        }
+        let old_stage_ov = std::mem::take(&mut self.manual_stage_overrides);
+        for key in old_stage_ov {
+            self.manual_stage_overrides
+                .insert(canonicalize_legacy_build_id(&key).to_string());
+        }
+        let old_quests = std::mem::take(&mut self.quest_choices_by_build);
+        for (key, qmap) in old_quests {
+            let canonical = canonicalize_legacy_build_id(&key).to_string();
+            let entry = self.quest_choices_by_build.entry(canonical).or_default();
+            for (cid, opt) in qmap {
+                entry.entry(cid).or_insert(opt);
+            }
+        }
+
         self.v030_presets_migrated = true;
         true
     }
@@ -722,9 +880,14 @@ impl CompanionSession {
 
         let embedded_tree = load_embedded_tree().ok();
         let mut carried_milestone_overrides: Vec<(String, u32)> = Vec::new();
+        let mut upgraded_bracket_index_maps: HashMap<String, HashMap<usize, usize>> =
+            HashMap::new();
 
         for existing in &mut self.builds {
             if existing.source != BuildSource::BundledPreset {
+                continue;
+            }
+            if existing.user_modified {
                 continue;
             }
             if self.deleted_starter_build_ids.contains(&existing.id) {
@@ -733,6 +896,15 @@ impl CompanionSession {
             let Some(fresh) = fresh_by_id.get(&existing.id) else {
                 continue;
             };
+
+            let mut old_idx_to_new_idx: HashMap<usize, usize> = HashMap::new();
+            for (old_idx, old_b) in existing.brackets.iter().enumerate() {
+                let mapped_id = map_legacy_starter_bracket_id(&existing.id, &old_b.id);
+                if let Some(new_idx) = fresh.brackets.iter().position(|nb| nb.id == mapped_id) {
+                    old_idx_to_new_idx.insert(old_idx, new_idx);
+                }
+            }
+            upgraded_bracket_index_maps.insert(existing.id.clone(), old_idx_to_new_idx);
 
             let saved_character_name = existing.character_name.clone();
             let saved_name = existing.name.clone();
@@ -854,24 +1026,42 @@ impl CompanionSession {
             self.local_status.build_name = Some(active.name.clone());
         }
 
-        let valid_bracket_ids: HashMap<String, HashSet<String>> = self
+        let valid_bracket_ids: HashMap<String, HashMap<String, usize>> = self
             .builds
             .iter()
             .map(|b| {
                 (
                     b.id.clone(),
-                    b.brackets.iter().map(|bk| bk.id.clone()).collect(),
+                    b.brackets
+                        .iter()
+                        .enumerate()
+                        .map(|(i, bk)| (bk.id.clone(), i))
+                        .collect(),
                 )
             })
             .collect();
         for (bid, prog) in &mut self.build_progress {
-            if let Some(saved_bk) = prog.active_bracket_id.as_deref()
-                && valid_bracket_ids
-                    .get(bid)
-                    .is_some_and(|set| !set.contains(saved_bk))
+            if let Some(saved_bk) = prog.active_bracket_id.clone() {
+                let mapped = map_legacy_starter_bracket_id(bid, &saved_bk).to_string();
+                if let Some(id_map) = valid_bracket_ids.get(bid) {
+                    if let Some(&new_idx) = id_map.get(&mapped) {
+                        prog.active_bracket_id = Some(mapped);
+                        if let Some(idx_map) = upgraded_bracket_index_maps.get(bid)
+                            && let Some(old_step) = prog.selected_tree_step_idx
+                        {
+                            prog.selected_tree_step_idx =
+                                idx_map.get(&old_step).copied().or(Some(new_idx));
+                        }
+                    } else {
+                        prog.active_bracket_id = None;
+                        prog.selected_tree_step_idx = None;
+                    }
+                }
+            } else if let Some(old_step) = prog.selected_tree_step_idx
+                && let Some(idx_map) = upgraded_bracket_index_maps.get(bid)
+                && let Some(&mapped_step) = idx_map.get(&old_step)
             {
-                prog.active_bracket_id = None;
-                prog.selected_tree_step_idx = None;
+                prog.selected_tree_step_idx = Some(mapped_step);
             }
         }
 
@@ -1031,7 +1221,8 @@ impl CompanionSession {
     }
 
     /// Returns the saved bracket index for the active build, preferring its
-    /// persisted `active_bracket_id` and falling back to its saved character level (`v0.3.3`).
+    /// persisted `active_bracket_id`, then `default_active_stage_idx` when
+    /// at level 1, and falling back to its saved character level (`v0.3.3`/`v0.5.0`).
     pub fn saved_bracket_index_for_active_build(&self) -> Option<usize> {
         let build = self.active_build()?;
         if let Some(prog) = self.build_progress.get(&build.id)
@@ -1039,6 +1230,12 @@ impl CompanionSession {
             && let Some(idx) = build.brackets.iter().position(|b| b.id == saved_id)
         {
             return Some(idx);
+        }
+        if self.local_status.level <= 1
+            && let Some(def_idx) = build.default_active_stage_idx
+            && !build.brackets.is_empty()
+        {
+            return Some(def_idx.min(build.brackets.len() - 1));
         }
         build.bracket_index_for_level(self.local_status.level)
     }
@@ -1153,6 +1350,430 @@ impl CompanionSession {
             .get(&self.active_build_id)
             .copied()
             .unwrap_or(WeaponSet::Set1)
+    }
+
+    /// Returns whether `build_id` has observed a live (non-seed) `Client.txt` log event.
+    pub fn has_live_log_for_build(&self, build_id: &str) -> bool {
+        self.live_log_observed_builds.contains(build_id)
+    }
+
+    /// Returns explicit selectable `+5 Attribute` picks for `build_id`.
+    pub fn selectable_attribute_picks_for(
+        &self,
+        build_id: &str,
+    ) -> Option<&BTreeMap<u32, AttributeChoice>> {
+        self.selectable_attribute_picks.get(build_id)
+    }
+
+    /// Returns explicit selectable `+5 Attribute` picks for the active build.
+    pub fn active_selectable_attribute_picks(&self) -> Option<&BTreeMap<u32, AttributeChoice>> {
+        self.selectable_attribute_picks_for(&self.active_build_id)
+    }
+
+    /// Returns additive manual stat offsets for `build_id` (defaulting to zero).
+    pub fn manual_stat_offset_for(&self, build_id: &str) -> ManualStatOffset {
+        self.manual_stat_offsets
+            .get(build_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Returns additive manual stat offsets for the active build.
+    pub fn active_manual_stat_offset(&self) -> ManualStatOffset {
+        self.manual_stat_offset_for(&self.active_build_id)
+    }
+
+    /// Returns the persisted offline manual Level/Act override for `build_id`, if set.
+    pub fn offline_override_for(&self, build_id: &str) -> Option<OfflineManualOverride> {
+        self.offline_overrides.get(build_id).copied()
+    }
+
+    /// Returns the persisted offline manual Level/Act override for the active build.
+    pub fn active_offline_override(&self) -> Option<OfflineManualOverride> {
+        self.offline_override_for(&self.active_build_id)
+    }
+
+    /// Returns chosen Campaign Quest Choices for `build_id`.
+    pub fn quest_choices_for(&self, build_id: &str) -> Option<&BTreeMap<String, String>> {
+        self.quest_choices_by_build.get(build_id)
+    }
+
+    /// Returns chosen Campaign Quest Choices for the active build.
+    pub fn active_quest_choices(&self) -> Option<&BTreeMap<String, String>> {
+        self.quest_choices_for(&self.active_build_id)
+    }
+
+    /// Resolves effective level, [`ResistancePenaltyStage`], and precedence tier for `build_id`.
+    pub fn effective_level_and_stage(
+        &self,
+        build_id: &str,
+        selected_bracket: Option<&LevelBracket>,
+    ) -> ResolvedLevelAndStage {
+        let status = if build_id == self.active_build_id {
+            self.local_status.clone()
+        } else if let Some(prog) = self.build_progress.get(build_id) {
+            PlayerStatus {
+                character_name: prog.character_name.clone(),
+                class_name: prog.class_name.clone(),
+                level: prog.level,
+                zone_id: prog.zone_id.clone(),
+                friendly_zone: prog.friendly_zone.clone(),
+                area_level: prog.area_level,
+                build_id: Some(build_id.to_string()),
+                build_name: None,
+                filter_last_reloaded: None,
+                updated_at_ms: 0,
+            }
+        } else {
+            PlayerStatus::new()
+        };
+        let last_campaign_act = self
+            .build_progress
+            .get(build_id)
+            .and_then(|p| p.last_campaign_act);
+        resolve_effective_level_and_stage(
+            &status,
+            self.live_log_observed_builds.contains(build_id),
+            self.offline_overrides.get(build_id).copied(),
+            last_campaign_act,
+            selected_bracket,
+        )
+    }
+
+    /// Resolves effective level, [`ResistancePenaltyStage`], and precedence tier for the active build.
+    pub fn active_effective_level_and_stage(
+        &self,
+        selected_bracket: Option<&LevelBracket>,
+    ) -> ResolvedLevelAndStage {
+        self.effective_level_and_stage(&self.active_build_id, selected_bracket)
+    }
+
+    /// Computes the deterministic 6-source [`CharacterStatTally`] for `build_id`.
+    pub fn character_stat_tally(
+        &self,
+        build_id: &str,
+        graph: Option<&PassiveTreeGraph>,
+        selected_bracket: Option<&LevelBracket>,
+    ) -> Option<CharacterStatTally> {
+        let pack = self.builds.iter().find(|b| b.id == build_id)?;
+        let resolved = self.effective_level_and_stage(build_id, selected_bracket);
+        let allocated = self.effective_allocated_passives(build_id);
+        let empty_picks = BTreeMap::new();
+        let picks = self
+            .selectable_attribute_picks
+            .get(build_id)
+            .unwrap_or(&empty_picks);
+        let empty_bonuses = BTreeSet::new();
+        let bonuses = self
+            .bonuses_by_build
+            .get(build_id)
+            .unwrap_or(&empty_bonuses);
+        let empty_quests = BTreeMap::new();
+        let quests = self
+            .quest_choices_by_build
+            .get(build_id)
+            .unwrap_or(&empty_quests);
+        let empty_gear = BTreeMap::new();
+        let gear = self.equipped_gear.get(build_id).unwrap_or(&empty_gear);
+        let ws = self
+            .active_weapon_set
+            .get(build_id)
+            .copied()
+            .unwrap_or(WeaponSet::Set1);
+        let offset = self.manual_stat_offset_for(build_id);
+
+        Some(compute_character_stat_tally(
+            graph,
+            pack,
+            &allocated,
+            picks,
+            bonuses,
+            quests,
+            gear,
+            ws,
+            offset,
+            resolved.stage,
+        ))
+    }
+
+    /// Computes the deterministic 6-source [`CharacterStatTally`] for the active build.
+    pub fn active_character_stat_tally(
+        &self,
+        graph: Option<&PassiveTreeGraph>,
+        selected_bracket: Option<&LevelBracket>,
+    ) -> Option<CharacterStatTally> {
+        self.character_stat_tally(&self.active_build_id, graph, selected_bracket)
+    }
+
+    /// Returns `true` when `build_id` has an active Story 16 manual stage override
+    /// (suppressing live `Client.txt` bracket auto-advance until `"Resume Live"`).
+    pub fn is_manual_stage_override(&self, build_id: &str) -> bool {
+        self.manual_stage_overrides.contains(build_id)
+    }
+
+    /// Returns `Some(level)` when `build_id` can show the `"Resume Live (Lv X)"` chip
+    /// (manual stage override is active and live or seeded character progress exists).
+    pub fn live_resume_level(&self, build_id: &str) -> Option<u8> {
+        if !self.manual_stage_overrides.contains(build_id) {
+            return None;
+        }
+        let is_live = self.live_log_observed_builds.contains(build_id);
+        let prog_level = if build_id == self.active_build_id {
+            self.local_status.level
+        } else {
+            self.build_progress
+                .get(build_id)
+                .map(|p| p.level)
+                .unwrap_or(1)
+        };
+        let has_seeded_progress = if build_id == self.active_build_id {
+            self.local_status.level > 1
+                || self.local_status.zone_id.is_some()
+                || self.local_status.friendly_zone.is_some()
+        } else {
+            self.build_progress
+                .get(build_id)
+                .is_some_and(|p| p.level > 1 || p.zone_id.is_some() || p.friendly_zone.is_some())
+        };
+        if is_live || has_seeded_progress {
+            Some(prog_level.max(1))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the graph node index of the first allocated selectable `+5 Attribute`
+    /// node on `build_id` that is currently unpicked (`?`), ordered by the active
+    /// stage's passive order (falling back to ascending `skill_id`).
+    pub fn first_unpicked_allocated_attribute_node(
+        &self,
+        build_id: &str,
+        graph: &PassiveTreeGraph,
+        stage_idx: Option<usize>,
+    ) -> Option<usize> {
+        let allocated = self.effective_allocated_passives(build_id);
+        if allocated.is_empty() {
+            return None;
+        }
+        let picks = self.selectable_attribute_picks.get(build_id);
+        let is_unpicked_attr = |skill_id: u32| -> Option<usize> {
+            if picks.and_then(|m| m.get(&skill_id)).is_some() {
+                return None;
+            }
+            let idx = graph.index_by_skill_id(skill_id)?;
+            if graph.nodes[idx].is_attribute {
+                Some(idx)
+            } else {
+                None
+            }
+        };
+
+        if let Some(pack) = self.builds.iter().find(|b| b.id == build_id) {
+            let bracket = stage_idx
+                .and_then(|i| pack.brackets.get(i))
+                .or_else(|| pack.brackets.last());
+            if let Some(bk) = bracket {
+                for &sid in &bk.passive_node_ids {
+                    if allocated.contains(&sid)
+                        && let Some(idx) = is_unpicked_attr(sid)
+                    {
+                        return Some(idx);
+                    }
+                }
+            }
+        }
+        for &sid in &allocated {
+            if let Some(idx) = is_unpicked_attr(sid) {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    /// Creates a brand-new blank Build Loadout with default Act 1–6 + Mapping stages,
+    /// selects it, and returns `(created_build_id, effects)`.
+    pub fn create_blank_loadout(
+        &mut self,
+        name: &str,
+        class_name: &str,
+        ascendancy: Option<&str>,
+    ) -> (String, Vec<SessionEffect>) {
+        let clean_name =
+            sanitize_display_name(name, 48).unwrap_or_else(|| "Custom Build".to_string());
+        let clean_class =
+            sanitize_display_name(class_name, 32).unwrap_or_else(|| "Ranger".to_string());
+        let clean_asc = ascendancy.and_then(|a| sanitize_display_name(a, 32));
+        let mut accepted_class_names = vec![clean_class];
+        if let Some(asc) = &clean_asc
+            && !accepted_class_names
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(asc))
+        {
+            accepted_class_names.push(asc.clone());
+        }
+        let base_slug = slugify_build_id(&clean_name);
+
+        let mut pack = BuildPack {
+            id: base_slug,
+            name: clean_name,
+            author: "Custom".to_string(),
+            accepted_class_names,
+            ascendancy: clean_asc,
+            character_name: None,
+            source: BuildSource::CustomJson,
+            source_url: None,
+            brackets: Vec::new(),
+            tree_steps: Vec::new(),
+            raw_ggg_doc: None,
+            user_renamed: true,
+            user_modified: true,
+            recommended_quest_choices: BTreeMap::new(),
+            recommended_attribute_hints: BTreeMap::new(),
+            default_active_stage_idx: Some(0),
+        };
+        disambiguate_imported_pack_id(&self.builds, &mut pack);
+        let id = pack.id.clone();
+
+        let default_acts: &[(u8, u8, &str, &str)] = &[
+            (1, 15, "Act 1", "b1"),
+            (16, 32, "Act 2", "b2"),
+            (33, 45, "Act 3", "b3"),
+            (46, 53, "Act 4", "b4"),
+            (54, 60, "Act 5", "b5"),
+            (61, 65, "Act 6", "b6"),
+            (66, 100, "Mapping", "b7"),
+        ];
+        for &(min_l, max_l, act_hint, suffix) in default_acts {
+            let gear_priorities = GearSlot::ALL
+                .iter()
+                .map(|&slot| GearSlotPriority {
+                    slot,
+                    recommended_base: None,
+                    base_implicit_advice: None,
+                    ranked_stats: default_blank_slot_stats(slot),
+                    leveling_unique: None,
+                })
+                .collect();
+            pack.brackets.push(LevelBracket {
+                id: format!("{id}_{suffix}"),
+                min_level: min_l,
+                max_level: max_l,
+                act_hint: act_hint.to_string(),
+                skill_links: Vec::new(),
+                spirit_gems: Vec::new(),
+                gear_priorities,
+                spirit_gem_entries: Vec::new(),
+                passive_priority: Vec::new(),
+                passive_node_ids: Vec::new(),
+                vendor_regex: String::new(),
+                weapon_bases: Vec::new(),
+                gear_stats: Vec::new(),
+                notes: String::new(),
+                pob2_reference_gear: BTreeMap::new(),
+            });
+        }
+        rebuild_tree_steps_for_build(&mut pack);
+
+        self.builds.push(pack);
+        let mut effects = vec![SessionEffect::PersistSnapshot];
+        effects.extend(self.handle_select_build(&id));
+        (id, effects)
+    }
+
+    /// Duplicates `build_id` as a plan-only copy suffixed `" (Copy)"` (`CustomJson`,
+    /// `user_modified = true`, clean character state, preserving per-stage
+    /// `pob2_reference_gear`, `recommended_quest_choices`, and `recommended_attribute_hints`).
+    pub fn duplicate_build_pack(&mut self, build_id: &str) -> Option<(String, Vec<SessionEffect>)> {
+        let source = self.builds.iter().find(|b| b.id == build_id)?.clone();
+        let copy_name = build_copy_display_name(&source.name);
+        let mut copy = source;
+        copy.name = copy_name;
+        copy.character_name = None;
+        copy.source = BuildSource::CustomJson;
+        copy.raw_ggg_doc = None;
+        copy.user_renamed = true;
+        copy.user_modified = true;
+        for b in &mut copy.brackets {
+            for m in &mut b.passive_priority {
+                m.allocated = false;
+            }
+        }
+        disambiguate_imported_pack_id(&self.builds, &mut copy);
+        let new_id = copy.id.clone();
+
+        self.builds.push(copy);
+        let mut effects = vec![SessionEffect::PersistSnapshot];
+        effects.extend(self.handle_select_build(&new_id));
+        Some((new_id, effects))
+    }
+
+    /// Validates and imports a plan-only Build Loadout JSON envelope (`<= 2 MiB`),
+    /// forcing `BuildSource::CustomJson` + `user_modified = true`, stripping any
+    /// personal character binding, and reserving ALL canonical `STARTER_BUILD_IDS`
+    /// (even deleted starters) during ID disambiguation.
+    pub fn import_build_loadout_json(
+        &mut self,
+        raw_bytes: &[u8],
+    ) -> Result<(String, Vec<SessionEffect>), String> {
+        let env = parse_build_loadout_json(raw_bytes).map_err(|e| e.to_string())?;
+        let mut pack = env.pack;
+        if pack.id.trim().is_empty() {
+            pack.id = slugify_build_id(&pack.name);
+        }
+        pack.name =
+            sanitize_display_name(&pack.name, 48).unwrap_or_else(|| "Imported Build".to_string());
+        pack.source = BuildSource::CustomJson;
+        pack.user_modified = true;
+        pack.user_renamed = true;
+        pack.character_name = None;
+        pack.raw_ggg_doc = None;
+        for b in &mut pack.brackets {
+            for m in &mut b.passive_priority {
+                m.allocated = false;
+            }
+        }
+        if pack.tree_steps.len() != pack.brackets.len() {
+            rebuild_tree_steps_for_build(&mut pack);
+        }
+        disambiguate_imported_pack_id(&self.builds, &mut pack);
+        let new_id = pack.id.clone();
+
+        self.builds.push(pack);
+        let mut effects = vec![SessionEffect::PersistSnapshot];
+        effects.extend(self.handle_select_build(&new_id));
+        Ok((new_id, effects))
+    }
+
+    /// Resolves `pob2_reference_gear` for `stage_idx` on `build_id` using the
+    /// Ticket 06 fallback chain: selected stage -> nearest earlier non-empty stage
+    /// -> first non-empty stage in the build.
+    pub fn pob2_reference_gear_for(
+        &self,
+        build_id: &str,
+        stage_idx: usize,
+    ) -> Option<(usize, &BTreeMap<EquippedSlot, EquippedItem>)> {
+        let pack = self.builds.iter().find(|b| b.id == build_id)?;
+        resolve_pob2_reference_gear_for_stage(pack, stage_idx)
+    }
+
+    /// Lists live equipped slots on `build_id` that would be overwritten by
+    /// loading PoB2 reference gear for `stage_idx`.
+    pub fn pob2_reference_gear_conflicts(
+        &self,
+        build_id: &str,
+        stage_idx: usize,
+    ) -> Vec<EquippedSlot> {
+        let Some((_, ref_gear)) = self.pob2_reference_gear_for(build_id, stage_idx) else {
+            return Vec::new();
+        };
+        let Some(live) = self.equipped_gear.get(build_id) else {
+            return Vec::new();
+        };
+        ref_gear
+            .keys()
+            .copied()
+            .filter(|slot| live.contains_key(slot))
+            .collect()
     }
 
     /// Evaluates equipped gear for the active build against `bracket_index`
@@ -1378,10 +1999,13 @@ impl CompanionSession {
                 }
             }
             SessionEvent::RegisterBuildPack { mut pack, select } => {
-                if matches!(
-                    pack.source,
-                    BuildSource::GggBuildJson | BuildSource::Pob2ShareCode
-                ) && !is_starter_build_id(&pack.id)
+                if pack.source == BuildSource::CustomJson
+                    || (matches!(
+                        pack.source,
+                        BuildSource::GggBuildJson
+                            | BuildSource::Pob2ShareCode
+                            | BuildSource::MaxrollUrl
+                    ) && !is_starter_build_id(&pack.id))
                 {
                     disambiguate_imported_pack_id(&self.builds, &mut pack);
                 }
@@ -1500,6 +2124,37 @@ impl CompanionSession {
                     Vec::new()
                 }
             }
+            SessionEvent::LoadPob2ReferenceGear {
+                build_id,
+                stage_idx,
+                clear_other_slots,
+            } => {
+                let Some((_, ref_gear_cloned)) = self
+                    .pob2_reference_gear_for(&build_id, stage_idx)
+                    .map(|(idx, map)| (idx, map.clone()))
+                else {
+                    return Vec::new();
+                };
+                if ref_gear_cloned.is_empty() {
+                    return Vec::new();
+                }
+                let entry = self.equipped_gear.entry(build_id.clone()).or_default();
+                if clear_other_slots {
+                    entry.clear();
+                }
+                for (slot, item) in ref_gear_cloned {
+                    entry.insert(slot, item);
+                }
+                let upgrade_count = if build_id == self.active_build_id {
+                    self.active_upgrade_priority_count()
+                } else {
+                    0
+                };
+                vec![
+                    SessionEffect::PersistSnapshot,
+                    SessionEffect::EquippedGearReevaluated { upgrade_count },
+                ]
+            }
             SessionEvent::SetActiveWeaponSet { weapon_set } => {
                 if self.active_build_id.is_empty() || self.active_build().is_none() {
                     return Vec::new();
@@ -1584,6 +2239,198 @@ impl CompanionSession {
                 }
                 vec![SessionEffect::PersistSnapshot]
             }
+            SessionEvent::SetSelectableAttributePick {
+                build_id,
+                skill_id,
+                choice,
+            } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let changed = match choice {
+                    Some(attr) => {
+                        let map = self
+                            .selectable_attribute_picks
+                            .entry(build_id.clone())
+                            .or_default();
+                        map.insert(skill_id, attr) != Some(attr)
+                    }
+                    None => {
+                        if let Some(map) = self.selectable_attribute_picks.get_mut(&build_id) {
+                            let removed = map.remove(&skill_id).is_some();
+                            if map.is_empty() {
+                                self.selectable_attribute_picks.remove(&build_id);
+                            }
+                            removed
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if changed {
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEvent::SetManualStatOffset { build_id, offset } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let prev = self.manual_stat_offset_for(&build_id);
+                if prev == offset {
+                    return Vec::new();
+                }
+                if offset.is_zero() {
+                    self.manual_stat_offsets.remove(&build_id);
+                } else {
+                    self.manual_stat_offsets.insert(build_id, offset);
+                }
+                vec![SessionEffect::PersistSnapshot]
+            }
+            SessionEvent::ResetManualStatOffset { build_id } => {
+                if self.manual_stat_offsets.remove(&build_id).is_some() {
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEvent::SetOfflineManualOverride {
+                build_id,
+                level,
+                stage,
+            } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let next = OfflineManualOverride { level, stage }.normalized();
+                let had_live = self.live_log_observed_builds.remove(&build_id);
+                let prev = self.offline_overrides.get(&build_id).copied();
+                if prev == Some(next) && !had_live {
+                    return Vec::new();
+                }
+                self.offline_overrides.insert(build_id, next);
+                vec![SessionEffect::PersistSnapshot]
+            }
+            SessionEvent::ClearOfflineManualOverride { build_id } => {
+                if self.offline_overrides.remove(&build_id).is_some() {
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEvent::SetCampaignQuestChoice {
+                build_id,
+                choice_id,
+                option_id,
+            } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let Some(def) = quest_choice_by_id(&choice_id) else {
+                    return Vec::new();
+                };
+                let canonical_choice_id = def.id.to_string();
+                let mut changed = false;
+                match option_id {
+                    Some(raw_opt) => {
+                        let Some(opt_def) = quest_choice_option(def.id, &raw_opt) else {
+                            return Vec::new();
+                        };
+                        let map = self
+                            .quest_choices_by_build
+                            .entry(build_id.clone())
+                            .or_default();
+                        if map.get(&canonical_choice_id).map(String::as_str) != Some(opt_def.id) {
+                            map.insert(canonical_choice_id, opt_def.id.to_string());
+                            changed = true;
+                        }
+                        // Selecting a Venom Crypts option auto-claims `b10` (`02-Domain-Model.md`).
+                        if def.id == "venom_crypts" {
+                            let claimed = self
+                                .bonuses_by_build
+                                .entry(build_id.clone())
+                                .or_default()
+                                .insert(def.parent_bonus_id.to_string());
+                            changed |= claimed;
+                            if build_id == self.active_build_id
+                                && self
+                                    .active_zone_prompt
+                                    .as_ref()
+                                    .is_some_and(|p| p.bonus_id == def.parent_bonus_id)
+                            {
+                                self.active_zone_prompt = None;
+                                changed = true;
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(map) = self.quest_choices_by_build.get_mut(&build_id) {
+                            if map.remove(&canonical_choice_id).is_some() {
+                                changed = true;
+                            }
+                            if map.is_empty() {
+                                self.quest_choices_by_build.remove(&build_id);
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEvent::CreateBlankLoadout {
+                name,
+                class_name,
+                ascendancy,
+            } => {
+                let (_, fx) = self.create_blank_loadout(&name, &class_name, ascendancy.as_deref());
+                fx
+            }
+            SessionEvent::DuplicateBuildPack { build_id } => self
+                .duplicate_build_pack(&build_id)
+                .map(|(_, fx)| fx)
+                .unwrap_or_default(),
+            SessionEvent::BindCharacter {
+                build_id,
+                character_name,
+            } => self.handle_bind_character(&build_id, character_name),
+            SessionEvent::UpdateStage {
+                build_id,
+                stage_idx,
+                stage,
+            } => self.handle_update_stage(&build_id, stage_idx, stage),
+            SessionEvent::SplitStage {
+                build_id,
+                stage_idx,
+                split_level,
+            } => self.handle_split_stage(&build_id, stage_idx, split_level),
+            SessionEvent::MergeAdjacentStages {
+                build_id,
+                first_stage_idx,
+            } => self.handle_merge_adjacent_stages(&build_id, first_stage_idx),
+            SessionEvent::ImportBuildLoadoutJson { raw_bytes } => self
+                .import_build_loadout_json(&raw_bytes)
+                .map(|(_, fx)| fx)
+                .unwrap_or_default(),
+            SessionEvent::SetManualStageOverride { build_id, manual } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let changed = if manual {
+                    self.manual_stage_overrides.insert(build_id)
+                } else {
+                    self.manual_stage_overrides.remove(&build_id)
+                };
+                if changed {
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEvent::ResumeLiveStage { build_id } => self.handle_resume_live_stage(&build_id),
         }
     }
 
@@ -1654,6 +2501,12 @@ impl CompanionSession {
         self.live_allocated_passives.remove(&removed.id);
         self.manual_passive_overrides.remove(&removed.id);
         self.build_progress.remove(&removed.id);
+        self.selectable_attribute_picks.remove(&removed.id);
+        self.manual_stat_offsets.remove(&removed.id);
+        self.offline_overrides.remove(&removed.id);
+        self.manual_stage_overrides.remove(&removed.id);
+        self.quest_choices_by_build.remove(&removed.id);
+        self.live_log_observed_builds.remove(&removed.id);
         if self.last_local_log_build_id.as_deref() == Some(removed.id.as_str()) {
             self.last_local_log_build_id = None;
         }
@@ -1745,6 +2598,199 @@ impl CompanionSession {
             && bracket.notes != new_notes
         {
             bracket.notes = new_notes;
+            changed = true;
+        }
+        if changed {
+            build.user_modified = true;
+            vec![SessionEffect::PersistSnapshot]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn handle_bind_character(
+        &mut self,
+        build_id: &str,
+        character_name: Option<String>,
+    ) -> Vec<SessionEffect> {
+        let clean = character_name.and_then(|raw| sanitize_display_name(&raw, 40));
+        let Some(build) = self.builds.iter_mut().find(|b| b.id == build_id) else {
+            return Vec::new();
+        };
+        if build.character_name == clean {
+            return Vec::new();
+        }
+        build.character_name = clean.clone();
+        if self.active_build_id == build_id {
+            self.local_status.character_name = clean.clone();
+        }
+        if let Some(prog) = self.build_progress.get_mut(build_id) {
+            prog.character_name = clean;
+        }
+        vec![SessionEffect::PersistSnapshot]
+    }
+
+    fn handle_update_stage(
+        &mut self,
+        build_id: &str,
+        stage_idx: usize,
+        mut stage: LevelBracket,
+    ) -> Vec<SessionEffect> {
+        let Some(build) = self.builds.iter_mut().find(|b| b.id == build_id) else {
+            return Vec::new();
+        };
+        if stage_idx >= build.brackets.len() {
+            return Vec::new();
+        }
+        stage.min_level = stage.min_level.clamp(1, 100);
+        stage.max_level = stage.max_level.clamp(stage.min_level, 100);
+        if build.brackets[stage_idx] == stage {
+            return Vec::new();
+        }
+        build.brackets[stage_idx] = stage;
+        build.user_modified = true;
+        rebuild_tree_steps_for_build(build);
+        vec![SessionEffect::PersistSnapshot]
+    }
+
+    fn handle_split_stage(
+        &mut self,
+        build_id: &str,
+        stage_idx: usize,
+        split_level: u8,
+    ) -> Vec<SessionEffect> {
+        let Some(build) = self.builds.iter_mut().find(|b| b.id == build_id) else {
+            return Vec::new();
+        };
+        let Some(orig) = build.brackets.get(stage_idx).cloned() else {
+            return Vec::new();
+        };
+        if split_level <= orig.min_level || split_level > orig.max_level {
+            return Vec::new();
+        }
+
+        let lower_max = split_level.saturating_sub(1);
+        let mut lower = orig.clone();
+        lower.max_level = lower_max;
+        lower.passive_node_ids = slice_passives_to_level_budget(&orig.passive_node_ids, lower_max);
+
+        let mut upper = orig;
+        upper.min_level = split_level;
+        let base_upper_id = format!("{}_lv{}", lower.id, split_level);
+        let mut upper_id = base_upper_id.clone();
+        let mut suffix = 2u32;
+        while build.brackets.iter().any(|b| b.id == upper_id) || upper_id == lower.id {
+            upper_id = format!("{base_upper_id}_{suffix}");
+            suffix = suffix.saturating_add(1);
+        }
+        upper.id = upper_id;
+
+        if build.tree_steps.len() == build.brackets.len() {
+            let mut upper_step = build.tree_steps[stage_idx].clone();
+            build.tree_steps[stage_idx].id = lower.id.clone();
+            upper_step.id = upper.id.clone();
+            build.tree_steps.insert(stage_idx + 1, upper_step);
+        }
+        build.brackets[stage_idx] = lower;
+        build.brackets.insert(stage_idx + 1, upper);
+        build.user_modified = true;
+        rebuild_tree_steps_for_build(build);
+        vec![SessionEffect::PersistSnapshot]
+    }
+
+    fn handle_merge_adjacent_stages(
+        &mut self,
+        build_id: &str,
+        first_stage_idx: usize,
+    ) -> Vec<SessionEffect> {
+        let Some(build) = self.builds.iter_mut().find(|b| b.id == build_id) else {
+            return Vec::new();
+        };
+        if first_stage_idx + 1 >= build.brackets.len() {
+            return Vec::new();
+        }
+        let first = &build.brackets[first_stage_idx];
+        let second = &build.brackets[first_stage_idx + 1];
+
+        let first_is_maps = is_mapping_bracket(first);
+        let second_is_maps = is_mapping_bracket(second);
+        let same_act = first_is_maps == second_is_maps
+            && (first_is_maps || infer_act_from_bracket(first) == infer_act_from_bracket(second));
+        let contiguous = first.max_level.saturating_add(1) == second.min_level;
+        if !same_act || !contiguous {
+            return Vec::new();
+        }
+
+        let merged_notes = {
+            let a = first.notes.trim();
+            let b = second.notes.trim();
+            match (a.is_empty(), b.is_empty()) {
+                (true, true) => String::new(),
+                (false, true) => a.to_string(),
+                (true, false) => b.to_string(),
+                (false, false) if a == b => b.to_string(),
+                (false, false) => format!("{a}\n{b}"),
+            }
+        };
+
+        let mut merged = second.clone();
+        merged.id = first.id.clone();
+        merged.min_level = first.min_level;
+        merged.max_level = second.max_level;
+        if merged.vendor_regex.trim().is_empty() && !first.vendor_regex.trim().is_empty() {
+            merged.vendor_regex = first.vendor_regex.clone();
+        }
+        if merged.pob2_reference_gear.is_empty() && !first.pob2_reference_gear.is_empty() {
+            merged.pob2_reference_gear = first.pob2_reference_gear.clone();
+        }
+        merged.notes = merged_notes;
+
+        let removed_id = build.brackets[first_stage_idx + 1].id.clone();
+        let kept_id = merged.id.clone();
+        if build.tree_steps.len() == build.brackets.len() {
+            let second_step = build.tree_steps.remove(first_stage_idx + 1);
+            let first_step = &mut build.tree_steps[first_stage_idx];
+            first_step.id = kept_id.clone();
+            first_step.weapon_set_nodes = second_step.weapon_set_nodes;
+        }
+        build.brackets[first_stage_idx] = merged;
+        build.brackets.remove(first_stage_idx + 1);
+        build.user_modified = true;
+        rebuild_tree_steps_for_build(build);
+
+        if let Some(prog) = self.build_progress.get_mut(build_id)
+            && prog.active_bracket_id.as_deref() == Some(removed_id.as_str())
+        {
+            prog.active_bracket_id = Some(kept_id);
+            prog.selected_tree_step_idx = Some(first_stage_idx);
+        }
+
+        vec![SessionEffect::PersistSnapshot]
+    }
+
+    fn handle_resume_live_stage(&mut self, build_id: &str) -> Vec<SessionEffect> {
+        let Some(pack) = self.builds.iter().find(|b| b.id == build_id) else {
+            return Vec::new();
+        };
+        let was_manual = self.manual_stage_overrides.remove(build_id);
+        let level = if build_id == self.active_build_id {
+            self.local_status.level
+        } else {
+            self.build_progress
+                .get(build_id)
+                .map(|p| p.level)
+                .unwrap_or(1)
+        };
+        let target_idx = pack.bracket_index_for_level(level).unwrap_or(0);
+        let target_id = pack.brackets.get(target_idx).map(|b| b.id.clone());
+        let entry = self.build_progress.entry(build_id.to_string()).or_default();
+        let mut changed = was_manual;
+        if entry.active_bracket_id != target_id {
+            entry.active_bracket_id = target_id;
+            changed = true;
+        }
+        if entry.selected_tree_step_idx != Some(target_idx) {
+            entry.selected_tree_step_idx = Some(target_idx);
             changed = true;
         }
         if changed {
@@ -1844,13 +2890,20 @@ impl CompanionSession {
                     let prog = self.build_progress.entry(other_id.to_string()).or_default();
                     let zone_changed = prog.zone_id.as_deref() != Some(zone_id.as_str());
                     let changed = prog.area_level != Some(area_level) || zone_changed;
-                    prog.zone_id = Some(zone_id);
+                    prog.zone_id = Some(zone_id.clone());
                     prog.area_level = Some(area_level);
+                    if let Some(act) = crate::bonuses::infer_live_act_from_zone_id(&zone_id) {
+                        prog.last_campaign_act = Some(act);
+                    }
                     if zone_changed {
                         prog.friendly_zone = None;
                     }
-                    if !silent_seed && changed {
-                        effects.push(SessionEffect::PersistSnapshot);
+                    if !silent_seed {
+                        self.offline_overrides.remove(other_id);
+                        self.live_log_observed_builds.insert(other_id.to_string());
+                        if changed {
+                            effects.push(SessionEffect::PersistSnapshot);
+                        }
                     }
                     return effects;
                 }
@@ -1865,7 +2918,17 @@ impl CompanionSession {
                     self.local_status.friendly_zone = None;
                 }
                 self.sync_active_build_progress_from_status();
+                if let Some(act) = crate::bonuses::infer_live_act_from_zone_id(&zone_id)
+                    && let Some(prog) = self.build_progress.get_mut(&self.active_build_id)
+                {
+                    prog.last_campaign_act = Some(act);
+                }
                 if !silent_seed {
+                    if !self.active_build_id.is_empty() {
+                        self.offline_overrides.remove(&self.active_build_id);
+                        self.live_log_observed_builds
+                            .insert(self.active_build_id.clone());
+                    }
                     if let Some(row) = bonus_for_verified_zone_id(&zone_id) {
                         self.maybe_prompt_bonus(row, &mut effects);
                     }
@@ -1886,9 +2949,18 @@ impl CompanionSession {
                     prog.friendly_zone = Some(zone_name.clone());
                     if is_non_campaign_scene_name(&zone_name) {
                         prog.zone_id = None;
+                    } else if let Some(act) = infer_live_act(&PlayerStatus {
+                        friendly_zone: Some(zone_name.clone()),
+                        ..PlayerStatus::new()
+                    }) {
+                        prog.last_campaign_act = Some(act);
                     }
-                    if !silent_seed && changed {
-                        effects.push(SessionEffect::PersistSnapshot);
+                    if !silent_seed {
+                        self.offline_overrides.remove(other_id);
+                        self.live_log_observed_builds.insert(other_id.to_string());
+                        if changed {
+                            effects.push(SessionEffect::PersistSnapshot);
+                        }
                     }
                     return effects;
                 }
@@ -1900,7 +2972,17 @@ impl CompanionSession {
                     self.local_status.zone_id = None;
                 }
                 self.sync_active_build_progress_from_status();
+                if let Some(act) = infer_live_act(&self.local_status)
+                    && let Some(prog) = self.build_progress.get_mut(&self.active_build_id)
+                {
+                    prog.last_campaign_act = Some(act);
+                }
                 if !silent_seed {
+                    if !self.active_build_id.is_empty() {
+                        self.offline_overrides.remove(&self.active_build_id);
+                        self.live_log_observed_builds
+                            .insert(self.active_build_id.clone());
+                    }
                     if let Some(row) = bonus_for_friendly_zone_name(&zone_name) {
                         self.maybe_prompt_bonus(row, &mut effects);
                     }
@@ -2100,7 +3182,12 @@ impl CompanionSession {
                 .and_then(|idx| self.builds[active_idx].brackets.get(idx))
                 .map(|b| b.id.clone());
             self.sync_active_build_progress_from_status();
+            if !silent_seed {
+                self.offline_overrides.remove(&active_id);
+                self.live_log_observed_builds.insert(active_id.clone());
+            }
             if let Some(prog) = self.build_progress.get_mut(&active_id)
+                && !self.manual_stage_overrides.contains(&active_id)
                 && (new_bracket != prev_bracket || prog.active_bracket_id.is_none())
             {
                 prog.active_bracket_id = new_bracket_id;
@@ -2108,7 +3195,8 @@ impl CompanionSession {
             }
 
             if !silent_seed {
-                if let (Some(prev), Some(next)) = (prev_bracket, new_bracket)
+                if !self.manual_stage_overrides.contains(&active_id)
+                    && let (Some(prev), Some(next)) = (prev_bracket, new_bracket)
                     && next != prev
                     && let Some(bracket) = self.builds[active_idx].brackets.get(next)
                 {
@@ -2188,6 +3276,8 @@ impl CompanionSession {
                 prog.selected_tree_step_idx = None;
             }
             if !silent_seed {
+                self.offline_overrides.remove(local_build_id);
+                self.live_log_observed_builds.insert(local_build_id.clone());
                 effects.push(SessionEffect::PersistSnapshot);
             }
         }
@@ -2399,15 +3489,171 @@ pub fn sanitize_display_name(raw: &str, max_chars: usize) -> Option<String> {
     }
 }
 
+fn is_reserved_or_existing_build_id(existing_builds: &[BuildPack], id: &str) -> bool {
+    let canonical = canonicalize_legacy_build_id(id);
+    is_starter_build_id(canonical)
+        || STARTER_BUILD_IDS
+            .iter()
+            .any(|&s| s.eq_ignore_ascii_case(id))
+        || existing_builds.iter().any(|b| b.id == id)
+}
+
+fn slugify_build_id(name: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_sep = true;
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_sep = false;
+        } else if !prev_sep {
+            slug.push('_');
+            prev_sep = true;
+        }
+        if slug.len() >= 40 {
+            break;
+        }
+    }
+    let trimmed = slug.trim_matches('_').to_string();
+    if trimmed.is_empty() {
+        "custom_build".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn build_copy_display_name(original: &str) -> String {
+    const SUFFIX: &str = " (Copy)";
+    let trimmed = original.trim();
+    let max_base = 48usize.saturating_sub(SUFFIX.chars().count());
+    let base: String = trimmed.chars().take(max_base).collect();
+    format!("{}{SUFFIX}", base.trim_end())
+}
+
+fn default_blank_slot_stats(slot: GearSlot) -> Vec<String> {
+    match slot {
+        GearSlot::Weapon => vec![
+            "Increased Physical Damage".into(),
+            "Added Flat Damage to Attacks".into(),
+            "Increased Attack Speed".into(),
+            "+1 to Level of All Skills".into(),
+            "Increased Critical Hit Chance".into(),
+            "Dexterity / Strength / Intelligence".into(),
+        ],
+        GearSlot::Offhand => vec![
+            "Maximum Life".into(),
+            "Elemental Resistance".into(),
+            "Added Flat Damage".into(),
+            "Increased Attack / Cast Speed".into(),
+            "Attribute Requirements".into(),
+            "Spirit / Defence".into(),
+        ],
+        GearSlot::Boots => vec![
+            "Movement Speed".into(),
+            "Maximum Life".into(),
+            "Fire Resistance".into(),
+            "Cold Resistance".into(),
+            "Lightning Resistance".into(),
+            "Attributes (Str/Dex/Int)".into(),
+        ],
+        _ => vec![
+            "Maximum Life".into(),
+            "Fire Resistance".into(),
+            "Cold Resistance".into(),
+            "Lightning Resistance".into(),
+            "Attributes (Str/Dex/Int)".into(),
+            "Chaos Resistance".into(),
+        ],
+    }
+}
+
+fn is_mapping_bracket(b: &LevelBracket) -> bool {
+    let lower = b.act_hint.to_ascii_lowercase();
+    b.min_level >= 66 || lower.contains("map") || lower.contains("endgame")
+}
+
+fn slice_passives_to_level_budget(passive_node_ids: &[u32], max_level: u8) -> Vec<u32> {
+    if passive_node_ids.is_empty() {
+        return Vec::new();
+    }
+    let main_cap = realistic_campaign_main_passive_budget(max_level);
+    let asc_cap = realistic_campaign_ascendancy_budget(max_level);
+    if let Ok(graph) = load_embedded_tree() {
+        let mut main_taken = 0usize;
+        let mut asc_taken = 0usize;
+        let mut out = Vec::with_capacity(passive_node_ids.len());
+        for &sid in passive_node_ids {
+            let is_asc = graph
+                .index_by_skill_id(sid)
+                .and_then(|idx| graph.nodes[idx].ascendancy.as_ref())
+                .is_some();
+            if is_asc {
+                if asc_taken < asc_cap {
+                    out.push(sid);
+                    asc_taken += 1;
+                }
+            } else if main_taken < main_cap {
+                out.push(sid);
+                main_taken += 1;
+            }
+        }
+        out
+    } else {
+        passive_node_ids.iter().copied().take(main_cap).collect()
+    }
+}
+
+fn rebuild_tree_steps_for_build(build: &mut BuildPack) {
+    let prev_steps = std::mem::take(&mut build.tree_steps);
+    let same_len = prev_steps.len() == build.brackets.len();
+    build.tree_steps = build
+        .brackets
+        .iter()
+        .enumerate()
+        .map(|(idx, b)| {
+            let prev = prev_steps
+                .iter()
+                .find(|s| s.id == b.id)
+                .or_else(|| if same_len { prev_steps.get(idx) } else { None });
+            let mut weapon_set_nodes = BTreeMap::new();
+            let mut note = None;
+            if let Some(prev_step) = prev {
+                if !prev_step.weapon_set_nodes.is_empty() {
+                    let allowed: BTreeSet<u32> = b.passive_node_ids.iter().copied().collect();
+                    for (&ws, ids) in &prev_step.weapon_set_nodes {
+                        let kept: Vec<u32> = ids
+                            .iter()
+                            .copied()
+                            .filter(|id| allowed.contains(id))
+                            .collect();
+                        if !kept.is_empty() {
+                            weapon_set_nodes.insert(ws, kept);
+                        }
+                    }
+                }
+                note = prev_step.note.clone();
+            }
+            PassiveTreeStep {
+                id: b.id.clone(),
+                label: format!("{} (Lv {}-{})", b.act_hint, b.min_level, b.max_level),
+                min_level: Some(b.min_level),
+                max_level: Some(b.max_level),
+                nodes: b.passive_node_ids.clone(),
+                weapon_set_nodes,
+                note,
+            }
+        })
+        .collect();
+}
+
 fn disambiguate_imported_pack_id(existing_builds: &[BuildPack], pack: &mut BuildPack) {
-    if !existing_builds.iter().any(|b| b.id == pack.id) {
+    if !is_reserved_or_existing_build_id(existing_builds, &pack.id) {
         return;
     }
     let base_id = pack.id.clone();
     let mut suffix = 2u32;
     let unique_id = loop {
         let candidate = format!("{base_id}-{suffix}");
-        if !existing_builds.iter().any(|b| b.id == candidate) {
+        if !is_reserved_or_existing_build_id(existing_builds, &candidate) {
             break candidate;
         }
         suffix = suffix.saturating_add(1);
@@ -2507,4 +3753,33 @@ fn merge_colliding_build_packs(existing: &mut BuildPack, incoming: BuildPack) {
             }
         }
     }
+}
+
+/// Resolves PoB2 reference gear for `stage_idx` using the locked Ticket 06
+/// fallback order:
+/// 1. Selected `stage_idx` (if non-empty)
+/// 2. Nearest earlier stage `(0..stage_idx).rev()` with non-empty `pob2_reference_gear`
+/// 3. First non-empty stage across `0..pack.brackets.len()`
+pub fn resolve_pob2_reference_gear_for_stage(
+    pack: &BuildPack,
+    stage_idx: usize,
+) -> Option<(usize, &BTreeMap<EquippedSlot, EquippedItem>)> {
+    if pack.brackets.is_empty() {
+        return None;
+    }
+    let idx = stage_idx.min(pack.brackets.len() - 1);
+    if !pack.brackets[idx].pob2_reference_gear.is_empty() {
+        return Some((idx, &pack.brackets[idx].pob2_reference_gear));
+    }
+    for earlier in (0..idx).rev() {
+        if !pack.brackets[earlier].pob2_reference_gear.is_empty() {
+            return Some((earlier, &pack.brackets[earlier].pob2_reference_gear));
+        }
+    }
+    for (i, bk) in pack.brackets.iter().enumerate() {
+        if !bk.pob2_reference_gear.is_empty() {
+            return Some((i, &bk.pob2_reference_gear));
+        }
+    }
+    None
 }

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::character_stats::ResistanceKind;
 use crate::gear_paste::{EquippedItem, EquippedSlot};
 use crate::model::{GearSlot, GearSlotPriority, LevelBracket, PlayerStatus};
 
@@ -73,54 +74,93 @@ impl Trade2Status {
     }
 }
 
-/// Verified Trade2 buyout price currency options (`/api/trade2/data/filters`).
+/// Verified Trade2 buyout price currency options (`/api/trade2/data/filters`, `PoE2-Trade2-Query-Spec.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trade2Currency {
     /// Omit `option` (Exalted Orb Equivalent).
     ExaltedEquivalent,
+    /// `"exalted_divine"` — Exalted or Divine Orb.
+    ExaltedDivine,
+    /// `"aug"` — Orb of Augmentation.
+    Aug,
+    /// `"transmute"` — Orb of Transmutation.
+    Transmute,
     #[default]
     Exalted,
-    Chaos,
-    Divine,
-    Alch,
     Regal,
+    Chaos,
     Vaal,
+    Alch,
+    Divine,
+    /// `"annul"` — Orb of Annulment.
+    Annul,
+    /// `"mirror"` — Mirror of Kalandra.
+    Mirror,
 }
 
 impl Trade2Currency {
-    pub const ALL: [Trade2Currency; 7] = [
+    pub const ALL: [Trade2Currency; 12] = [
         Trade2Currency::ExaltedEquivalent,
+        Trade2Currency::ExaltedDivine,
+        Trade2Currency::Aug,
+        Trade2Currency::Transmute,
         Trade2Currency::Exalted,
-        Trade2Currency::Chaos,
-        Trade2Currency::Divine,
-        Trade2Currency::Alch,
         Trade2Currency::Regal,
+        Trade2Currency::Chaos,
         Trade2Currency::Vaal,
+        Trade2Currency::Alch,
+        Trade2Currency::Divine,
+        Trade2Currency::Annul,
+        Trade2Currency::Mirror,
     ];
 
     pub fn as_query_option(self) -> Option<&'static str> {
         match self {
             Trade2Currency::ExaltedEquivalent => None,
+            Trade2Currency::ExaltedDivine => Some("exalted_divine"),
+            Trade2Currency::Aug => Some("aug"),
+            Trade2Currency::Transmute => Some("transmute"),
             Trade2Currency::Exalted => Some("exalted"),
-            Trade2Currency::Chaos => Some("chaos"),
-            Trade2Currency::Divine => Some("divine"),
-            Trade2Currency::Alch => Some("alch"),
             Trade2Currency::Regal => Some("regal"),
+            Trade2Currency::Chaos => Some("chaos"),
             Trade2Currency::Vaal => Some("vaal"),
+            Trade2Currency::Alch => Some("alch"),
+            Trade2Currency::Divine => Some("divine"),
+            Trade2Currency::Annul => Some("annul"),
+            Trade2Currency::Mirror => Some("mirror"),
         }
     }
 
     pub fn display_label(self) -> &'static str {
         match self {
             Trade2Currency::ExaltedEquivalent => "Exalted Equiv.",
+            Trade2Currency::ExaltedDivine => "Exalted / Divine",
+            Trade2Currency::Aug => "Orb of Augmentation",
+            Trade2Currency::Transmute => "Orb of Transmutation",
             Trade2Currency::Exalted => "Exalted Orb",
-            Trade2Currency::Chaos => "Chaos Orb",
-            Trade2Currency::Divine => "Divine Orb",
-            Trade2Currency::Alch => "Orb of Alchemy",
             Trade2Currency::Regal => "Regal Orb",
+            Trade2Currency::Chaos => "Chaos Orb",
             Trade2Currency::Vaal => "Vaal Orb",
+            Trade2Currency::Alch => "Orb of Alchemy",
+            Trade2Currency::Divine => "Divine Orb",
+            Trade2Currency::Annul => "Orb of Annulment",
+            Trade2Currency::Mirror => "Mirror of Kalandra",
         }
+    }
+}
+
+/// Optional character attribute requirement caps emitted into `req_filters.str/dex/int.max` (`R10`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Trade2AttrCaps {
+    pub max_str: Option<u32>,
+    pub max_dex: Option<u32>,
+    pub max_int: Option<u32>,
+}
+
+impl Trade2AttrCaps {
+    pub fn is_empty(self) -> bool {
+        self.max_str.is_none() && self.max_dex.is_none() && self.max_int.is_none()
     }
 }
 
@@ -133,7 +173,13 @@ pub struct Trade2Settings {
     pub status: Trade2Status,
     pub max_buyout_amount: Option<u32>,
     pub max_buyout_currency: Trade2Currency,
+    /// Optional Gold Fee cap (`trade_filters.filters.fee.max`) for Instant Buyout searches (`R10`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_gold_fee: Option<u32>,
     pub cap_req_level: bool,
+    /// When `true`, caps `req_filters.str/dex/int.max` to the character's live Stat Tally (`R10`).
+    #[serde(default)]
+    pub cap_req_attributes: bool,
 }
 
 impl Default for Trade2Settings {
@@ -143,7 +189,9 @@ impl Default for Trade2Settings {
             status: Trade2Status::Available,
             max_buyout_amount: None,
             max_buyout_currency: Trade2Currency::Exalted,
+            max_gold_fee: None,
             cap_req_level: true,
+            cap_req_attributes: false,
         }
     }
 }
@@ -175,6 +223,10 @@ pub struct Trade2SearchPlan {
     pub payload_json: String,
     pub category_option: Option<&'static str>,
     pub req_level_max: Option<u8>,
+    pub req_str_max: Option<u32>,
+    pub req_dex_max: Option<u32>,
+    pub req_int_max: Option<u32>,
+    pub gold_fee_max: Option<u32>,
     pub mapped_stats: Vec<MappedTrade2Stat>,
     pub unmapped_stats: Vec<String>,
 }
@@ -1148,12 +1200,24 @@ struct ReqFiltersBlock {
 
 #[derive(Serialize)]
 struct ReqFiltersInner {
-    lvl: MaxLvlFilter,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lvl: Option<MaxLvlFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    str: Option<MaxU32Filter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dex: Option<MaxU32Filter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    int: Option<MaxU32Filter>,
 }
 
 #[derive(Serialize)]
 struct MaxLvlFilter {
     max: u8,
+}
+
+#[derive(Serialize)]
+struct MaxU32Filter {
+    max: u32,
 }
 
 #[derive(Serialize)]
@@ -1163,7 +1227,10 @@ struct TradeFiltersBlock<'a> {
 
 #[derive(Serialize)]
 struct TradeFiltersInner<'a> {
-    price: TradePriceFilter<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    price: Option<TradePriceFilter<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fee: Option<MaxU32Filter>,
 }
 
 #[derive(Serialize)]
@@ -1178,15 +1245,23 @@ struct Trade2Sort<'a> {
     price: &'a str,
 }
 
-fn build_price_filter(settings: &Trade2Settings) -> Option<TradeFiltersBlock<'static>> {
-    let amount = settings.max_buyout_amount.filter(|&n| n > 0)?;
+fn build_trade_filters(settings: &Trade2Settings) -> Option<TradeFiltersBlock<'static>> {
+    let price = settings
+        .max_buyout_amount
+        .filter(|&n| n > 0)
+        .map(|max| TradePriceFilter {
+            option: settings.max_buyout_currency.as_query_option(),
+            max,
+        });
+    let fee = settings
+        .max_gold_fee
+        .filter(|&n| n > 0)
+        .map(|max| MaxU32Filter { max });
+    if price.is_none() && fee.is_none() {
+        return None;
+    }
     Some(TradeFiltersBlock {
-        filters: TradeFiltersInner {
-            price: TradePriceFilter {
-                option: settings.max_buyout_currency.as_query_option(),
-                max: amount,
-            },
-        },
+        filters: TradeFiltersInner { price, fee },
     })
 }
 
@@ -1217,22 +1292,67 @@ fn assemble_trade2_url(settings: &Trade2Settings, payload_json: &str) -> String 
     format!("{TRADE2_SEARCH_URL_PREFIX}{encoded_league}?q={encoded_query}")
 }
 
+/// Returns `true` when a priority stat line represents a generic elemental or
+/// all-resistance priority that should auto-flex to the player's lowest
+/// uncapped resistance (`01-Spec.md` `A7`). Specific single-element priorities
+/// (`Fire`, `Cold`, `Lightning`, `Chaos`) and minion resistances return `false`.
+pub fn is_generic_elemental_resistance_priority(stat: &str) -> bool {
+    let lower = stat.to_ascii_lowercase();
+    if lower.contains("minion")
+        || lower.contains("fire")
+        || lower.contains("cold")
+        || lower.contains("lightning")
+        || lower.contains("chaos")
+    {
+        return false;
+    }
+    if let Some(id) = resolve_trade2_stat_id(stat)
+        && matches!(
+            id,
+            "pseudo.pseudo_total_resistance"
+                | "pseudo.pseudo_total_elemental_resistance"
+                | "pseudo.pseudo_total_all_elemental_resistances"
+                | "explicit.stat_2901986750"
+        )
+    {
+        return true;
+    }
+    let trimmed = lower.trim();
+    trimmed.contains("elemental res")
+        || trimmed.contains("all res")
+        || trimmed == "resistances"
+        || trimmed == "resists"
+        || trimmed == "resistance"
+}
+
 fn build_trade2_plan_internal(
     category_option: Option<&'static str>,
     ranked_stats: &[String],
     req_level_max: Option<u8>,
     settings: &Trade2Settings,
+    flex_target: Option<ResistanceKind>,
+    attr_caps: Option<Trade2AttrCaps>,
 ) -> Trade2SearchPlan {
     let mut mapped_stats = Vec::new();
     let mut unmapped_stats = Vec::new();
     let mut seen_ids: HashSet<&'static str> = HashSet::new();
 
     for raw_stat in ranked_stats {
-        match resolve_trade2_stat_id(raw_stat) {
-            Some(stat_id) => {
+        let resolved = if let Some(target) = flex_target
+            && is_generic_elemental_resistance_priority(raw_stat)
+        {
+            Some((
+                target.trade2_stat_id(),
+                format!("{raw_stat} -> {}", target.display_name()),
+            ))
+        } else {
+            resolve_trade2_stat_id(raw_stat).map(|id| (id, raw_stat.clone()))
+        };
+        match resolved {
+            Some((stat_id, source_label)) => {
                 if seen_ids.insert(stat_id) && mapped_stats.len() < MAX_TRADE2_STATS_PER_QUERY {
                     mapped_stats.push(MappedTrade2Stat {
-                        source_label: raw_stat.clone(),
+                        source_label,
                         stat_id,
                     });
                 }
@@ -1262,12 +1382,28 @@ fn build_trade2_plan_internal(
             category: OptionObj { option },
         },
     });
-    let req_filters = req_level_max.map(|max| ReqFiltersBlock {
-        filters: ReqFiltersInner {
-            lvl: MaxLvlFilter { max },
-        },
-    });
-    let trade_filters = build_price_filter(settings);
+    let effective_caps = attr_caps.unwrap_or_default();
+    let req_str_max = effective_caps.max_str;
+    let req_dex_max = effective_caps.max_dex;
+    let req_int_max = effective_caps.max_int;
+    let req_filters = if req_level_max.is_some()
+        || req_str_max.is_some()
+        || req_dex_max.is_some()
+        || req_int_max.is_some()
+    {
+        Some(ReqFiltersBlock {
+            filters: ReqFiltersInner {
+                lvl: req_level_max.map(|max| MaxLvlFilter { max }),
+                str: req_str_max.map(|max| MaxU32Filter { max }),
+                dex: req_dex_max.map(|max| MaxU32Filter { max }),
+                int: req_int_max.map(|max| MaxU32Filter { max }),
+            },
+        })
+    } else {
+        None
+    };
+    let gold_fee_max = settings.max_gold_fee.filter(|&n| n > 0);
+    let trade_filters = build_trade_filters(settings);
 
     let filters = if type_filters.is_some() || req_filters.is_some() || trade_filters.is_some() {
         Some(Trade2Filters {
@@ -1300,9 +1436,48 @@ fn build_trade2_plan_internal(
         payload_json,
         category_option,
         req_level_max,
+        req_str_max,
+        req_dex_max,
+        req_int_max,
+        gold_fee_max,
         mapped_stats,
         unmapped_stats,
     }
+}
+
+/// Builds a deterministic official Trade2 search URL for one gear slot
+/// priority card with optional Resistance Auto-Flex and Str/Dex/Int caps (`R10`).
+pub fn build_trade2_slot_search_with_options(
+    priority: &GearSlotPriority,
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+    flex_target: Option<ResistanceKind>,
+    attr_caps: Option<Trade2AttrCaps>,
+) -> Trade2SearchPlan {
+    let category_option =
+        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
+    let req_level_max = resolve_req_level_max_opt(Some(bracket), status, settings);
+    build_trade2_plan_internal(
+        category_option,
+        &priority.ranked_stats,
+        req_level_max,
+        settings,
+        flex_target,
+        attr_caps,
+    )
+}
+
+/// Builds a deterministic official Trade2 search URL for one gear slot
+/// priority card in the active bracket with optional Resistance Auto-Flex (`v0.5.0`).
+pub fn build_trade2_slot_search_with_flex(
+    priority: &GearSlotPriority,
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+    flex_target: Option<ResistanceKind>,
+) -> Trade2SearchPlan {
+    build_trade2_slot_search_with_options(priority, bracket, status, settings, flex_target, None)
 }
 
 /// Builds a deterministic official Trade2 search URL for one gear slot
@@ -1313,26 +1488,19 @@ pub fn build_trade2_slot_search(
     status: &PlayerStatus,
     settings: &Trade2Settings,
 ) -> Trade2SearchPlan {
-    let category_option =
-        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
-    let req_level_max = resolve_req_level_max_opt(Some(bracket), status, settings);
-    build_trade2_plan_internal(
-        category_option,
-        &priority.ranked_stats,
-        req_level_max,
-        settings,
-    )
+    build_trade2_slot_search_with_options(priority, bracket, status, settings, None, None)
 }
 
 /// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
-/// [`EquippedSlot`]s (Weapon Set I/II, armor/jewelry, `LifeFlask`, `ManaFlask`,
-/// `Charm1`–`Charm3`), even when no bracket gear priority exists for that slot.
-pub fn build_trade2_equipped_slot_search(
+/// [`EquippedSlot`]s with optional Resistance Auto-Flex and Str/Dex/Int caps (`R10`).
+pub fn build_trade2_equipped_slot_search_with_options(
     slot: EquippedSlot,
     bracket: Option<&LevelBracket>,
     equipped_item: Option<&EquippedItem>,
     status: &PlayerStatus,
     settings: &Trade2Settings,
+    flex_target: Option<ResistanceKind>,
+    attr_caps: Option<Trade2AttrCaps>,
 ) -> Trade2SearchPlan {
     let priority = slot
         .to_gear_slot()
@@ -1359,7 +1527,56 @@ pub fn build_trade2_equipped_slot_search(
         &[]
     };
 
-    build_trade2_plan_internal(category_option, ranked_stats, req_level_max, settings)
+    build_trade2_plan_internal(
+        category_option,
+        ranked_stats,
+        req_level_max,
+        settings,
+        flex_target,
+        attr_caps,
+    )
+}
+
+/// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
+/// [`EquippedSlot`]s with optional Resistance Auto-Flex (`v0.5.0`).
+pub fn build_trade2_equipped_slot_search_with_flex(
+    slot: EquippedSlot,
+    bracket: Option<&LevelBracket>,
+    equipped_item: Option<&EquippedItem>,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+    flex_target: Option<ResistanceKind>,
+) -> Trade2SearchPlan {
+    build_trade2_equipped_slot_search_with_options(
+        slot,
+        bracket,
+        equipped_item,
+        status,
+        settings,
+        flex_target,
+        None,
+    )
+}
+
+/// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
+/// [`EquippedSlot`]s (Weapon Set I/II, armor/jewelry, `LifeFlask`, `ManaFlask`,
+/// `Charm1`–`Charm3`), even when no bracket gear priority exists for that slot.
+pub fn build_trade2_equipped_slot_search(
+    slot: EquippedSlot,
+    bracket: Option<&LevelBracket>,
+    equipped_item: Option<&EquippedItem>,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+) -> Trade2SearchPlan {
+    build_trade2_equipped_slot_search_with_options(
+        slot,
+        bracket,
+        equipped_item,
+        status,
+        settings,
+        None,
+        None,
+    )
 }
 
 /// Builds a deterministic official Trade2 search URL for an exact leveling
@@ -1369,7 +1586,8 @@ pub fn build_trade2_unique_search(
     settings: &Trade2Settings,
 ) -> Trade2SearchPlan {
     let trimmed_name = unique_name.trim();
-    let trade_filters = build_price_filter(settings);
+    let gold_fee_max = settings.max_gold_fee.filter(|&n| n > 0);
+    let trade_filters = build_trade_filters(settings);
     let filters = trade_filters.map(|tf| Trade2Filters {
         type_filters: None,
         req_filters: None,
@@ -1397,6 +1615,10 @@ pub fn build_trade2_unique_search(
         payload_json,
         category_option: None,
         req_level_max: None,
+        req_str_max: None,
+        req_dex_max: None,
+        req_int_max: None,
+        gold_fee_max,
         mapped_stats: Vec::new(),
         unmapped_stats: Vec::new(),
     }
@@ -1437,7 +1659,7 @@ fn title_case_stat_phrase(phrase: &str) -> String {
 
 /// Converts a raw PoE 2 trade stat priority string (with placeholders like `#%`,
 /// `Adds # to #`, `# to`, `(local)`, `[Required]`, or `Pseudo`) into natural
-/// plain English strictly for UI display (`v0.4.0 V-F1`).
+/// readable wording strictly for UI display (`v0.4.0 V-F1`).
 ///
 /// The underlying raw stat strings in [`crate::model::GearSlotPriority::ranked_stats`]
 /// remain untouched for [`resolve_trade2_stat_id`] and equipped-item matching.

@@ -1,6 +1,62 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::gear_paste::{EquippedItem, EquippedSlot};
+
+/// Schema version for plan-only Build Loadout JSON share envelopes (`v0.5.0`).
+pub const BUILD_LOADOUT_SCHEMA_VERSION: u32 = 1;
+
+/// Canonical format identifier for plan-only Build Loadout JSON share envelopes (`v0.5.0`).
+pub const BUILD_LOADOUT_FORMAT: &str = "nem-poe2-build-loadout";
+
+/// Hard upper bound (`2 MiB`) on raw Build Loadout JSON share payloads (`v0.5.0`).
+pub const MAX_BUILD_LOADOUT_JSON_BYTES: usize = 2 * 1024 * 1024;
+
+/// Explicit Strength, Dexterity, or Intelligence choice for selectable `+5 Attribute`
+/// passive nodes (`ADR-0006`) and non-counted guide hover hints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum AttributeChoice {
+    Str,
+    Dex,
+    Int,
+}
+
+impl AttributeChoice {
+    pub const ALL: [AttributeChoice; 3] = [
+        AttributeChoice::Str,
+        AttributeChoice::Dex,
+        AttributeChoice::Int,
+    ];
+
+    /// Single-letter canvas badge (`S`, `D`, `I`).
+    pub fn short_letter(self) -> &'static str {
+        match self {
+            AttributeChoice::Str => "S",
+            AttributeChoice::Dex => "D",
+            AttributeChoice::Int => "I",
+        }
+    }
+
+    /// Three-letter code (`STR`, `DEX`, `INT`).
+    pub fn short_code(self) -> &'static str {
+        match self {
+            AttributeChoice::Str => "STR",
+            AttributeChoice::Dex => "DEX",
+            AttributeChoice::Int => "INT",
+        }
+    }
+
+    /// Full display name (`Strength`, `Dexterity`, `Intelligence`).
+    pub fn display_name(self) -> &'static str {
+        match self {
+            AttributeChoice::Str => "Strength",
+            AttributeChoice::Dex => "Dexterity",
+            AttributeChoice::Int => "Intelligence",
+        }
+    }
+}
 
 /// Last observed PoE 2 `[Item Filter]` reload result from `Client.txt`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,12 +154,14 @@ impl GearSlot {
     }
 }
 
-/// Ranked plain-English leveling stat priorities for one [`GearSlot`].
+/// Ranked leveling stat priorities for one [`GearSlot`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GearSlotPriority {
     pub slot: GearSlot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_implicit_advice: Option<String>,
     #[serde(default)]
     pub ranked_stats: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +244,10 @@ pub struct LevelBracket {
     /// for this bracket (`V2-F6`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passive_node_ids: Vec<u32>,
+    /// Optional 17-slot PoB2 reference gear parsed from this stage's matched
+    /// `<ItemSet>` (`v0.5.0`), stored strictly separate from live equipped gear.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pob2_reference_gear: BTreeMap<EquippedSlot, EquippedItem>,
 }
 
 /// Provenance of a [`BuildPack`].
@@ -194,6 +256,8 @@ pub enum BuildSource {
     BundledPreset,
     GggBuildJson,
     Pob2ShareCode,
+    MaxrollUrl,
+    CustomJson,
 }
 
 /// Canonical leveling guide pack for one character archetype.
@@ -220,6 +284,117 @@ pub struct BuildPack {
     /// Preserves a user's custom inline rename across bundled preset refreshes (`v0.3.0`).
     #[serde(default)]
     pub user_renamed: bool,
+    /// Marks a bundled starter as user-modified so future starter refreshes
+    /// skip overwriting user edits (`v0.5.0`).
+    #[serde(default)]
+    pub user_modified: bool,
+    /// Optional recommended Campaign Quest Choices keyed by stable Choice ID
+    /// (`venom_crypts`, `tribal_medicine`, `tawhoa_test`, `tasalio_test`,
+    /// `ngamahu_test`, `goddess_of_justice`) (`v0.5.0`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recommended_quest_choices: BTreeMap<String, String>,
+    /// Optional non-counted hover-only attribute recommendations keyed by
+    /// passive `skill_id` (`ADR-0006`, parsed from `.build` RGB markup).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recommended_attribute_hints: BTreeMap<u32, AttributeChoice>,
+    /// Optional initial default active Progression Stage index (populated by
+    /// multi-`<SkillSet>` PoB2 imports from `activeSkillSet`, `v0.5.0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_active_stage_idx: Option<usize>,
+}
+
+/// Errors returned while validating or decoding a plan-only Build Loadout JSON share file.
+#[derive(Debug, Error)]
+pub enum BuildLoadoutJsonError {
+    #[error("build loadout JSON exceeds 2 MiB limit ({bytes} bytes; max {max} bytes)")]
+    TooLarge { bytes: usize, max: usize },
+    #[error("invalid build loadout JSON: {0}")]
+    InvalidJson(#[from] serde_json::Error),
+    #[error("unsupported build loadout schema_version {found} (expected {expected})")]
+    UnsupportedSchemaVersion { found: u32, expected: u32 },
+    #[error("unexpected build loadout format '{found}' (expected '{expected}')")]
+    InvalidFormat {
+        found: String,
+        expected: &'static str,
+    },
+    #[error("build loadout pack has an empty name or no stages")]
+    InvalidPack(&'static str),
+}
+
+/// Versioned, plan-only Build Loadout JSON share envelope (`v0.5.0`).
+///
+/// Strictly forbids duplicate top-level envelope keys via `#[serde(deny_unknown_fields)]`:
+/// `recommended_quest_choices` and `recommended_attribute_hints` live strictly inside `pack`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildLoadoutEnvelope {
+    pub schema_version: u32,
+    pub format: String,
+    pub exported_at_ms: u64,
+    pub pack: BuildPack,
+}
+
+/// Serializes `pack` as a plan-only [`BuildLoadoutEnvelope`] JSON string,
+/// stripping personal character bindings while retaining stage plans,
+/// `recommended_quest_choices`, `recommended_attribute_hints`, and per-stage
+/// `pob2_reference_gear` strictly inside `pack`.
+pub fn export_build_loadout_json(
+    pack: &BuildPack,
+    exported_at_ms: u64,
+) -> Result<String, BuildLoadoutJsonError> {
+    let mut clean_pack = pack.clone();
+    clean_pack.character_name = None;
+    let envelope = BuildLoadoutEnvelope {
+        schema_version: BUILD_LOADOUT_SCHEMA_VERSION,
+        format: BUILD_LOADOUT_FORMAT.to_string(),
+        exported_at_ms,
+        pack: clean_pack,
+    };
+    let json = serde_json::to_string_pretty(&envelope)?;
+    if json.len() > MAX_BUILD_LOADOUT_JSON_BYTES {
+        return Err(BuildLoadoutJsonError::TooLarge {
+            bytes: json.len(),
+            max: MAX_BUILD_LOADOUT_JSON_BYTES,
+        });
+    }
+    Ok(json)
+}
+
+/// Strictly validates and parses a plan-only [`BuildLoadoutEnvelope`] payload
+/// (`<= 2 MiB`), forcing `BuildSource::CustomJson`, `user_modified = true`,
+/// and clearing any personal `character_name`.
+pub fn parse_build_loadout_json(raw: &[u8]) -> Result<BuildLoadoutEnvelope, BuildLoadoutJsonError> {
+    if raw.len() > MAX_BUILD_LOADOUT_JSON_BYTES {
+        return Err(BuildLoadoutJsonError::TooLarge {
+            bytes: raw.len(),
+            max: MAX_BUILD_LOADOUT_JSON_BYTES,
+        });
+    }
+    let mut envelope: BuildLoadoutEnvelope = serde_json::from_slice(raw)?;
+    if envelope.schema_version != BUILD_LOADOUT_SCHEMA_VERSION {
+        return Err(BuildLoadoutJsonError::UnsupportedSchemaVersion {
+            found: envelope.schema_version,
+            expected: BUILD_LOADOUT_SCHEMA_VERSION,
+        });
+    }
+    if envelope.format != BUILD_LOADOUT_FORMAT {
+        return Err(BuildLoadoutJsonError::InvalidFormat {
+            found: envelope.format,
+            expected: BUILD_LOADOUT_FORMAT,
+        });
+    }
+    if envelope.pack.name.trim().is_empty() {
+        return Err(BuildLoadoutJsonError::InvalidPack("pack name is empty"));
+    }
+    if envelope.pack.brackets.is_empty() {
+        return Err(BuildLoadoutJsonError::InvalidPack(
+            "pack must contain at least one progression stage",
+        ));
+    }
+    envelope.pack.source = BuildSource::CustomJson;
+    envelope.pack.user_modified = true;
+    envelope.pack.character_name = None;
+    Ok(envelope)
 }
 
 impl BuildPack {
@@ -274,4 +449,68 @@ impl BuildPack {
             .as_deref()
             .is_some_and(|bound| bound.eq_ignore_ascii_case(char_name.trim()))
     }
+}
+
+/// Static case-insensitive utility exclusion list for primary skill identification
+/// (`01-Spec.md` `F5`/`N2`: movement/utility, curses, marks, offerings & secondary buffs).
+pub const PRIMARY_SKILL_UTILITY_EXCLUSIONS: &[&str] = &[
+    // Movement and utility
+    "escape shot",
+    "blink",
+    "shield charge",
+    "leap slam",
+    "whirling slash",
+    "disengage",
+    "frostblink",
+    // Curses
+    "despair",
+    "enfeeble",
+    "elemental weakness",
+    "flammability",
+    "hypothermia",
+    "conductivity",
+    "temporal chains",
+    "vulnerability",
+    // Marks
+    "sniper's mark",
+    "freezing mark",
+    "voltaic mark",
+    "alchemist's mark",
+    // Offerings and secondary buffs
+    "pain offering",
+    "soul offering",
+    "frost bomb",
+    "barrage",
+];
+
+/// Returns `true` when `gem_name` is excluded by the primary-skill utility list
+/// (case-insensitive).
+pub fn is_excluded_primary_utility_skill(gem_name: &str) -> bool {
+    let needle = gem_name.trim().to_ascii_lowercase();
+    PRIMARY_SKILL_UTILITY_EXCLUSIONS
+        .iter()
+        .any(|&ex| ex == needle)
+}
+
+/// Selects the primary skill of `links`: the first active gem that is neither a
+/// known spirit gem nor on [`PRIMARY_SKILL_UTILITY_EXCLUSIONS`], falling back to
+/// `links[0]` (`01-Spec.md` `F5`/`N2`).
+pub fn primary_skill_of_links(links: &[SkillLink]) -> Option<&str> {
+    for link in links {
+        let name = link.primary_gem.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if !crate::importers::is_known_spirit_gem(name, None)
+            && !is_excluded_primary_utility_skill(name)
+        {
+            return Some(link.primary_gem.as_str());
+        }
+    }
+    links.first().map(|l| l.primary_gem.as_str())
+}
+
+/// Selects the primary skill of a Progression Stage (`LevelBracket`).
+pub fn primary_skill_of_stage(bracket: &LevelBracket) -> Option<&str> {
+    primary_skill_of_links(&bracket.skill_links)
 }

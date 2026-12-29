@@ -119,8 +119,11 @@ fn atomic_write_with_backup_creates_clean_file_and_bak_without_orphan_tmp() {
 
 #[test]
 fn neversink_safety_validators_enforce_allowlist_tag_filename_online_filters_and_2mib_cap() {
-    // 1. User-Agent matches v0.4.0 package version.
-    assert_eq!(NEVERSINK_USER_AGENT, "Nem-PoE2-Companion/0.4.0");
+    // 1. User-Agent matches current package version (`Nem-PoE2-Companion/<CARGO_PKG_VERSION>`).
+    assert_eq!(
+        NEVERSINK_USER_AGENT,
+        concat!("Nem-PoE2-Companion/", env!("CARGO_PKG_VERSION"))
+    );
 
     // 2. Strict URL encoding for official NeverSink filenames.
     assert_eq!(

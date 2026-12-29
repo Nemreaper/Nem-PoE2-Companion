@@ -44,6 +44,7 @@ fn v026_exact_gapless_act_boundaries_and_dj_huntress_b5_act_hint() {
         gear_priorities: Vec::new(),
         spirit_gem_entries: Vec::new(),
         passive_node_ids: Vec::new(),
+        pob2_reference_gear: Default::default(),
     };
 
     // Exact gapless PoE 2 1.0 monster-level Act boundaries:
@@ -166,14 +167,14 @@ fn v026_all_21_bundled_brackets_connected_branch_first_ordered_and_zero_orphaned
             }
         }
     }
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
 }
 
 #[test]
 fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slicing() {
     let graph = load_embedded_tree().expect("load embedded tree");
 
-    // 1. Exact verified Deadeye campaign budgets + untouched endgame.
+    // 1. Exact verified Deadeye campaign budgets + untouched endgame (10 stages: b1, b2 Lv 6-14, b2_swap Lv 15, b3..b9).
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").expect("ice_shot_deadeye");
     let deadeye_split: Vec<(Vec<u32>, Vec<u32>)> = deadeye
         .brackets
@@ -185,32 +186,39 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
     assert_eq!(deadeye_split[0].0.len(), 6);
     assert_eq!(deadeye_split[0].1.len(), 0);
 
-    assert!(deadeye_split[1].0.len() <= 18, "Deadeye Lv 6-15 main <= 18");
-    assert_eq!(deadeye_split[1].0.len(), 18);
+    assert!(deadeye_split[1].0.len() <= 17, "Deadeye Lv 6-14 main <= 17");
+    assert_eq!(deadeye_split[1].0.len(), 17);
     assert_eq!(deadeye_split[1].1.len(), 0);
 
     assert!(
-        deadeye_split[2].0.len() <= 39,
+        deadeye_split[2].0.len() <= 18,
+        "Deadeye Lv 15 swap main <= 18"
+    );
+    assert_eq!(deadeye_split[2].0.len(), 18);
+    assert_eq!(deadeye_split[2].1.len(), 0);
+
+    assert!(
+        deadeye_split[3].0.len() <= 39,
         "Deadeye Lv 16-32 main <= 39"
     );
-    assert_eq!(deadeye_split[2].0.len(), 39);
-    assert_eq!(deadeye_split[2].1.len(), 2);
-    assert_eq!(deadeye.brackets[2].passive_node_ids.len(), 41);
+    assert_eq!(deadeye_split[3].0.len(), 39);
+    assert_eq!(deadeye_split[3].1.len(), 2);
+    assert_eq!(deadeye.brackets[3].passive_node_ids.len(), 41);
 
     // Individual Acts 3..6 and Mapping brackets preserved cleanly.
-    assert_eq!(deadeye_split[3].0.len(), 56);
-    assert_eq!(deadeye_split[3].1.len(), 4);
-    assert_eq!(deadeye_split[4].0.len(), 68);
-    assert_eq!(deadeye_split[4].1.len(), 6);
-    assert_eq!(deadeye_split[5].0.len(), 79);
+    assert_eq!(deadeye_split[4].0.len(), 56);
+    assert_eq!(deadeye_split[4].1.len(), 4);
+    assert_eq!(deadeye_split[5].0.len(), 68);
     assert_eq!(deadeye_split[5].1.len(), 6);
-    assert_eq!(deadeye_split[6].0.len(), 88);
+    assert_eq!(deadeye_split[6].0.len(), 79);
     assert_eq!(deadeye_split[6].1.len(), 6);
-    assert_eq!(deadeye.brackets[7].passive_node_ids.len(), 131);
+    assert_eq!(deadeye_split[7].0.len(), 88);
+    assert_eq!(deadeye_split[7].1.len(), 6);
     assert_eq!(deadeye.brackets[8].passive_node_ids.len(), 131);
+    assert_eq!(deadeye.brackets[9].passive_node_ids.len(), 131);
 
     // Zero prefix breaks across Deadeye campaign brackets b1 -> b7.
-    for w in deadeye_split[..7].windows(2) {
+    for w in deadeye_split[..8].windows(2) {
         assert_eq!(
             w[0].0.as_slice(),
             &w[1].0[..w[0].0.len()],
@@ -283,7 +291,7 @@ fn v026_realistic_campaign_passive_budgets_prefix_monotonicity_and_importer_slic
 
     // 3. Universal [1, 100] GGG .build importer slicing splits multi-Act [31, 65] into
     //    individual Acts 3..6 with exact locked campaign budgets and separate Ascendancy.
-    let passives_json: Vec<String> = deadeye.brackets[6]
+    let passives_json: Vec<String> = deadeye.brackets[7]
         .passive_node_ids
         .iter()
         .map(|id| format!(r#"{{"id":"{id}","level_interval":[1,100]}}"#))
@@ -353,7 +361,7 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
     });
     legacy.apply(SessionEvent::UpdateBracket {
         build_id: "ice_shot_deadeye".to_string(),
-        bracket_index: 2,
+        bracket_index: 3,
         vendor_regex: Some("dualstring|cold|proj".to_string()),
         notes: Some("My custom Lv 15-30 Deadeye note.".to_string()),
     });
@@ -365,10 +373,11 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
         .iter_mut()
         .find(|b| b.id == "ice_shot_deadeye")
     {
-        let full_b4 = dd.brackets[3].passive_node_ids.clone();
+        dd.user_modified = false;
+        let full_b4 = dd.brackets[4].passive_node_ids.clone();
         dd.brackets[0].passive_node_ids = full_b4[..15].to_vec();
         dd.brackets[1].passive_node_ids = full_b4[..30].to_vec();
-        dd.brackets[2].passive_node_ids = full_b4[..55].to_vec();
+        dd.brackets[3].passive_node_ids = full_b4[..55].to_vec();
     }
     if let Some(sw) = legacy
         .builds
@@ -396,10 +405,11 @@ fn v026_refresh_bundled_presets_upgrades_v025_state_preserving_user_data() {
         .find(|b| b.id == "ice_shot_deadeye")
         .unwrap();
     assert_eq!(dd.brackets[0].passive_node_ids.len(), 6);
-    assert_eq!(dd.brackets[1].passive_node_ids.len(), 18);
-    assert_eq!(dd.brackets[2].passive_node_ids.len(), 41);
-    assert_eq!(dd.brackets[2].vendor_regex, "dualstring|cold|proj");
-    assert_eq!(dd.brackets[2].notes, "My custom Lv 15-30 Deadeye note.");
+    assert_eq!(dd.brackets[1].passive_node_ids.len(), 17);
+    assert_eq!(dd.brackets[2].passive_node_ids.len(), 18);
+    assert_eq!(dd.brackets[3].passive_node_ids.len(), 41);
+    assert_eq!(dd.brackets[3].vendor_regex, "dualstring|cold|proj");
+    assert_eq!(dd.brackets[3].notes, "My custom Lv 15-30 Deadeye note.");
 
     let sw = upgraded
         .builds

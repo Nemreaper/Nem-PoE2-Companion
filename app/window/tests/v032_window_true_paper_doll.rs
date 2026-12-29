@@ -210,16 +210,16 @@ fn v032_true_poe2_paper_doll_geometry_non_overlap_and_zero_overflow_at_960x600_a
             .map(|(r, _, _)| *r)
             .unwrap_or_else(|| panic!("expected Paper Doll stage rect at {size:?}"));
 
-        // 3. Compact 1-row Telemetry Strip MUST be strictly OUTSIDE and ABOVE the paper doll stage!
-        let telemetry_rect = frame
+        // 3. Resistances live in the persistent Left Command Rail strictly OUTSIDE the paper doll stage!
+        let fire_res_rect = frame
             .text_rects
             .iter()
-            .find(|(t, _)| t == "FIRE")
+            .find(|(t, _)| t == "Fire")
             .map(|(_, r)| *r)
-            .expect("expected Telemetry Strip FIRE resistance bar");
+            .expect("expected Left Command Rail Fire resistance bar");
         assert!(
-            telemetry_rect.max.y < doll_rect.min.y,
-            "Telemetry Strip ({telemetry_rect:?}) must be strictly above doll_rect ({doll_rect:?}) at {size:?}"
+            fire_res_rect.max.x < doll_rect.min.x,
+            "Left Command Rail Fire bar ({fire_res_rect:?}) must be strictly left of doll_rect ({doll_rect:?}) at {size:?}"
         );
 
         // 4. Verify exact spatial geometry of all 15 visible slots + 4 swap tabs.
@@ -532,7 +532,7 @@ fn v032_weapon_set_swap_tabs_charm_paste_and_direct_trade2_on_flasks_charms_and_
     let copy_btn = frame_c2
         .text_rects
         .iter()
-        .find(|(t, _)| t == "Copy Trade2 URL")
+        .find(|(t, _)| t == "Copy Trade2 URL" || t == "Copy URL")
         .map(|(_, r)| *r)
         .expect("Copy Trade2 URL button");
     let _ = render_frame(

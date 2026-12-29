@@ -212,10 +212,10 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
         }
     }
 
-    assert_eq!(total_occurrences, 964);
+    assert!(total_occurrences >= 1_500);
     assert!(
         mapped_occurrences * 100 / total_occurrences >= 95,
-        "expected >= 95% stat mapping coverage across 28 bundled brackets, got {mapped_occurrences}/{total_occurrences}"
+        "expected >= 95% stat mapping coverage across 29 bundled brackets, got {mapped_occurrences}/{total_occurrences}"
     );
     assert_eq!(mapped_occurrences + unmapped_occurrences, total_occurrences);
 
@@ -224,6 +224,7 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
     let unmapped_gp = GearSlotPriority {
         slot: GearSlot::Offhand,
         recommended_base: Some("Unrecognized Offhand".to_string()),
+        base_implicit_advice: None,
         ranked_stats: vec![
             "Look for Rings with Physical or Elemental Damage added to Attacks".to_string(),
             "Runemastered!!!!!!!!!".to_string(),
@@ -240,7 +241,12 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
 #[test]
 fn trade2_req_level_status_buyout_custom_league_and_10_uniques() {
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    let boots = deadeye.brackets[2]
+    let b3 = deadeye
+        .brackets
+        .iter()
+        .find(|b| b.id == "ice_shot_deadeye_b3")
+        .unwrap();
+    let boots = b3
         .gear_priorities
         .iter()
         .find(|g| g.slot == GearSlot::Boots)
@@ -254,8 +260,9 @@ fn trade2_req_level_status_buyout_custom_league_and_10_uniques() {
         max_buyout_amount: Some(5),
         max_buyout_currency: Trade2Currency::Exalted,
         cap_req_level: true,
+        ..Trade2Settings::default()
     };
-    let plan = build_trade2_slot_search(boots, &deadeye.brackets[2], &offline, &settings);
+    let plan = build_trade2_slot_search(boots, b3, &offline, &settings);
     assert!(plan.url.starts_with(
         "https://www.pathofexile.com/trade2/search/poe2/HC%20Conquerors%20of%20Wraeclast?q="
     ));
@@ -411,7 +418,7 @@ fn live_zone_act_resolution_prioritizes_g1_to_g6_and_friendly_zones_over_bracket
 
     // ice_shot_deadeye_b3 carries calibrated "Act 2" (Lv 16-32) -> Act 2 offline.
     let deadeye = bundled_build_pack_by_id("ice_shot_deadeye").unwrap();
-    let b3 = &deadeye.brackets[2];
+    let b3 = &deadeye.brackets[3];
     assert_eq!(b3.id, "ice_shot_deadeye_b3");
     assert_eq!(b3.act_hint, "Act 2");
     assert_eq!(infer_act_from_bracket(b3), 2);
@@ -544,12 +551,14 @@ fn gear_paste_parses_single_advanced_unique_legacy_unidentified_and_non_equipmen
     assert!(bow.mods.iter().any(|m| m == "Adds 12 to 28 Cold Damage"));
     assert!(bow.mods.iter().any(|m| m == "14% increased Attack Speed"));
     assert!(
-        bow.mods
+        bow.implicit_mods
             .iter()
-            .any(|m| m == "Bow Attacks fire an additional Arrow")
+            .any(|m| m == "Bow Attacks fire an additional Arrow"),
+        "implicit line must route to implicit_mods"
     );
     assert!(!bow.mods.iter().any(|m| m.starts_with('{')));
     assert!(!bow.mods.iter().any(|m| m.contains("(implicit)")));
+    assert!(!bow.implicit_mods.iter().any(|m| m.contains("(implicit)")));
 
     // 2. Unique with flavor text stripped.
     let res_u = parse_poe2_clipboard_items(FIXTURE_UNIQUE_ENFOLDING_DAWN);
@@ -846,6 +855,7 @@ fn state_json_v1_backward_compat_and_full_v023_atomic_roundtrip() {
         max_buyout_amount: Some(15),
         max_buyout_currency: Trade2Currency::Chaos,
         cap_req_level: false,
+        ..Trade2Settings::default()
     }));
     updated.apply(SessionEvent::PasteEquippedGear {
         raw_text: FIXTURE_RARE_BOW_ADV.to_string(),

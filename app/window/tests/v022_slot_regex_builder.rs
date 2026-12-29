@@ -331,7 +331,7 @@ fn all_21_bundled_brackets_with_active_upgrade_regex_builder_have_zero_overflow_
         }
     }
 
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
     app.release_background_workers();
 }
 

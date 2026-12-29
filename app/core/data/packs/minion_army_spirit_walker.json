@@ -119,7 +119,8 @@
             "# to Level of all Projectile Skills",
             "#% increased Attack Speed (local)"
           ],
-          "recommended_base": "Makeshift Crossbow"
+          "recommended_base": "Makeshift Crossbow",
+          "base_implicit_advice": "Highest-DPS Crossbow base through Lv 21 before swapping to Rattling Sceptre at Lv 22."
         },
         {
           "slot": "Offhand",
@@ -127,9 +128,12 @@
             "Allies in your Presence deal #% increased Damage",
             "Allies in your Presence deal # to # added Attack Lightning Damage",
             "Allies in your Presence have #% increased Attack Speed",
-            "# to Level of all Minion Skills"
+            "# to Level of all Minion Skills",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
-          "recommended_base": "Rattling Sceptre (Weapon 2 Swap)"
+          "recommended_base": "Rattling Sceptre (Weapon 2 Swap)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -138,9 +142,11 @@
             "Pseudo +#% total Resistance",
             "# to Accuracy Rating",
             "# to maximum Life",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% increased Energy Shield (local)"
           ],
-          "recommended_base": "Shabby Hood"
+          "recommended_base": "Shabby Hood",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
@@ -148,9 +154,12 @@
             "# to Spirit",
             "# to maximum Life",
             "Pseudo +#% total Elemental Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Chain Mail"
+          "recommended_base": "Chain Mail",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -162,16 +171,21 @@
             "#% increased Attack Speed",
             "Adds # to # Fire damage to Attacks"
           ],
-          "recommended_base": "Torn Gloves"
+          "recommended_base": "Torn Gloves",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "Pseudo +#% total Elemental Resistance"
+            "Pseudo +#% total Elemental Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Rawhide Boots"
+          "recommended_base": "Rawhide Boots",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -180,9 +194,11 @@
             "# to Spirit",
             "Pseudo +#% total Resistance",
             "# to maximum Life",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "# to all Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -195,16 +211,21 @@
             "Adds # to # Cold damage to Attacks",
             "Pseudo +1% total Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "Pseudo +-1% total Elemental Resistance",
             "# to maximum Life",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Campaign Crossbow Act 1 opener through Lv 15; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
@@ -329,7 +350,8 @@
             "# to Level of all Projectile Skills",
             "#% increased Attack Speed (local)"
           ],
-          "recommended_base": "Makeshift Crossbow"
+          "recommended_base": "Makeshift Crossbow",
+          "base_implicit_advice": "Highest-DPS Crossbow base through Lv 21 before swapping to Rattling Sceptre at Lv 22."
         },
         {
           "slot": "Offhand",
@@ -337,9 +359,12 @@
             "Allies in your Presence deal #% increased Damage",
             "Allies in your Presence deal # to # added Attack Lightning Damage",
             "Allies in your Presence have #% increased Attack Speed",
-            "# to Level of all Minion Skills"
+            "# to Level of all Minion Skills",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
-          "recommended_base": "Rattling Sceptre (Weapon 2 Swap)"
+          "recommended_base": "Rattling Sceptre (Weapon 2 Swap)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -348,9 +373,11 @@
             "Pseudo +#% total Resistance",
             "# to Accuracy Rating",
             "# to maximum Life",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% increased Energy Shield (local)"
           ],
-          "recommended_base": "Shabby Hood"
+          "recommended_base": "Shabby Hood",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
@@ -358,9 +385,12 @@
             "# to Spirit",
             "# to maximum Life",
             "Pseudo +#% total Elemental Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Chain Mail"
+          "recommended_base": "Chain Mail",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -372,16 +402,21 @@
             "#% increased Attack Speed",
             "Adds # to # Fire damage to Attacks"
           ],
-          "recommended_base": "Torn Gloves"
+          "recommended_base": "Torn Gloves",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "# to maximum Life",
-            "Pseudo +#% total Elemental Resistance"
+            "Pseudo +#% total Elemental Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Rawhide Boots"
+          "recommended_base": "Rawhide Boots",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -390,9 +425,11 @@
             "# to Spirit",
             "Pseudo +#% total Resistance",
             "# to maximum Life",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "# to all Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -405,16 +442,21 @@
             "Adds # to # Cold damage to Attacks",
             "Pseudo +1% total Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
           "ranked_stats": [
             "Pseudo +-1% total Elemental Resistance",
             "# to maximum Life",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance",
+            "#% to Lightning Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Full Campaign Crossbow tree (28 nodes) right before the Lv 22 Minions swap."
@@ -564,7 +606,8 @@
             "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
             "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -572,9 +615,12 @@
             "# to maximum Life",
             "#% increased Block chance (local)",
             "Pseudo +#% total Resistance",
-            "#% to Chaos Resistance"
+            "#% to Chaos Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -586,17 +632,22 @@
             "[Optional] #% increased Energy Shield (local)",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+          "recommended_base": "Brimmed Helm (Str/Dex Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "[Required] +100 to Spirit",
             "[Optional] +(10-20)% to all Elemental Resistances",
-            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)",
+            "# to Spirit",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
           "recommended_base": "Pilgrim Vestments",
-          "leveling_unique": "Enfolding Dawn"
+          "leveling_unique": "Enfolding Dawn",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -608,16 +659,21 @@
             "Pseudo +# total Attributes",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Rope Cuffs (Str/Int Base)"
+          "recommended_base": "Rope Cuffs (Str/Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "Pseudo +# total maximum Life",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -629,7 +685,8 @@
             "[Optional] #% to Chaos Resistance",
             "[Optional] Pseudo +# total Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -637,9 +694,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -647,9 +707,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Lv 22 Minions swap with Enfolding Dawn and 1st Trial (Wild Protector); Weapon2 holds swap club."
@@ -856,7 +919,8 @@
             "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
             "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -864,9 +928,12 @@
             "# to maximum Life",
             "#% increased Block chance (local)",
             "Pseudo +#% total Resistance",
-            "#% to Chaos Resistance"
+            "#% to Chaos Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -878,17 +945,22 @@
             "[Optional] #% increased Energy Shield (local)",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+          "recommended_base": "Brimmed Helm (Str/Dex Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "[Required] +100 to Spirit",
             "[Optional] +(10-20)% to all Elemental Resistances",
-            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)",
+            "# to Spirit",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
           "recommended_base": "Pilgrim Vestments",
-          "leveling_unique": "Enfolding Dawn"
+          "leveling_unique": "Enfolding Dawn",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -900,16 +972,21 @@
             "Pseudo +# total Attributes",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Rope Cuffs (Str/Int Base)"
+          "recommended_base": "Rope Cuffs (Str/Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "Pseudo +# total maximum Life",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -921,7 +998,8 @@
             "[Optional] #% to Chaos Resistance",
             "[Optional] Pseudo +# total Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -929,9 +1007,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -939,9 +1020,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "2nd Trial adds The Natural Order; Azak Bog (+30 Spirit) brings Tame Beast (Companion) and Wolf Pack online."
@@ -1151,7 +1235,8 @@
             "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
             "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -1159,9 +1244,12 @@
             "# to maximum Life",
             "#% increased Block chance (local)",
             "Pseudo +#% total Resistance",
-            "#% to Chaos Resistance"
+            "#% to Chaos Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -1173,17 +1261,22 @@
             "[Optional] #% increased Energy Shield (local)",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+          "recommended_base": "Brimmed Helm (Str/Dex Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "[Required] +100 to Spirit",
             "[Optional] +(10-20)% to all Elemental Resistances",
-            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)",
+            "# to Spirit",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
           "recommended_base": "Pilgrim Vestments",
-          "leveling_unique": "Enfolding Dawn"
+          "leveling_unique": "Enfolding Dawn",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -1195,16 +1288,21 @@
             "Pseudo +# total Attributes",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Rope Cuffs (Str/Int Base)"
+          "recommended_base": "Rope Cuffs (Str/Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "Pseudo +# total maximum Life",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -1216,7 +1314,8 @@
             "[Optional] #% to Chaos Resistance",
             "[Optional] Pseudo +# total Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -1224,9 +1323,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -1234,9 +1336,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "3rd Trial unlocks The Mórrigan's Balance; upgrade minion supports to Tier II (Meat Shield II, Rapid Attacks II, Hulking Minions)."
@@ -1463,7 +1568,8 @@
             "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
             "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -1471,9 +1577,12 @@
             "# to maximum Life",
             "#% increased Block chance (local)",
             "Pseudo +#% total Resistance",
-            "#% to Chaos Resistance"
+            "#% to Chaos Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -1485,17 +1594,22 @@
             "[Optional] #% increased Energy Shield (local)",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+          "recommended_base": "Brimmed Helm (Str/Dex Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "[Required] +100 to Spirit",
             "[Optional] +(10-20)% to all Elemental Resistances",
-            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)",
+            "# to Spirit",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
           "recommended_base": "Pilgrim Vestments",
-          "leveling_unique": "Enfolding Dawn"
+          "leveling_unique": "Enfolding Dawn",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -1507,16 +1621,21 @@
             "Pseudo +# total Attributes",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Rope Cuffs (Str/Int Base)"
+          "recommended_base": "Rope Cuffs (Str/Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "Pseudo +# total maximum Life",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -1528,7 +1647,8 @@
             "[Optional] #% to Chaos Resistance",
             "[Optional] Pseudo +# total Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -1536,9 +1656,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -1546,9 +1669,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Swap to Sniper's Mark, Skeletal Cleric, and Rage III; claim Blighted Crypt (+40 Spirit) and The Cistern (+5% Max Life)."
@@ -1784,7 +1910,8 @@
             "[Optional] Allies in your Presence deal # to # added Attack Cold Damage",
             "[Optional] Allies in your Presence deal # to # added Attack Fire Damage"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -1792,9 +1919,12 @@
             "# to maximum Life",
             "#% increased Block chance (local)",
             "Pseudo +#% total Resistance",
-            "#% to Chaos Resistance"
+            "#% to Chaos Resistance",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Emblem Crest Shield (Str/Int Base)"
+          "recommended_base": "Emblem Crest Shield (Str/Int Base)",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -1806,17 +1936,22 @@
             "[Optional] #% increased Energy Shield (local)",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Brimmed Helm (Str/Dex Base)"
+          "recommended_base": "Brimmed Helm (Str/Dex Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
           "ranked_stats": [
             "[Required] +100 to Spirit",
             "[Optional] +(10-20)% to all Elemental Resistances",
-            "[Optional] (50-100)% increased Armour and Energy Shield (local)"
+            "[Optional] (50-100)% increased Armour and Energy Shield (local)",
+            "# to Spirit",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)"
           ],
           "recommended_base": "Pilgrim Vestments",
-          "leveling_unique": "Enfolding Dawn"
+          "leveling_unique": "Enfolding Dawn",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -1828,16 +1963,21 @@
             "Pseudo +# total Attributes",
             "#% to Chaos Resistance"
           ],
-          "recommended_base": "Rope Cuffs (Str/Int Base)"
+          "recommended_base": "Rope Cuffs (Str/Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
           "ranked_stats": [
             "#% increased Movement Speed",
             "Pseudo +# total maximum Life",
-            "Pseudo +#% total Resistance"
+            "Pseudo +#% total Resistance",
+            "# to maximum Life",
+            "#% increased Energy Shield (local)",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Steelpoint Shoes (Dex/Int Base)"
+          "recommended_base": "Steelpoint Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -1849,7 +1989,8 @@
             "[Optional] #% to Chaos Resistance",
             "[Optional] Pseudo +# total Attributes"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -1857,9 +1998,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "Pseudo +# total Attributes"
+            "Pseudo +# total Attributes",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Ruby Ring"
+          "recommended_base": "Sapphire Ring / Ruby Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -1867,9 +2011,12 @@
             "Pseudo +#% total Resistance",
             "# to maximum Life",
             "#% to Chaos Resistance",
-            "# to Strength"
+            "# to Strength",
+            "#% to Fire Resistance",
+            "#% to Cold Resistance"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Final campaign setup (88 main + 6 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping."
@@ -2142,10 +2289,15 @@
           "slot": "Weapon",
           "ranked_stats": [
             "[Required] Weapon Filters Physical DPS",
-            "[Required] Runemastered!!!!!!!!!"
+            "[Required] Runemastered!!!!!!!!!",
+            "# to Level of all Minion Skills",
+            "# to Spirit",
+            "#% increased Spirit (local)",
+            "# to Intelligence"
           ],
           "recommended_base": "Runemastered Ironhead Spear (Str/Dex Base)",
-          "leveling_unique": "Tyranny's Grip"
+          "leveling_unique": "Tyranny's Grip",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -2157,7 +2309,8 @@
             "[Optional] Allies in your Presence have #% increased Critical Damage Bonus",
             "[Optional] #% increased Spirit (local)"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -2169,7 +2322,8 @@
             "[Optional] # to maximum Life",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Kamasan Tiara (Int Base)"
+          "recommended_base": "Kamasan Tiara (Int Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
@@ -2181,7 +2335,8 @@
             "[Optional] Pseudo +#% total Resistance",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Sleek Jacket (Dex/Int Base)"
+          "recommended_base": "Sleek Jacket (Dex/Int Base)",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -2190,9 +2345,11 @@
             "[Required] #% increased Energy Shield (local)",
             "[Required] Pseudo +#% total Resistance",
             "[Optional] 1 to maximum Life",
-            "[Optional] Pseudo +# total Attributes"
+            "[Optional] Pseudo +# total Attributes",
+            "# to maximum Life"
           ],
-          "recommended_base": "Vaal Wraps (Dex/Int Base)"
+          "recommended_base": "Vaal Wraps (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
@@ -2201,9 +2358,11 @@
             "[Required] # to maximum Energy Shield (local)",
             "[Required] Pseudo #% total increased maximum Energy Shield",
             "[Required] Pseudo +#% total Resistance",
-            "[Optional] 1 to Intelligence"
+            "[Optional] 1 to Intelligence",
+            "#% increased Movement Speed"
           ],
-          "recommended_base": "Luxurious Slippers (Int Base)"
+          "recommended_base": "Luxurious Slippers (Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -2215,7 +2374,8 @@
             "[Optional] #% increased maximum Life",
             "[Optional] # to maximum Life"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -2224,9 +2384,11 @@
             "Pseudo +#% total Resistance",
             "Pseudo +# total Attributes",
             "#% increased Rarity of Items found",
-            "Pseudo +1 total Attributes"
+            "Pseudo +1 total Attributes",
+            "#% to Fire Resistance"
           ],
-          "recommended_base": "Sapphire Ring / Topaz Ring"
+          "recommended_base": "Sapphire Ring / Topaz Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -2235,9 +2397,11 @@
             "[Required] # to Strength",
             "[Optional] # to maximum Life",
             "[Optional] # to Armour",
-            "[Optional] Minions' Strikes have Melee Splash"
+            "[Optional] Minions' Strikes have Melee Splash",
+            "# to maximum Life"
           ],
-          "recommended_base": "Fine Belt"
+          "recommended_base": "Fine Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Full 116-node Early Mapping tree with Tyranny's Grip and Rattling Sceptre."
@@ -2531,10 +2695,15 @@
           "slot": "Weapon",
           "ranked_stats": [
             "Weapon Filters Physical DPS",
-            "Runemastered!!!!!!!!!"
+            "Runemastered!!!!!!!!!",
+            "# to Level of all Minion Skills",
+            "# to Spirit",
+            "#% increased Spirit (local)",
+            "# to Intelligence"
           ],
           "recommended_base": "Runemastered Ironhead Spear (Str/Dex Base)",
-          "leveling_unique": "Tyranny's Grip"
+          "leveling_unique": "Tyranny's Grip",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -2546,7 +2715,8 @@
             "[Optional] #% increased Presence Area of Effect",
             "[Optional] Allies in your Presence have #% increased Critical Damage Bonus"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -2558,7 +2728,8 @@
             "[Optional] # to Intelligence",
             "[Optional] #% of Elemental Damage taken Recouped as Energy Shield"
           ],
-          "recommended_base": "Kamasan Tiara (Int Base)"
+          "recommended_base": "Kamasan Tiara (Int Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
@@ -2570,7 +2741,8 @@
             "[Optional] Pseudo +#% total Resistance",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Sleek Jacket (Dex/Int Base)"
+          "recommended_base": "Sleek Jacket (Dex/Int Base)",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -2579,9 +2751,11 @@
             "#% increased Energy Shield (local)",
             "Pseudo +#% total Resistance",
             "Pseudo +# total Attributes",
-            "#% increased Rarity of Items found"
+            "#% increased Rarity of Items found",
+            "# to maximum Life"
           ],
-          "recommended_base": "Vaal Gloves (Int Base)"
+          "recommended_base": "Vaal Gloves (Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
@@ -2590,9 +2764,11 @@
             "[Required] -1 to maximum Energy Shield (local)",
             "[Required] #% increased Energy Shield (local)",
             "[Optional] Pseudo +#% total Resistance",
-            "[Optional] #% increased Rarity of Items found"
+            "[Optional] #% increased Rarity of Items found",
+            "#% increased Movement Speed"
           ],
-          "recommended_base": "Luxurious Slippers (Int Base)"
+          "recommended_base": "Luxurious Slippers (Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -2601,9 +2777,11 @@
             "[Optional] # to Spirit",
             "[Optional] #% increased maximum Energy Shield",
             "[Optional] Pseudo +#% total Resistance",
-            "[Optional] Pseudo +# total Attributes"
+            "[Optional] Pseudo +# total Attributes",
+            "# to Level of all Minion Skills"
           ],
-          "recommended_base": "Amber Amulet"
+          "recommended_base": "Amber Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -2617,7 +2795,8 @@
             "[Required] Allies in your Presence Gain (18-30)% of Damage as Extra Chaos Damage"
           ],
           "recommended_base": "Topaz Ring / Pearl Ring",
-          "leveling_unique": "Evergrasping Ring"
+          "leveling_unique": "Evergrasping Ring",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -2626,9 +2805,11 @@
             "[Optional] # to Strength",
             "[Optional] # to Armour",
             "[Optional] Minions' Strikes have Melee Splash",
-            "[Optional] #% chance to gain Archon of Undeath when you create an Offering"
+            "[Optional] #% chance to gain Archon of Undeath when you create an Offering",
+            "# to maximum Life"
           ],
-          "recommended_base": "Heavy Belt"
+          "recommended_base": "Heavy Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Full 132-node CI transition tree (note: Mid CI file tags skills/gear [90,100] with passives [85,100])."
@@ -2924,9 +3105,15 @@
         {
           "slot": "Weapon",
           "ranked_stats": [
-            "[Required] +(1-2) to Level of all Minion Skills"
+            "[Required] +(1-2) to Level of all Minion Skills",
+            "# to Level of all Minion Skills",
+            "# to Spirit",
+            "#% increased Spirit (local)",
+            "# to Intelligence",
+            "# to Strength"
           ],
-          "leveling_unique": "Trenchtimbre"
+          "leveling_unique": "Trenchtimbre",
+          "base_implicit_advice": "Rattling Sceptre (implicit Skeletal Warriors + huge Spirit) once swapped off Act 1-2 Crossbow."
         },
         {
           "slot": "Offhand",
@@ -2938,7 +3125,8 @@
             "[Optional] #% increased Spirit (local)",
             "[Optional] Allies in your Presence deal # to # added Attack Physical Damage"
           ],
-          "recommended_base": "Rattling Sceptre"
+          "recommended_base": "Rattling Sceptre",
+          "base_implicit_advice": "Crest Shield or Focus with Block/Energy Shield; socket Spirit/resists early."
         },
         {
           "slot": "Helmet",
@@ -2950,7 +3138,8 @@
             "[Optional] #% of Elemental Damage taken Recouped as Energy Shield",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Ancestral Tiara (Int Base)"
+          "recommended_base": "Ancestral Tiara (Int Base)",
+          "base_implicit_advice": "Energy Shield / Armour-ES circlet; +Minion Skill Levels is the #1 scaling slot."
         },
         {
           "slot": "BodyArmour",
@@ -2962,7 +3151,8 @@
             "[Optional] # to Spirit",
             "[Optional] # to Intelligence"
           ],
-          "recommended_base": "Falconer's Jacket (Dex/Int Base)"
+          "recommended_base": "Falconer's Jacket (Dex/Int Base)",
+          "base_implicit_advice": "High-Spirit / high-ES vestment (Enfolding Dawn unique carries Acts 2-5 effortlessly)."
         },
         {
           "slot": "Gloves",
@@ -2971,9 +3161,11 @@
             "[Required] #% increased Energy Shield (local)",
             "[Required] Pseudo +#% total Resistance",
             "[Optional] Pseudo +# total Attributes",
-            "[Optional] #% increased Rarity of Items found"
+            "[Optional] #% increased Rarity of Items found",
+            "# to maximum Life"
           ],
-          "recommended_base": "Vaal Gloves (Int Base)"
+          "recommended_base": "Vaal Gloves (Int Base)",
+          "base_implicit_advice": "Energy Shield gloves prioritizing uncapped elemental resistances, Life/ES, and Intelligence."
         },
         {
           "slot": "Boots",
@@ -2982,9 +3174,11 @@
             "[Required] # to maximum Energy Shield (local)",
             "[Required] #% increased Energy Shield (local)",
             "[Optional] Pseudo +#% total to all Elemental Resistances",
-            "[Optional] Pseudo +# total Attributes"
+            "[Optional] Pseudo +# total Attributes",
+            "#% increased Movement Speed"
           ],
-          "recommended_base": "Daggerfoot Shoes (Dex/Int Base)"
+          "recommended_base": "Daggerfoot Shoes (Dex/Int Base)",
+          "base_implicit_advice": "Energy Shield boots with Movement Speed and elemental resistances to cap Act penalties."
         },
         {
           "slot": "Amulet",
@@ -2996,7 +3190,8 @@
             "[Optional] Pseudo +#% total Resistance",
             "[Optional] #% increased Global Armour, Evasion and Energy Shield"
           ],
-          "recommended_base": "Distorted Amulet"
+          "recommended_base": "Distorted Amulet",
+          "base_implicit_advice": "Solar Amulet (+Spirit implicit) for extra skeletons/spectres plus +Minion Skill Levels."
         },
         {
           "slot": "Rings",
@@ -3009,7 +3204,8 @@
             "[Optional] Pseudo +#% total Resistance"
           ],
           "recommended_base": "Ring / Ruby Ring",
-          "leveling_unique": "Kalandra's Touch"
+          "leveling_unique": "Kalandra's Touch",
+          "base_implicit_advice": "Ruby/Sapphire/Topaz/Prismatic Ring implicits to cap elemental resists and fix Str/Dex."
         },
         {
           "slot": "Belt",
@@ -3021,10 +3217,19 @@
             "[Optional] # to Armour",
             "[Optional] Minions have #% increased maximum Life"
           ],
-          "recommended_base": "Heavy Belt"
+          "recommended_base": "Heavy Belt",
+          "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
       "notes": "Uses [92,100] Min-Max links/gear and full 132-node Late tree (file also includes [90,91] Late step)."
     }
-  ]
+  ],
+  "recommended_quest_choices": {
+    "venom_crypts": "stun_threshold",
+    "tribal_medicine": "global_defences",
+    "tawhoa_test": "lightning_res_5",
+    "tasalio_test": "int_5",
+    "ngamahu_test": "fire_res_5",
+    "goddess_of_justice": "life_flask_30"
+  }
 }

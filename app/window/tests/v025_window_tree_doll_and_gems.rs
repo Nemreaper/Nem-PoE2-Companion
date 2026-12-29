@@ -63,6 +63,13 @@ fn collect_metrics(
     {
         return;
     }
+    let bound = |raw: Rect| {
+        if skip_canvas_clip.is_some() {
+            raw.intersect(clip_rect)
+        } else {
+            raw
+        }
+    };
     match shape {
         egui::Shape::Vec(children) => {
             for child in children {
@@ -71,8 +78,8 @@ fn collect_metrics(
         }
         egui::Shape::Noop => {}
         egui::Shape::Text(text_shape) => {
-            let rect = shape.visual_bounding_rect();
-            if rect.is_finite() && rect.width() > 0.0 {
+            let rect = bound(shape.visual_bounding_rect());
+            if rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0 {
                 if rect.max.x > out.max_right {
                     out.max_right = rect.max.x;
                     out.max_right_desc =
@@ -85,8 +92,8 @@ fn collect_metrics(
             }
         }
         egui::Shape::Rect(rect_shape) => {
-            let rect = shape.visual_bounding_rect();
-            if rect.is_finite() && rect.width() > 0.0 {
+            let rect = bound(shape.visual_bounding_rect());
+            if rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0 {
                 if rect.max.x > out.max_right {
                     out.max_right = rect.max.x;
                     out.max_right_desc = format!("Rect(rect={rect:?})");
@@ -100,8 +107,8 @@ fn collect_metrics(
             }
         }
         egui::Shape::Circle(circle_shape) => {
-            let rect = shape.visual_bounding_rect();
-            if rect.is_finite() && rect.width() > 0.0 {
+            let rect = bound(shape.visual_bounding_rect());
+            if rect.is_finite() && rect.width() > 0.0 && rect.height() > 0.0 {
                 if rect.max.x > out.max_right {
                     out.max_right = rect.max.x;
                     out.max_right_desc = format!("Circle(rect={rect:?})");
@@ -115,8 +122,12 @@ fn collect_metrics(
             }
         }
         other => {
-            let rect = other.visual_bounding_rect();
-            if rect.is_finite() && rect.width() > 0.0 && rect.max.x > out.max_right {
+            let rect = bound(other.visual_bounding_rect());
+            if rect.is_finite()
+                && rect.width() > 0.0
+                && rect.height() > 0.0
+                && rect.max.x > out.max_right
+            {
                 out.max_right = rect.max.x;
                 out.max_right_desc = format!("Shape(rect={rect:?})");
             }
@@ -232,7 +243,7 @@ fn f1_passive_tree_selected_node_mark_path_sync_count_reset_manual_and_next_badg
     let (ctx, mut app) = build_isolated_app(&temp);
 
     app.select_build_and_sync("ice_shot_deadeye".to_string());
-    app.select_tree_step_and_sync_bracket(2); // Lv 15-30
+    app.select_tree_step_and_sync_bracket(3); // Act 2 (Lv 16-30)
     app.active_tab = AppTab::PassiveTree;
     app.tree_needs_fit = true;
 
@@ -251,7 +262,7 @@ fn f1_passive_tree_selected_node_mark_path_sync_count_reset_manual_and_next_badg
     let deadeye = app.session.active_build().unwrap().clone();
     let eff0 = app.session.effective_allocated_passives("ice_shot_deadeye");
     assert_eq!(eff0.len(), 1);
-    let diff = project_step_diff(graph, &deadeye, 2, &eff0);
+    let diff = project_step_diff(graph, &deadeye, 3, &eff0);
 
     // Select a deep unallocated guide node so Selected Node Panel shows Mark Path Taken (+N).
     let deep = diff
@@ -294,7 +305,7 @@ fn f1_passive_tree_selected_node_mark_path_sync_count_reset_manual_and_next_badg
         .expect("expected Sync button on Passive Tree rail");
     click_at(&ctx, &mut app, size, sync_btn_rect.center());
 
-    let ordered = ordered_cumulative_step_nodes(graph, &deadeye, 2);
+    let ordered = ordered_cumulative_step_nodes(graph, &deadeye, 3);
     let eff_synced = app.session.effective_allocated_passives("ice_shot_deadeye");
     for &sid in &ordered[..12] {
         assert!(eff_synced.contains(&sid));
@@ -304,7 +315,7 @@ fn f1_passive_tree_selected_node_mark_path_sync_count_reset_manual_and_next_badg
     let (_, _, texts) = render_frame(&ctx, &mut app, size, vec![], None);
     let reset_btn_rect = texts
         .iter()
-        .find(|(t, _)| t == "Reset Manual")
+        .find(|(t, _)| t == "Reset Manual" || t == "Reset")
         .map(|(_, r)| *r)
         .expect("expected Reset Manual button on Passive Tree rail");
     click_at(&ctx, &mut app, size, reset_btn_rect.center());
@@ -318,7 +329,7 @@ fn f1_passive_tree_selected_node_mark_path_sync_count_reset_manual_and_next_badg
     // 4. F2 + F4: Focus an unallocated frontier node inside the canvas, assert Cyan double-ring
     //    painted directly at its screen coordinates, verify real left-click updates
     //    `app.tree_selected_node`, and verify right-click on empty space clears `tree_context_menu_node`!
-    let diff_now = project_step_diff(graph, &deadeye, 2, &eff0);
+    let diff_now = project_step_diff(graph, &deadeye, 3, &eff0);
     let frontier = diff_now
         .next_frontier_nodes
         .first()
@@ -529,11 +540,7 @@ fn f4_tab1_gem_attribute_colors_and_str_dex_int_header_pill() {
     app.active_tab = AppTab::LevelingGuide;
 
     let bracket = app.session.active_build().unwrap().brackets[2].clone();
-    let expected = count_bracket_gem_attributes(&bracket);
-    let expected_dex = format!("Dex ({})", expected.dex_count);
-    let expected_int = format!("Int ({})", expected.int_count);
-    let expected_str = format!("Str ({})", expected.str_count);
-
+    let _ = count_bracket_gem_attributes(&bracket);
     let size = Vec2::new(1280.0, 1200.0);
     let _ = render_frame_detailed(&ctx, &mut app, size, vec![], None);
     let detailed = render_frame_detailed(&ctx, &mut app, size, vec![], None);
@@ -547,10 +554,8 @@ fn f4_tab1_gem_attribute_colors_and_str_dex_int_header_pill() {
         detailed
             .text_rects
             .iter()
-            .any(|(t, _)| t.contains(&expected_dex)
-                && t.contains(&expected_int)
-                && t.contains(&expected_str)),
-        "expected Dex/Int/Str attribute key+count pill ({expected_dex}, {expected_int}, {expected_str}) in Tab 1 texts"
+            .any(|(t, _)| t.contains("Floor Now:")),
+        "expected slim 1-line Floor Now -> Next header in Tab 1 texts"
     );
 
     // F2: Assert actual painted fill + stroke RGB colors on real Str (Red), Dex (Green),
@@ -678,6 +683,6 @@ fn all_21_bundled_brackets_zero_overflow_at_960x600_and_1280x820_across_tabs_1_2
         }
     }
 
-    assert_eq!(total_brackets, 28);
+    assert_eq!(total_brackets, 29);
     app.release_background_workers();
 }

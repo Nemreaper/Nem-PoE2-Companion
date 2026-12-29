@@ -14,9 +14,10 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::bundled_packs::bundled_build_pack_by_id;
+use crate::gear_paste::{EquippedItem, EquippedSlot, ItemDefenseStats, ItemRarity};
 use crate::model::{
-    BuildPack, BuildSource, GearSlot, GearSlotPriority, LevelBracket, PassiveMilestone,
-    PassiveTreeStep, SkillLink, SpiritGemEntry,
+    AttributeChoice, BuildPack, BuildSource, GearSlot, GearSlotPriority, LevelBracket,
+    PassiveMilestone, PassiveTreeStep, SkillLink, SpiritGemEntry,
 };
 use crate::tree_diff::branch_first_order_new_nodes;
 use crate::tree_graph::{PassiveTreeGraph, load_embedded_tree};
@@ -262,6 +263,8 @@ fn import_ggg_build_json(raw: &str) -> Result<BuildPack, ImportError> {
         resolved_ascendancy.as_deref(),
     );
 
+    let recommended_attribute_hints = extract_ggg_attribute_hints(&parsed_passives, tree);
+
     Ok(BuildPack {
         id: format!("ggg_{slug}"),
         name,
@@ -275,7 +278,82 @@ fn import_ggg_build_json(raw: &str) -> Result<BuildPack, ImportError> {
         ascendancy: resolved_ascendancy,
         tree_steps,
         user_renamed: false,
+        user_modified: false,
+        recommended_quest_choices: BTreeMap::new(),
+        recommended_attribute_hints,
+        default_active_stage_idx: None,
     })
+}
+
+/// Parses `<rgb(R, G, B)>` color markup from Maxroll / official `.build` passive
+/// `additional_text` into a non-counted hover-only attribute hint (`ADR-0006`).
+///
+/// Prefers the `Option:` section (`... is recommended`) over `Next node:` text so
+/// chained selectable `+5 Attribute` nodes never inherit the *next* node's color.
+fn parse_rgb_attribute_hint(additional_text: &str) -> Option<AttributeChoice> {
+    static RGB_RE: OnceLock<Regex> = OnceLock::new();
+    let re = RGB_RE.get_or_init(|| {
+        Regex::new(r"(?i)<rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)>")
+            .expect("valid rgb hint regex")
+    });
+
+    let lower = additional_text.to_ascii_lowercase();
+    let search_slice = if let Some(opt_idx) = lower.find("option:") {
+        &additional_text[opt_idx..]
+    } else if let Some(rec_idx) = lower.find("is recommended") {
+        let start = additional_text[..rec_idx]
+            .rfind('\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        &additional_text[start..rec_idx]
+    } else if lower.contains("next node:") {
+        return None;
+    } else {
+        additional_text
+    };
+
+    let caps = re.captures(search_slice)?;
+    let r: u16 = caps.get(1)?.as_str().parse().ok()?;
+    let g: u16 = caps.get(2)?.as_str().parse().ok()?;
+    let b: u16 = caps.get(3)?.as_str().parse().ok()?;
+
+    // Exact Maxroll PoE 2 RGB tokens:
+    // Str: (200, 103, 110), Dex: (134, 189, 163), Int: (162, 207, 251).
+    if r > g && r > b {
+        Some(AttributeChoice::Str)
+    } else if g >= r && g >= b {
+        Some(AttributeChoice::Dex)
+    } else if b > r && b > g {
+        Some(AttributeChoice::Int)
+    } else {
+        None
+    }
+}
+
+fn extract_ggg_attribute_hints(
+    passives: &[ParsedGggPassive],
+    tree: Option<&PassiveTreeGraph>,
+) -> BTreeMap<u32, AttributeChoice> {
+    let mut hints = BTreeMap::new();
+    let Some(graph) = tree else {
+        return hints;
+    };
+    for p in passives {
+        let Some(text) = p.raw_additional_text.as_deref() else {
+            continue;
+        };
+        let Some(node) = graph.resolve_node(p.numeric_id, Some(&p.raw_id), p.label.as_deref())
+        else {
+            continue;
+        };
+        if !node.is_attribute {
+            continue;
+        }
+        if let Some(choice) = parse_rgb_attribute_hint(text) {
+            hints.insert(node.skill_id, choice);
+        }
+    }
+    hints
 }
 
 #[derive(Debug, Clone)]
@@ -299,6 +377,7 @@ struct ParsedGggPassive {
     numeric_id: Option<u32>,
     label: Option<String>,
     additional_text: Option<String>,
+    raw_additional_text: Option<String>,
     weapon_set: Option<u8>,
     interval: Option<(u8, u8)>,
 }
@@ -371,7 +450,7 @@ const POE2_1_0_PERSISTENT_SPIRIT_IDS: &[&str] = &[
     "SkillGemWolfPack",
 ];
 
-fn is_known_spirit_gem(gem_name: &str, raw_id: Option<&str>) -> bool {
+pub(crate) fn is_known_spirit_gem(gem_name: &str, raw_id: Option<&str>) -> bool {
     if let Some(raw) = raw_id {
         if raw.contains("SpiritGem") || raw.contains("MetaGem") {
             return true;
@@ -1638,6 +1717,7 @@ fn build_ggg_brackets_and_steps(
                     .or_insert_with(|| GearSlotPriority {
                         slot,
                         recommended_base: None,
+                        base_implicit_advice: None,
                         ranked_stats: Vec::new(),
                         leveling_unique: None,
                     });
@@ -1704,6 +1784,7 @@ fn build_ggg_brackets_and_steps(
             gear_priorities,
             spirit_gem_entries,
             passive_node_ids: resolved_snapshot_nodes,
+            pob2_reference_gear: BTreeMap::new(),
         });
     }
 
@@ -1824,6 +1905,7 @@ fn extract_ggg_passives(val: Option<&Value>) -> Vec<ParsedGggPassive> {
                 numeric_id: Some(id),
                 label: None,
                 additional_text: None,
+                raw_additional_text: None,
                 weapon_set: None,
                 interval: None,
             });
@@ -1836,6 +1918,7 @@ fn extract_ggg_passives(val: Option<&Value>) -> Vec<ParsedGggPassive> {
                     numeric_id,
                     label: None,
                     additional_text: None,
+                    raw_additional_text: None,
                     weapon_set: None,
                     interval: None,
                 });
@@ -1854,9 +1937,13 @@ fn extract_ggg_passives(val: Option<&Value>) -> Vec<ParsedGggPassive> {
                 .map(strip_ggg_markup)
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let additional_text = obj
+            let raw_additional_text = obj
                 .get("additional_text")
                 .and_then(Value::as_str)
+                .map(str::to_string)
+                .filter(|s| !s.trim().is_empty());
+            let additional_text = raw_additional_text
+                .as_deref()
                 .map(strip_ggg_markup)
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
@@ -1872,6 +1959,7 @@ fn extract_ggg_passives(val: Option<&Value>) -> Vec<ParsedGggPassive> {
                     numeric_id,
                     label,
                     additional_text,
+                    raw_additional_text,
                     weapon_set,
                     interval,
                 });
@@ -2379,345 +2467,475 @@ struct ParsedPob2Spec {
 }
 
 #[derive(Debug, Clone)]
+struct ParsedPob2SkillSet {
+    id: String,
+    title: Option<String>,
+    skill_links: Vec<SkillLink>,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedPob2ItemSet {
+    id: String,
+    title: Option<String>,
+    slots: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone)]
 struct ParsedPob2Item {
+    rarity: ItemRarity,
+    item_name: Option<String>,
     base_type: Option<String>,
     unique_name: Option<String>,
+    requires_level: Option<u8>,
+    item_level: Option<u8>,
+    physical_dps: Option<u32>,
+    total_dps: Option<u32>,
+    defenses: ItemDefenseStats,
+    implicit_mods: Vec<String>,
     mods: Vec<String>,
 }
 
-fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
-    let mut reader = Reader::from_str(xml_text);
-    reader.config_mut().trim_text(true);
+/// Deterministic same-Act / Mapping Act window table matching PoE 2 `1.0` (`01-Spec.md`).
+const POB2_ACT_WINDOWS: [(u8, u8, u8, &str); 7] = [
+    (1, 1, 15, "Act 1"),
+    (2, 16, 32, "Act 2"),
+    (3, 33, 45, "Act 3"),
+    (4, 46, 53, "Act 4"),
+    (5, 54, 60, "Act 5"),
+    (6, 61, 65, "Act 6"),
+    (7, 66, 100, "Mapping"),
+];
 
-    let mut saw_root = false;
-    let mut class_name = String::new();
-    let mut ascend_name = String::new();
-    let mut build_level: u8 = 1;
+fn act_window_for_level(level: u8) -> (u8, u8, u8, &'static str) {
+    match level {
+        0..=15 => POB2_ACT_WINDOWS[0],
+        16..=32 => POB2_ACT_WINDOWS[1],
+        33..=45 => POB2_ACT_WINDOWS[2],
+        46..=53 => POB2_ACT_WINDOWS[3],
+        54..=60 => POB2_ACT_WINDOWS[4],
+        61..=65 => POB2_ACT_WINDOWS[5],
+        _ => POB2_ACT_WINDOWS[6],
+    }
+}
 
-    // Tree specs
-    let mut active_spec_1based: usize = 1;
-    let mut parsed_specs: Vec<ParsedPob2Spec> = Vec::new();
+fn act_window_by_id(act_id: u8) -> (u8, u8, u8, &'static str) {
+    POB2_ACT_WINDOWS
+        .get(act_id.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or(POB2_ACT_WINDOWS[6])
+}
 
-    // Skills & SkillSets (skipping enabled="false" <Skill> blocks)
-    let mut current_skill_set_title: Option<String> = None;
-    let mut skill_links: Vec<SkillLink> = Vec::new();
-    let mut current_skill_gems: Vec<(String, bool)> = Vec::new();
-    let mut in_skill = false;
-    let mut current_skill_enabled = true;
-    let mut current_skill_label: Option<String> = None;
-
-    // Items & ItemSets (strictly zero DPS/EHP math)
-    let mut active_item_set_id: Option<String> = None;
-    let mut items_by_id: BTreeMap<String, ParsedPob2Item> = BTreeMap::new();
-    let mut in_item_id: Option<String> = None;
-    let mut current_item_text = String::new();
-    let mut current_item_set_id: Option<String> = None;
-    let mut item_sets: Vec<(String, Vec<(String, String)>)> = Vec::new();
-    let mut direct_slots: Vec<(String, String)> = Vec::new();
-
-    // Notes
-    let mut in_notes = false;
-    let mut notes = String::new();
-
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::DocType(_)) => return Err(ImportError::ForbiddenXmlEntity),
-            Ok(Event::Start(ref e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                match tag.as_str() {
-                    "PathOfBuilding2" | "PathOfBuilding" => saw_root = true,
-                    "Build" => {
-                        extract_build_attrs(e, &mut class_name, &mut ascend_name, &mut build_level)
-                    }
-                    "Tree" => {
-                        if let Some(active) =
-                            extract_attr(e, "activeSpec").and_then(|v| v.parse::<usize>().ok())
-                            && active >= 1
-                        {
-                            active_spec_1based = active;
-                        }
-                    }
-                    "Spec" => {
-                        if let Some(spec) = extract_pob2_spec(e, parsed_specs.len() + 1) {
-                            parsed_specs.push(spec);
-                        }
-                    }
-                    "SkillSet" => {
-                        current_skill_set_title = extract_attr(e, "title")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty());
-                    }
-                    "Skill" => {
-                        in_skill = true;
-                        current_skill_enabled = extract_attr(e, "enabled")
-                            .map(|v| !v.trim().eq_ignore_ascii_case("false"))
-                            .unwrap_or(true);
-                        current_skill_label = extract_attr(e, "label")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty());
-                        current_skill_gems.clear();
-                    }
-                    "Gem" if in_skill && current_skill_enabled => {
-                        if let Some((name, enabled)) = extract_gem_attrs(e) {
-                            current_skill_gems.push((name, enabled));
-                        }
-                    }
-                    "Items" => {
-                        active_item_set_id = extract_attr(e, "activeItemSet")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty());
-                    }
-                    "Item" => {
-                        in_item_id = extract_attr(e, "id")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty());
-                        current_item_text.clear();
-                    }
-                    "ItemSet" => {
-                        let id = extract_attr(e, "id")
-                            .map(|s| s.trim().to_string())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| (item_sets.len() + 1).to_string());
-                        current_item_set_id = Some(id.clone());
-                        item_sets.push((id, Vec::new()));
-                    }
-                    "Slot" => {
-                        record_pob2_slot(
-                            e,
-                            current_item_set_id.as_deref(),
-                            &mut item_sets,
-                            &mut direct_slots,
-                        );
-                    }
-                    "Notes" => in_notes = true,
-                    _ => {}
-                }
-            }
-            Ok(Event::Empty(ref e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                match tag.as_str() {
-                    "Build" => {
-                        extract_build_attrs(e, &mut class_name, &mut ascend_name, &mut build_level)
-                    }
-                    "Tree" => {
-                        if let Some(active) =
-                            extract_attr(e, "activeSpec").and_then(|v| v.parse::<usize>().ok())
-                            && active >= 1
-                        {
-                            active_spec_1based = active;
-                        }
-                    }
-                    "Spec" => {
-                        if let Some(spec) = extract_pob2_spec(e, parsed_specs.len() + 1) {
-                            parsed_specs.push(spec);
-                        }
-                    }
-                    "Gem" if in_skill && current_skill_enabled => {
-                        if let Some((name, enabled)) = extract_gem_attrs(e) {
-                            current_skill_gems.push((name, enabled));
-                        }
-                    }
-                    "Slot" => {
-                        record_pob2_slot(
-                            e,
-                            current_item_set_id.as_deref(),
-                            &mut item_sets,
-                            &mut direct_slots,
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Event::Text(ref e)) => {
-                if in_notes {
-                    let text = e
-                        .unescape()
-                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
-                    if !notes.is_empty() {
-                        notes.push('\n');
-                    }
-                    notes.push_str(text.trim());
-                } else if in_item_id.is_some() {
-                    let text = e
-                        .unescape()
-                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
-                    if !current_item_text.is_empty() {
-                        current_item_text.push('\n');
-                    }
-                    current_item_text.push_str(&text);
-                }
-            }
-            Ok(Event::CData(ref e)) => {
-                if in_notes {
-                    let text = String::from_utf8_lossy(e.as_ref());
-                    if !notes.is_empty() {
-                        notes.push('\n');
-                    }
-                    notes.push_str(text.trim());
-                } else if in_item_id.is_some() {
-                    let text = String::from_utf8_lossy(e.as_ref());
-                    if !current_item_text.is_empty() {
-                        current_item_text.push('\n');
-                    }
-                    current_item_text.push_str(&text);
-                }
-            }
-            Ok(Event::End(ref e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                match tag.as_str() {
-                    "SkillSet" => {
-                        current_skill_set_title = None;
-                    }
-                    "Skill" => {
-                        if current_skill_enabled {
-                            let enabled_gems: Vec<String> = current_skill_gems
-                                .iter()
-                                .filter(|(_, enabled)| *enabled)
-                                .map(|(name, _)| name.clone())
-                                .collect();
-                            if let Some((primary, supports)) = enabled_gems.split_first() {
-                                let note = match (&current_skill_set_title, &current_skill_label) {
-                                    (Some(set_t), Some(lbl)) => Some(format!("{set_t} · {lbl}")),
-                                    (Some(set_t), None) => Some(set_t.clone()),
-                                    (None, Some(lbl)) => Some(lbl.clone()),
-                                    (None, None) => None,
-                                };
-                                skill_links.push(SkillLink {
-                                    primary_gem: primary.clone(),
-                                    support_gems: supports.to_vec(),
-                                    note,
-                                    change_tag: current_skill_set_title.clone(),
-                                });
-                            }
-                        }
-                        in_skill = false;
-                        current_skill_enabled = true;
-                        current_skill_label = None;
-                        current_skill_gems.clear();
-                    }
-                    "Item" => {
-                        if let Some(id) = in_item_id.take()
-                            && let Some(parsed) = parse_pob2_item_text(&current_item_text)
-                        {
-                            items_by_id.insert(id, parsed);
-                        }
-                        current_item_text.clear();
-                    }
-                    "ItemSet" => {
-                        current_item_set_id = None;
-                    }
-                    "Notes" => {
-                        in_notes = false;
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(ImportError::InvalidPob2Xml(e.to_string())),
-            _ => {}
-        }
-        buf.clear();
+/// Extracts an explicit level range (`Lv 1-14`, `Level 15-32`, `Lv 15`, `[16, 32]`)
+/// from a PoB2 `<SkillSet>`, `<Spec>`, or `<ItemSet>` title.
+fn parse_explicit_level_range_from_title(title: &str) -> Option<(u8, Option<u8>)> {
+    static LV_RANGE_RE: OnceLock<Regex> = OnceLock::new();
+    let lv_re = LV_RANGE_RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:lv\.?|lvl\.?|level)\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?")
+            .expect("valid lv range regex")
+    });
+    if let Some(caps) = lv_re.captures(title)
+        && let Some(lo) = caps.get(1).and_then(|m| m.as_str().parse::<u8>().ok())
+    {
+        let lo = lo.clamp(1, 100);
+        let hi = caps
+            .get(2)
+            .and_then(|m| m.as_str().parse::<u8>().ok())
+            .map(|v| v.clamp(lo, 100));
+        return Some((lo, hi));
     }
 
-    if !saw_root {
-        return Err(ImportError::InvalidPob2Xml(
-            "missing <PathOfBuilding2> or <PathOfBuilding> root element".into(),
-        ));
+    static BRACKET_RANGE_RE: OnceLock<Regex> = OnceLock::new();
+    let br_re = BRACKET_RANGE_RE
+        .get_or_init(|| Regex::new(r"\[\s*(\d{1,3})\s*[,-]\s*(\d{1,3})\s*\]").expect("bracket re"));
+    if let Some(caps) = br_re.captures(title)
+        && let (Some(lo), Some(hi)) = (
+            caps.get(1).and_then(|m| m.as_str().parse::<u8>().ok()),
+            caps.get(2).and_then(|m| m.as_str().parse::<u8>().ok()),
+        )
+    {
+        let lo = lo.clamp(1, 100);
+        let hi = hi.clamp(lo, 100);
+        return Some((lo, Some(hi)));
     }
 
-    let primary_class = if !ascend_name.is_empty() && !ascend_name.eq_ignore_ascii_case("None") {
-        ascend_name.clone()
-    } else if !class_name.is_empty() {
-        class_name.clone()
+    None
+}
+
+struct ParsedTitleActSpan {
+    act_id: u8,
+    explicit: Option<(u8, Option<u8>)>,
+}
+
+/// Extracts an Act (`1..=6`) or Mapping (`7`) window ID from a title using:
+/// `(1)` explicit level range -> `(2)` `Act N` / `Map(s)` / `Endgame` keyword.
+fn parse_title_act_span(title: &str) -> Option<ParsedTitleActSpan> {
+    if let Some((lo, hi)) = parse_explicit_level_range_from_title(title) {
+        let (act_id, _, _, _) = act_window_for_level(lo);
+        return Some(ParsedTitleActSpan {
+            act_id,
+            explicit: Some((lo, hi)),
+        });
+    }
+    if let Some(act) = crate::bonuses::parse_act_from_hint(title) {
+        return Some(ParsedTitleActSpan {
+            act_id: act.clamp(1, 6),
+            explicit: None,
+        });
+    }
+    let lower = title.to_ascii_lowercase();
+    if lower.contains("mapping")
+        || lower.contains("endgame")
+        || lower.contains("waystone")
+        || lower.contains("maps")
+        || lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == "map")
+    {
+        return Some(ParsedTitleActSpan {
+            act_id: 7,
+            explicit: None,
+        });
+    }
+    None
+}
+
+/// Deterministic even partition of an Act window `[act_lo, act_hi]` across `count`
+/// sets in document order (`01-Spec.md` `B3`):
+/// `span = act_hi - act_lo + 1`, `buckets = count.min(span)`, `base = span / buckets`,
+/// `rem = span % buckets`, bucket `i` gets length `base + (1 if i < rem else 0)`;
+/// excess sets beyond `span` attach to the final bucket `[act_hi, act_hi]`.
+pub fn partition_act_window_evenly(act_lo: u8, act_hi: u8, count: usize) -> Vec<(u8, u8)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let lo = act_lo.min(act_hi);
+    let hi = act_hi.max(act_lo);
+    let span = (hi - lo) as usize + 1;
+    let buckets = count.min(span);
+    let base = span / buckets;
+    let rem = span % buckets;
+
+    let mut out = Vec::with_capacity(count);
+    let mut cur = lo;
+    for i in 0..buckets {
+        let len = base + usize::from(i < rem);
+        let end = cur.saturating_add(len.saturating_sub(1) as u8).min(hi);
+        out.push((cur, end));
+        cur = end.saturating_add(1);
+    }
+    while out.len() < count {
+        out.push((hi, hi));
+    }
+    out
+}
+
+/// Deterministic monotonic index ratio (`round(stage_idx * (set_count - 1) / (stage_count - 1).max(1))`)
+/// with document-order tie-break on exact half-way fractions (`6. Auditor` guardrail `I1`).
+fn monotonic_ratio_index(stage_idx: usize, stage_count: usize, set_count: usize) -> usize {
+    if set_count <= 1 || stage_count <= 1 {
+        return 0;
+    }
+    let denom = (stage_count - 1).max(1);
+    let num = stage_idx * (set_count - 1);
+    let q = num / denom;
+    let r = num % denom;
+    // Exact half-way (`r * 2 == denom`) breaks toward earlier document order (`q`),
+    // while strictly `> 0.5` (`r * 2 > denom`) rounds up to `q + 1`.
+    let idx = if r * 2 > denom { q + 1 } else { q };
+    idx.min(set_count - 1)
+}
+
+fn title_level_span(title: &str) -> Option<(u8, u8)> {
+    let parsed = parse_title_act_span(title)?;
+    let (_, act_lo, act_hi, _) = act_window_by_id(parsed.act_id);
+    if let Some((lo, hi_opt)) = parsed.explicit {
+        Some((lo, hi_opt.unwrap_or(act_hi).max(lo)))
     } else {
-        "Ranger".to_string()
-    };
+        Some((act_lo, act_hi))
+    }
+}
 
-    let resolved_ascendancy =
-        if !ascend_name.is_empty() && !ascend_name.eq_ignore_ascii_case("None") {
-            Some(
-                canonical_ascendancy_name(&ascend_name)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| ascend_name.clone()),
-            )
-        } else {
-            None
-        };
+fn span_overlap(a: (u8, u8), b: (u8, u8)) -> u16 {
+    let lo = a.0.max(b.0);
+    let hi = a.1.min(b.1);
+    if lo <= hi { (hi - lo) as u16 + 1 } else { 0 }
+}
 
-    let mut accepted_class_names = class_family_for_name(&primary_class);
-    for extra in [&class_name, &ascend_name] {
-        let trimmed = extra.trim();
-        if !trimmed.is_empty()
-            && !trimmed.eq_ignore_ascii_case("None")
-            && !accepted_class_names
-                .iter()
-                .any(|c| c.eq_ignore_ascii_case(trimmed))
-        {
-            accepted_class_names.push(trimmed.to_string());
+/// Matches a `<Spec>` to `stage_idx` (`0..stage_count`) via:
+/// `(1)` exact case-insensitive title -> `(2)` Act/level overlap (document-order tie-break) ->
+/// `(3)` monotonic index ratio (`I1`) when `specs.len() >= 2` -> `(4)` `None` (caller runs
+/// single-spec cumulative passive slicing interpolated by stage `max_level`).
+fn match_pob2_spec_for_stage(
+    specs: &[ParsedPob2Spec],
+    stage_title: Option<&str>,
+    stage_span: (u8, u8),
+    stage_idx: usize,
+    stage_count: usize,
+) -> Option<usize> {
+    if specs.len() <= 1 {
+        return None;
+    }
+    if let Some(st) = stage_title
+        && let Some(pos) = specs
+            .iter()
+            .position(|s| s.title.trim().eq_ignore_ascii_case(st.trim()))
+    {
+        return Some(pos);
+    }
+    let mut best_overlap: Option<(usize, u16)> = None;
+    for (idx, spec) in specs.iter().enumerate() {
+        if let Some(sp) = title_level_span(&spec.title) {
+            let ov = span_overlap(stage_span, sp);
+            if ov > 0 && best_overlap.is_none_or(|(_, best)| ov > best) {
+                best_overlap = Some((idx, ov));
+            }
         }
     }
+    if let Some((idx, _)) = best_overlap {
+        return Some(idx);
+    }
+    Some(monotonic_ratio_index(stage_idx, stage_count, specs.len()))
+}
 
-    let title = if let Some(first_skill) = skill_links.first() {
-        format!("{} {} (PoB2)", first_skill.primary_gem, primary_class)
-    } else {
-        format!("{primary_class} (PoB2)")
-    };
+fn item_set_has_valid_items(
+    set: &ParsedPob2ItemSet,
+    items_by_id: &BTreeMap<String, ParsedPob2Item>,
+) -> bool {
+    set.slots.iter().any(|(_, item_id)| {
+        item_id != "0" && !item_id.is_empty() && items_by_id.contains_key(item_id)
+    })
+}
 
-    // Build cumulative PassiveTreeStep snapshots from all <Spec> elements.
-    let active_spec_idx = if parsed_specs.is_empty() {
-        0
-    } else {
-        active_spec_1based
-            .saturating_sub(1)
-            .min(parsed_specs.len() - 1)
-    };
-    let tree_steps: Vec<PassiveTreeStep> = parsed_specs
+/// Matches a non-empty `<ItemSet>` to `stage_idx` (`0..stage_count`) via (`B2` + `I1`):
+/// `(1)` exact case-insensitive title -> `(2)` Act/level overlap (document-order tie-break) ->
+/// `(3)` monotonic index ratio (`round(stage_idx * (non_empty.len() - 1) / (stages - 1).max(1))`,
+/// document-order tie-break) when `non_empty.len() >= 2` -> `(4)` `activeItemSet` if valid &
+/// non-empty, else first non-empty `<ItemSet>`.
+fn match_pob2_item_set_for_stage<'a>(
+    item_sets: &'a [ParsedPob2ItemSet],
+    items_by_id: &BTreeMap<String, ParsedPob2Item>,
+    active_item_set_id: Option<&str>,
+    stage_title: Option<&str>,
+    stage_span: (u8, u8),
+    stage_idx: usize,
+    stage_count: usize,
+) -> Option<&'a ParsedPob2ItemSet> {
+    let non_empty: Vec<&ParsedPob2ItemSet> = item_sets
         .iter()
-        .enumerate()
-        .map(|(idx, spec)| PassiveTreeStep {
-            id: format!("pob2_spec_{}", idx + 1),
-            label: spec.title.clone(),
-            min_level: None,
-            max_level: None,
-            nodes: spec.nodes.clone(),
-            weapon_set_nodes: BTreeMap::new(),
-            note: (idx == active_spec_idx && parsed_specs.len() > 1)
-                .then(|| "Active Spec".to_string()),
-        })
+        .filter(|s| item_set_has_valid_items(s, items_by_id))
         .collect();
+    if non_empty.is_empty() {
+        return None;
+    }
 
-    let active_nodes = parsed_specs
-        .get(active_spec_idx)
-        .map(|s| s.nodes.clone())
-        .unwrap_or_default();
+    if stage_count > 1 && non_empty.len() >= 2 {
+        if let Some(st) = stage_title
+            && let Some(found) = non_empty.iter().find(|s| {
+                s.title
+                    .as_deref()
+                    .is_some_and(|t| t.trim().eq_ignore_ascii_case(st.trim()))
+            })
+        {
+            return Some(*found);
+        }
 
-    let passive_priority = if active_nodes.is_empty() {
-        Vec::new()
+        let mut best_overlap: Option<(usize, u16)> = None;
+        for (idx, set) in non_empty.iter().enumerate() {
+            if let Some(t) = set.title.as_deref()
+                && let Some(sp) = title_level_span(t)
+            {
+                let ov = span_overlap(stage_span, sp);
+                if ov > 0 && best_overlap.is_none_or(|(_, best)| ov > best) {
+                    best_overlap = Some((idx, ov));
+                }
+            }
+        }
+        if let Some((idx, _)) = best_overlap {
+            return Some(non_empty[idx]);
+        }
+
+        let ratio_idx = monotonic_ratio_index(stage_idx, stage_count, non_empty.len());
+        return Some(non_empty[ratio_idx]);
+    }
+
+    // Single-stage or single non-empty ItemSet fallback (`I1`):
+    // prefer valid non-empty `activeItemSet`, else first non-empty `<ItemSet>`.
+    if let Some(aid) = active_item_set_id
+        && let Some(found) = non_empty.iter().find(|s| s.id == aid)
+    {
+        return Some(*found);
+    }
+    non_empty.first().copied()
+}
+
+/// Maps a PoB2 `<Slot name="...">` string to one of the 17 logical [`EquippedSlot`]s.
+fn map_pob2_slot_to_equipped_slot(slot_name: &str) -> Option<EquippedSlot> {
+    match slot_name.trim().to_ascii_lowercase().as_str() {
+        "weapon 1" | "weapon1" => Some(EquippedSlot::Weapon),
+        "weapon 2" | "weapon2" => Some(EquippedSlot::Offhand),
+        "weapon 1 swap" | "weapon1 swap" => Some(EquippedSlot::Weapon2),
+        "weapon 2 swap" | "weapon2 swap" => Some(EquippedSlot::Offhand2),
+        "helmet" | "helm" => Some(EquippedSlot::Helmet),
+        "body armour" | "body armor" => Some(EquippedSlot::BodyArmour),
+        "gloves" => Some(EquippedSlot::Gloves),
+        "boots" => Some(EquippedSlot::Boots),
+        "amulet" => Some(EquippedSlot::Amulet),
+        "ring 1" | "ring1" => Some(EquippedSlot::Ring1),
+        "ring 2" | "ring2" => Some(EquippedSlot::Ring2),
+        "belt" => Some(EquippedSlot::Belt),
+        "flask 1" | "flask1" => Some(EquippedSlot::LifeFlask),
+        "flask 2" | "flask2" => Some(EquippedSlot::ManaFlask),
+        "charm 1" | "charm1" => Some(EquippedSlot::Charm1),
+        "charm 2" | "charm2" => Some(EquippedSlot::Charm2),
+        "charm 3" | "charm3" => Some(EquippedSlot::Charm3),
+        _ => None,
+    }
+}
+
+/// Deterministically derives a PoE 2 `1.0` `Item Class` string from a PoB2 `<Slot>`
+/// name and optional base type (`01-Spec.md` `B1`/`N6` + `6. Auditor` guardrail `I3`).
+pub fn derive_pob2_item_class(slot_name: &str, base_type: Option<&str>) -> String {
+    let slot_low = slot_name.trim().to_ascii_lowercase();
+    let base_low = base_type.unwrap_or("").trim().to_ascii_lowercase();
+
+    match slot_low.as_str() {
+        "helmet" | "helm" => return "Helmets".to_string(),
+        "body armour" | "body armor" => return "Body Armours".to_string(),
+        "gloves" => return "Gloves".to_string(),
+        "boots" => return "Boots".to_string(),
+        "amulet" => return "Amulets".to_string(),
+        "ring 1" | "ring1" | "ring 2" | "ring2" => return "Rings".to_string(),
+        "belt" => return "Belts".to_string(),
+        "flask 1" | "flask1" => {
+            return if base_low.contains("mana") {
+                "Mana Flasks".to_string()
+            } else {
+                "Life Flasks".to_string()
+            };
+        }
+        "flask 2" | "flask2" => {
+            return if base_low.contains("life") {
+                "Life Flasks".to_string()
+            } else {
+                "Mana Flasks".to_string()
+            };
+        }
+        "charm 1" | "charm1" | "charm 2" | "charm2" | "charm 3" | "charm3" => {
+            return "Charms".to_string();
+        }
+        _ => {}
+    }
+
+    // Offhand-specific classes checked first so Buckler/Quiver/Focus/Shield resolve cleanly.
+    if base_low.contains("buckler") {
+        return "Bucklers".to_string();
+    }
+    if base_low.contains("quiver") {
+        return "Quivers".to_string();
+    }
+    if base_low.contains("focus") || base_low.contains("foci") {
+        return "Foci".to_string();
+    }
+    if base_low.contains("shield") || base_low.contains("targe") {
+        return "Shields".to_string();
+    }
+
+    // Weapon base-type keyword table (covering all PoE 2 1.0 weapon classes including I3).
+    if base_low.contains("crossbow") {
+        return "Crossbows".to_string();
+    }
+    if base_low.contains("quarterstaff") || base_low.contains("warstaff") {
+        return "Quarterstaves".to_string();
+    }
+    if base_low.contains("bow") {
+        return "Bows".to_string();
+    }
+    if base_low.contains("wand") {
+        return "Wands".to_string();
+    }
+    if base_low.contains("sceptre") {
+        return "Sceptres".to_string();
+    }
+    if base_low.contains("staff") {
+        return "Staves".to_string();
+    }
+    if base_low.contains("spear") {
+        return "Spears".to_string();
+    }
+    if base_low.contains("flail") {
+        return "Flails".to_string();
+    }
+    if base_low.contains("talisman") {
+        return "Talismans".to_string();
+    }
+    if base_low.contains("claw") {
+        return "Claws".to_string();
+    }
+    if base_low.contains("dagger")
+        || base_low.contains("kris")
+        || base_low.contains("shank")
+        || base_low.contains("skean")
+        || base_low.contains("stiletto")
+        || base_low.contains("piercer")
+        || base_low.contains("breaker")
+        || base_low.contains("knife")
+        || base_low.contains("shiv")
+    {
+        return "Daggers".to_string();
+    }
+    if base_low.contains("greatsword")
+        || base_low.contains("two-handed sword")
+        || base_low.contains("two hand sword")
+    {
+        return "Two Hand Swords".to_string();
+    }
+    if base_low.contains("sword") {
+        return "One Hand Swords".to_string();
+    }
+    if base_low.contains("greataxe")
+        || base_low.contains("two-handed axe")
+        || base_low.contains("two hand axe")
+    {
+        return "Two Hand Axes".to_string();
+    }
+    if base_low.contains("axe") {
+        return "One Hand Axes".to_string();
+    }
+    if base_low.contains("greathammer")
+        || base_low.contains("greatclub")
+        || base_low.contains("maul")
+        || base_low.contains("two-handed mace")
+        || base_low.contains("two hand mace")
+    {
+        return "Two Hand Maces".to_string();
+    }
+    if base_low.contains("mace") || base_low.contains("hammer") || base_low.contains("club") {
+        return "One Hand Maces".to_string();
+    }
+
+    if slot_low.contains("weapon 2") || slot_low.contains("weapon2") {
+        "Shields".to_string()
     } else {
-        vec![PassiveMilestone {
-            id: "pob2_tree_nodes".to_string(),
-            label: format!("PoB2 Tree ({} nodes)", active_nodes.len()),
-            passive_ids: active_nodes.clone(),
-            allocated: false,
-        }]
-    };
+        "One Hand Maces".to_string()
+    }
+}
 
-    // Extract 9-slot GearSlotPriority summaries from active <ItemSet> (or direct <Slot>s).
-    let chosen_slots: &[(String, String)] = if !item_sets.is_empty() {
-        active_item_set_id
-            .as_deref()
-            .and_then(|aid| item_sets.iter().find(|(id, _)| id == aid))
-            .or_else(|| item_sets.first())
-            .map(|(_, slots)| slots.as_slice())
-            .unwrap_or(&[])
-    } else {
-        direct_slots.as_slice()
-    };
+struct ExtractedPob2Gear {
+    gear_priorities: Vec<GearSlotPriority>,
+    weapon_bases: Vec<String>,
+    gear_stats: Vec<String>,
+    reference_gear: BTreeMap<EquippedSlot, EquippedItem>,
+}
 
+fn extract_pob2_gear_for_slots(
+    chosen_slots: &[(String, String)],
+    items_by_id: &BTreeMap<String, ParsedPob2Item>,
+) -> ExtractedPob2Gear {
     let mut gear_by_slot: BTreeMap<GearSlot, GearSlotPriority> = BTreeMap::new();
     let mut weapon_bases = Vec::new();
     let mut gear_stats = Vec::new();
+    let mut reference_gear: BTreeMap<EquippedSlot, EquippedItem> = BTreeMap::new();
+
     for (slot_name, item_id) in chosen_slots {
         if item_id == "0" || item_id.is_empty() {
             continue;
@@ -2725,10 +2943,46 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
         let Some(item) = items_by_id.get(item_id) else {
             continue;
         };
+
+        // 1. Populate full 17-slot reference gear (`LevelBracket::pob2_reference_gear`).
+        if let Some(eq_slot) = map_pob2_slot_to_equipped_slot(slot_name) {
+            let item_class = derive_pob2_item_class(slot_name, item.base_type.as_deref());
+            let base_type = item
+                .base_type
+                .clone()
+                .or_else(|| item.item_name.clone())
+                .unwrap_or_else(|| item_class.clone());
+            let item_name = item
+                .unique_name
+                .clone()
+                .or_else(|| item.item_name.clone())
+                .unwrap_or_else(|| base_type.clone());
+            reference_gear.insert(
+                eq_slot,
+                EquippedItem {
+                    slot: eq_slot,
+                    item_class,
+                    rarity: item.rarity,
+                    item_name,
+                    base_type,
+                    requires_level: item.requires_level,
+                    item_level: item.item_level,
+                    physical_dps: item.physical_dps,
+                    total_dps: item.total_dps,
+                    defenses: item.defenses.clone(),
+                    implicit_mods: item.implicit_mods.clone(),
+                    mods: item.mods.clone(),
+                    is_unidentified: false,
+                    pasted_at_ms: 0,
+                },
+            );
+        }
+
+        // 2. Populate 9-slot GearSlotPriority (skipping swap slots as in v0.2/v0.3,
+        //    with cap raised from 4 -> 6 per Ticket 02).
         let Some(gear_slot) = map_slot_to_gear_slot(slot_name) else {
             continue;
         };
-
         if matches!(gear_slot, GearSlot::Weapon | GearSlot::Offhand)
             && let Some(label) = item.unique_name.as_ref().or(item.base_type.as_ref())
             && !weapon_bases.contains(label)
@@ -2747,17 +3001,21 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             .or_insert_with(|| GearSlotPriority {
                 slot: gear_slot,
                 recommended_base: None,
+                base_implicit_advice: None,
                 ranked_stats: Vec::new(),
                 leveling_unique: None,
             });
         if entry.recommended_base.is_none() {
             entry.recommended_base = item.base_type.clone();
         }
+        if entry.base_implicit_advice.is_none() && !item.implicit_mods.is_empty() {
+            entry.base_implicit_advice = Some(item.implicit_mods.join(" · "));
+        }
         if entry.leveling_unique.is_none() {
             entry.leveling_unique = item.unique_name.clone();
         }
-        for stat in &item.mods {
-            if entry.ranked_stats.len() < 4
+        for stat in item.implicit_mods.iter().chain(item.mods.iter()) {
+            if entry.ranked_stats.len() < 6
                 && !entry
                     .ranked_stats
                     .iter()
@@ -2767,90 +3025,25 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             }
         }
     }
+
     let gear_priorities: Vec<GearSlotPriority> = GearSlot::ALL
         .into_iter()
         .filter_map(|slot| gear_by_slot.remove(&slot))
         .collect();
 
-    let slug = sanitize_slug(&title);
-
-    let (brackets, tree_steps) = if parsed_specs.len() <= 1 && active_nodes.len() > 18 {
-        slice_single_tree_pob2_brackets(
-            &slug,
-            &active_nodes,
-            build_level,
-            &accepted_class_names,
-            resolved_ascendancy.as_deref(),
-            &skill_links,
-            &weapon_bases,
-            &gear_stats,
-            &notes,
-            &gear_priorities,
-        )
-    } else {
-        let bracket = LevelBracket {
-            id: format!("pob2_{slug}_b1"),
-            min_level: 1,
-            max_level: build_level.max(65),
-            act_hint: format!("Imported PoB2 (Lv {build_level})"),
-            skill_links,
-            spirit_gems: Vec::new(),
-            passive_priority,
-            vendor_regex: String::new(),
-            weapon_bases,
-            gear_stats,
-            notes,
-            gear_priorities,
-            spirit_gem_entries: Vec::new(),
-            passive_node_ids: active_nodes,
-        };
-        (vec![bracket], tree_steps)
-    };
-
-    Ok(BuildPack {
-        id: format!("pob2_{slug}"),
-        name: title,
-        author: "PoB2 Import".to_string(),
-        source: BuildSource::Pob2ShareCode,
-        accepted_class_names,
-        character_name: None,
-        brackets,
-        raw_ggg_doc: None,
-        source_url: None,
-        ascendancy: resolved_ascendancy,
-        tree_steps,
-        user_renamed: false,
-    })
+    ExtractedPob2Gear {
+        gear_priorities,
+        weapon_bases,
+        gear_stats,
+        reference_gear,
+    }
 }
 
-/// Deterministic Act 1–6 + Mapping checkpoints for single-tree PoB2 level-budget
-/// slicing (`v0.3.1`, aligned with the locked gapless PoE 2 `1.0` Act table).
-/// Main-tree caps come strictly from [`realistic_campaign_main_passive_budget`]:
-/// `18, 39, 56, 68, 79, 88`, and `Mapping (Lv 66-100)` carries the remaining points
-/// (`123` max for standard 100-level trees).
-const POB2_SINGLE_TREE_CHECKPOINTS: &[(u8, u8, &str, Option<usize>)] = &[
-    (1, 15, "Imported PoB2 · Act 1", Some(0)),
-    (16, 32, "Imported PoB2 · Act 2", Some(2)),
-    (33, 45, "Imported PoB2 · Act 3", Some(4)),
-    (46, 53, "Imported PoB2 · Act 4", Some(6)),
-    (54, 60, "Imported PoB2 · Act 5", Some(6)),
-    (61, 65, "Imported PoB2 · Act 6", Some(6)),
-    (66, 100, "Imported PoB2 · Mapping", None),
-];
-
-#[allow(clippy::too_many_arguments)]
-fn slice_single_tree_pob2_brackets(
-    slug: &str,
+fn order_nodes_for_single_spec_slicing(
     active_nodes: &[u32],
-    build_level: u8,
     accepted_class_names: &[String],
     ascendancy: Option<&str>,
-    skill_links: &[SkillLink],
-    weapon_bases: &[String],
-    gear_stats: &[String],
-    notes: &str,
-    gear_priorities: &[GearSlotPriority],
-) -> (Vec<LevelBracket>, Vec<PassiveTreeStep>) {
+) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
     let mut ordered_main: Vec<u32> = Vec::new();
     let mut ordered_asc: Vec<u32> = Vec::new();
     let mut unresolved: Vec<u32> = Vec::new();
@@ -2907,23 +3100,852 @@ fn slice_single_tree_pob2_brackets(
         }
     }
 
-    // Fallback when a synthetic/unrecognized tree contains zero embedded graph nodes.
-    let mut trailing_unresolved = unresolved;
     if ordered_main.is_empty() && ordered_asc.is_empty() {
-        if !trailing_unresolved.is_empty() {
-            ordered_main = std::mem::take(&mut trailing_unresolved);
+        if !unresolved.is_empty() {
+            ordered_main = std::mem::take(&mut unresolved);
         } else {
             ordered_main = active_nodes.to_vec();
         }
     }
+
+    (ordered_main, ordered_asc, unresolved)
+}
+
+fn slice_ordered_nodes_for_level(
+    ordered_main: &[u32],
+    ordered_asc: &[u32],
+    unresolved: &[u32],
+    max_level: u8,
+) -> Vec<u32> {
+    let is_mapping = max_level >= 66;
+    let main_take = if is_mapping {
+        ordered_main.len()
+    } else {
+        realistic_campaign_main_passive_budget(max_level).min(ordered_main.len())
+    };
+    let asc_take = if is_mapping {
+        ordered_asc.len()
+    } else {
+        realistic_campaign_ascendancy_budget(max_level).min(ordered_asc.len())
+    };
+    let include_unresolved =
+        is_mapping || (main_take >= ordered_main.len() && asc_take >= ordered_asc.len());
+    let mut out = Vec::with_capacity(
+        main_take
+            + asc_take
+            + if include_unresolved {
+                unresolved.len()
+            } else {
+                0
+            },
+    );
+    out.extend_from_slice(&ordered_main[..main_take]);
+    out.extend_from_slice(&ordered_asc[..asc_take]);
+    if include_unresolved {
+        out.extend_from_slice(unresolved);
+    }
+    out
+}
+
+fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
+    let mut reader = Reader::from_str(xml_text);
+    reader.config_mut().trim_text(true);
+
+    let mut saw_root = false;
+    let mut class_name = String::new();
+    let mut ascend_name = String::new();
+    let mut build_level: u8 = 1;
+
+    // Tree specs
+    let mut active_spec_1based: usize = 1;
+    let mut parsed_specs: Vec<ParsedPob2Spec> = Vec::new();
+
+    // Skills & SkillSets (kept strictly separate per Ticket 02, skipping enabled="false" <Skill>)
+    let mut active_skill_set_attr: Option<String> = None;
+    let mut skill_sets: Vec<ParsedPob2SkillSet> = Vec::new();
+    let mut current_skill_set_idx: Option<usize> = None;
+    let mut direct_skill_links: Vec<SkillLink> = Vec::new();
+    let mut current_skill_gems: Vec<(String, bool)> = Vec::new();
+    let mut in_skill = false;
+    let mut current_skill_enabled = true;
+    let mut current_skill_label: Option<String> = None;
+
+    // Items & ItemSets (strictly zero DPS/EHP math)
+    let mut active_item_set_id: Option<String> = None;
+    let mut items_by_id: BTreeMap<String, ParsedPob2Item> = BTreeMap::new();
+    let mut in_item_id: Option<String> = None;
+    let mut current_item_text = String::new();
+    let mut current_item_set_id: Option<String> = None;
+    let mut item_sets: Vec<ParsedPob2ItemSet> = Vec::new();
+    let mut direct_slots: Vec<(String, String)> = Vec::new();
+
+    // Notes
+    let mut in_notes = false;
+    let mut notes = String::new();
+
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::DocType(_)) => return Err(ImportError::ForbiddenXmlEntity),
+            Ok(Event::Start(ref e)) => {
+                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                match tag.as_str() {
+                    "PathOfBuilding2" | "PathOfBuilding" => saw_root = true,
+                    "Build" => {
+                        extract_build_attrs(e, &mut class_name, &mut ascend_name, &mut build_level)
+                    }
+                    "Tree" => {
+                        if let Some(active) =
+                            extract_attr(e, "activeSpec").and_then(|v| v.parse::<usize>().ok())
+                            && active >= 1
+                        {
+                            active_spec_1based = active;
+                        }
+                    }
+                    "Spec" => {
+                        if let Some(spec) = extract_pob2_spec(e, parsed_specs.len() + 1) {
+                            parsed_specs.push(spec);
+                        }
+                    }
+                    "Skills" => {
+                        active_skill_set_attr = extract_attr(e, "activeSkillSet")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                    }
+                    "SkillSet" => {
+                        let id = extract_attr(e, "id")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| (skill_sets.len() + 1).to_string());
+                        let title = extract_attr(e, "title")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        let idx = skill_sets.len();
+                        skill_sets.push(ParsedPob2SkillSet {
+                            id,
+                            title,
+                            skill_links: Vec::new(),
+                        });
+                        current_skill_set_idx = Some(idx);
+                    }
+                    "Skill" => {
+                        in_skill = true;
+                        current_skill_enabled = extract_attr(e, "enabled")
+                            .map(|v| !v.trim().eq_ignore_ascii_case("false"))
+                            .unwrap_or(true);
+                        current_skill_label = extract_attr(e, "label")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        current_skill_gems.clear();
+                    }
+                    "Gem" if in_skill && current_skill_enabled => {
+                        if let Some((name, enabled)) = extract_gem_attrs(e) {
+                            current_skill_gems.push((name, enabled));
+                        }
+                    }
+                    "Items" => {
+                        active_item_set_id = extract_attr(e, "activeItemSet")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                    }
+                    "Item" => {
+                        in_item_id = extract_attr(e, "id")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        current_item_text.clear();
+                    }
+                    "ItemSet" => {
+                        let id = extract_attr(e, "id")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| (item_sets.len() + 1).to_string());
+                        let title = extract_attr(e, "title")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        current_item_set_id = Some(id.clone());
+                        item_sets.push(ParsedPob2ItemSet {
+                            id,
+                            title,
+                            slots: Vec::new(),
+                        });
+                    }
+                    "Slot" => {
+                        record_pob2_slot(
+                            e,
+                            current_item_set_id.as_deref(),
+                            &mut item_sets,
+                            &mut direct_slots,
+                        );
+                    }
+                    "Notes" => in_notes = true,
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(ref e)) => {
+                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                match tag.as_str() {
+                    "Build" => {
+                        extract_build_attrs(e, &mut class_name, &mut ascend_name, &mut build_level)
+                    }
+                    "Tree" => {
+                        if let Some(active) =
+                            extract_attr(e, "activeSpec").and_then(|v| v.parse::<usize>().ok())
+                            && active >= 1
+                        {
+                            active_spec_1based = active;
+                        }
+                    }
+                    "Spec" => {
+                        if let Some(spec) = extract_pob2_spec(e, parsed_specs.len() + 1) {
+                            parsed_specs.push(spec);
+                        }
+                    }
+                    "SkillSet" => {
+                        let id = extract_attr(e, "id")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| (skill_sets.len() + 1).to_string());
+                        let title = extract_attr(e, "title")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        skill_sets.push(ParsedPob2SkillSet {
+                            id,
+                            title,
+                            skill_links: Vec::new(),
+                        });
+                    }
+                    "Gem" if in_skill && current_skill_enabled => {
+                        if let Some((name, enabled)) = extract_gem_attrs(e) {
+                            current_skill_gems.push((name, enabled));
+                        }
+                    }
+                    "ItemSet" => {
+                        let id = extract_attr(e, "id")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| (item_sets.len() + 1).to_string());
+                        let title = extract_attr(e, "title")
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        item_sets.push(ParsedPob2ItemSet {
+                            id,
+                            title,
+                            slots: Vec::new(),
+                        });
+                    }
+                    "Slot" => {
+                        record_pob2_slot(
+                            e,
+                            current_item_set_id.as_deref(),
+                            &mut item_sets,
+                            &mut direct_slots,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Text(ref e)) => {
+                if in_notes {
+                    let text = e
+                        .unescape()
+                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
+                    if !notes.is_empty() {
+                        notes.push('\n');
+                    }
+                    notes.push_str(text.trim());
+                } else if in_item_id.is_some() {
+                    let text = e
+                        .unescape()
+                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
+                    if !current_item_text.is_empty() {
+                        current_item_text.push('\n');
+                    }
+                    current_item_text.push_str(&text);
+                }
+            }
+            Ok(Event::CData(ref e)) => {
+                if in_notes {
+                    let text = String::from_utf8_lossy(e.as_ref());
+                    if !notes.is_empty() {
+                        notes.push('\n');
+                    }
+                    notes.push_str(text.trim());
+                } else if in_item_id.is_some() {
+                    let text = String::from_utf8_lossy(e.as_ref());
+                    if !current_item_text.is_empty() {
+                        current_item_text.push('\n');
+                    }
+                    current_item_text.push_str(&text);
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                match tag.as_str() {
+                    "SkillSet" => {
+                        current_skill_set_idx = None;
+                    }
+                    "Skill" => {
+                        if current_skill_enabled {
+                            let enabled_gems: Vec<String> = current_skill_gems
+                                .iter()
+                                .filter(|(_, enabled)| *enabled)
+                                .map(|(name, _)| name.clone())
+                                .collect();
+                            if let Some((primary, supports)) = enabled_gems.split_first() {
+                                let set_title = current_skill_set_idx
+                                    .and_then(|idx| skill_sets.get(idx))
+                                    .and_then(|ss| ss.title.clone());
+                                let note = match (&set_title, &current_skill_label) {
+                                    (Some(set_t), Some(lbl)) => Some(format!("{set_t} · {lbl}")),
+                                    (Some(set_t), None) => Some(set_t.clone()),
+                                    (None, Some(lbl)) => Some(lbl.clone()),
+                                    (None, None) => None,
+                                };
+                                let link = SkillLink {
+                                    primary_gem: primary.clone(),
+                                    support_gems: supports.to_vec(),
+                                    note,
+                                    change_tag: set_title,
+                                };
+                                if let Some(idx) = current_skill_set_idx
+                                    && let Some(ss) = skill_sets.get_mut(idx)
+                                {
+                                    ss.skill_links.push(link);
+                                } else {
+                                    direct_skill_links.push(link);
+                                }
+                            }
+                        }
+                        in_skill = false;
+                        current_skill_enabled = true;
+                        current_skill_label = None;
+                        current_skill_gems.clear();
+                    }
+                    "Item" => {
+                        if let Some(id) = in_item_id.take()
+                            && let Some(parsed) = parse_pob2_item_text(&current_item_text)
+                        {
+                            items_by_id.insert(id, parsed);
+                        }
+                        current_item_text.clear();
+                    }
+                    "ItemSet" => {
+                        current_item_set_id = None;
+                    }
+                    "Notes" => {
+                        in_notes = false;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(ImportError::InvalidPob2Xml(e.to_string())),
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if !saw_root {
+        return Err(ImportError::InvalidPob2Xml(
+            "missing <PathOfBuilding2> or <PathOfBuilding> root element".into(),
+        ));
+    }
+
+    // Attach bare <Skill> entries outside any <SkillSet> as a fallback set.
+    if !direct_skill_links.is_empty() {
+        skill_sets.push(ParsedPob2SkillSet {
+            id: (skill_sets.len() + 1).to_string(),
+            title: None,
+            skill_links: direct_skill_links,
+        });
+    }
+
+    let primary_class = if !ascend_name.is_empty() && !ascend_name.eq_ignore_ascii_case("None") {
+        ascend_name.clone()
+    } else if !class_name.is_empty() {
+        class_name.clone()
+    } else {
+        "Ranger".to_string()
+    };
+
+    let resolved_ascendancy =
+        if !ascend_name.is_empty() && !ascend_name.eq_ignore_ascii_case("None") {
+            Some(
+                canonical_ascendancy_name(&ascend_name)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| ascend_name.clone()),
+            )
+        } else {
+            None
+        };
+
+    let mut accepted_class_names = class_family_for_name(&primary_class);
+    for extra in [&class_name, &ascend_name] {
+        let trimmed = extra.trim();
+        if !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("None")
+            && !accepted_class_names
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(trimmed))
+        {
+            accepted_class_names.push(trimmed.to_string());
+        }
+    }
+
+    // Identify non-empty <SkillSet>s in document order alongside their original index.
+    let non_empty_sets: Vec<(usize, &ParsedPob2SkillSet)> = skill_sets
+        .iter()
+        .enumerate()
+        .filter(|(_, ss)| !ss.skill_links.is_empty())
+        .collect();
+
+    // Resolve `activeSkillSet` (1-based index OR matching `id` attribute) into `non_empty_sets`.
+    let active_non_empty_pos: Option<usize> = active_skill_set_attr.as_deref().and_then(|raw| {
+        if let Some(pos) = non_empty_sets.iter().position(|(_, ss)| ss.id == raw) {
+            return Some(pos);
+        }
+        let one_based = raw.parse::<usize>().ok()?;
+        if one_based >= 1 {
+            let target_orig = one_based - 1;
+            non_empty_sets
+                .iter()
+                .position(|(orig_idx, _)| *orig_idx == target_orig)
+        } else {
+            None
+        }
+    });
+
+    let active_spec_idx = if parsed_specs.is_empty() {
+        0
+    } else {
+        active_spec_1based
+            .saturating_sub(1)
+            .min(parsed_specs.len() - 1)
+    };
+    let active_nodes = parsed_specs
+        .get(active_spec_idx)
+        .map(|s| s.nodes.clone())
+        .unwrap_or_default();
+
+    let title_skill = active_non_empty_pos
+        .and_then(|pos| non_empty_sets.get(pos))
+        .or_else(|| non_empty_sets.first())
+        .and_then(|(_, ss)| {
+            crate::model::primary_skill_of_links(&ss.skill_links)
+                .map(str::to_string)
+                .or_else(|| ss.skill_links.first().map(|l| l.primary_gem.clone()))
+        });
+    let title = if let Some(first_skill) = title_skill {
+        format!("{first_skill} {primary_class} (PoB2)")
+    } else {
+        format!("{primary_class} (PoB2)")
+    };
+    let slug = sanitize_slug(&title);
+
+    // =========================================================================
+    // Multi-<SkillSet> Act-bounded alignment path (`non_empty_sets.len() >= 2`)
+    // =========================================================================
+    if non_empty_sets.len() >= 2 {
+        let n_sets = non_empty_sets.len();
+
+        struct StageSeed<'a> {
+            doc_idx: usize,
+            is_active: bool,
+            ss: &'a ParsedPob2SkillSet,
+            act_id: u8,
+            explicit_min: Option<u8>,
+            explicit_max: Option<u8>,
+            min_level: u8,
+            max_level: u8,
+        }
+
+        let default_active_pos = active_non_empty_pos.unwrap_or(0);
+        let mut seeds: Vec<StageSeed<'_>> = Vec::with_capacity(n_sets);
+        for (pos, (_, ss)) in non_empty_sets.iter().enumerate() {
+            let parsed_span = ss.title.as_deref().and_then(parse_title_act_span);
+            let (act_id, explicit_min, explicit_max) = if let Some(parsed) = parsed_span {
+                match parsed.explicit {
+                    Some((lo, hi)) => (parsed.act_id, Some(lo), hi),
+                    None => (parsed.act_id, None, None),
+                }
+            } else {
+                // Fallback: even ordered partition across Act 1..6 + Mapping checkpoints.
+                let act_idx = monotonic_ratio_index(pos, n_sets, POB2_ACT_WINDOWS.len());
+                (POB2_ACT_WINDOWS[act_idx].0, None, None)
+            };
+            let (_, act_lo, act_hi, _) = act_window_by_id(act_id);
+            seeds.push(StageSeed {
+                doc_idx: pos,
+                is_active: pos == default_active_pos,
+                ss,
+                act_id,
+                explicit_min,
+                explicit_max,
+                min_level: act_lo,
+                max_level: act_hi,
+            });
+        }
+
+        // Resolve same-Act groups deterministically (`B3` + `6. Auditor` guardrail `I2`):
+        // - If any set in the Act has an explicit `min_level`: assign implicit sets clamped
+        //   levels in `[act_lo, act_hi]`, sort ascending by `(min_level, doc_idx)`, clamp
+        //   bounds within `[act_lo, act_hi]` ensuring `max_level >= min_level`, and NEVER
+        //   drop any stage (including the stage containing `activeSkillSet`).
+        // - If no set in the Act has explicit levels: partition `[act_lo, act_hi]` evenly in
+        //   document order via `partition_act_window_evenly`.
+        let mut act_groups: BTreeMap<u8, Vec<usize>> = BTreeMap::new();
+        for (idx, seed) in seeds.iter().enumerate() {
+            act_groups.entry(seed.act_id).or_default().push(idx);
+        }
+
+        let mut final_order: Vec<usize> = Vec::with_capacity(n_sets);
+        // Preserve document order across distinct Act groups while ordering within each Act group.
+        let mut seen_acts: Vec<u8> = Vec::new();
+        for seed in &seeds {
+            if !seen_acts.contains(&seed.act_id) {
+                seen_acts.push(seed.act_id);
+            }
+        }
+
+        for act_id in seen_acts {
+            let group = &act_groups[&act_id];
+            let (_, act_lo, act_hi, _) = act_window_by_id(act_id);
+            let effective_hi = if act_id == 7 {
+                build_level.max(act_hi)
+            } else {
+                act_hi
+            };
+
+            if group.len() == 1 {
+                let s = &mut seeds[group[0]];
+                let lo = s.explicit_min.unwrap_or(act_lo).clamp(act_lo, effective_hi);
+                let hi = s
+                    .explicit_max
+                    .unwrap_or(effective_hi)
+                    .clamp(lo, effective_hi);
+                s.min_level = lo;
+                s.max_level = hi;
+                final_order.push(group[0]);
+                continue;
+            }
+
+            let has_any_explicit = group.iter().any(|&i| seeds[i].explicit_min.is_some());
+            if !has_any_explicit {
+                let parts = partition_act_window_evenly(act_lo, effective_hi, group.len());
+                for (&seed_idx, &(lo, hi)) in group.iter().zip(parts.iter()) {
+                    seeds[seed_idx].min_level = lo;
+                    seeds[seed_idx].max_level = hi.max(lo);
+                    final_order.push(seed_idx);
+                }
+            } else {
+                // Guardrail I2: mixed explicit/implicit or duplicate `min_level` in one Act.
+                let even_hints = partition_act_window_evenly(act_lo, effective_hi, group.len());
+                let mut entries: Vec<(usize, u8, Option<u8>, usize)> = group
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &seed_idx)| {
+                        let s = &seeds[seed_idx];
+                        let clamped_min = s
+                            .explicit_min
+                            .unwrap_or(even_hints[k].0)
+                            .clamp(act_lo, effective_hi);
+                        let clamped_exp_max =
+                            s.explicit_max.map(|mx| mx.clamp(clamped_min, effective_hi));
+                        (seed_idx, clamped_min, clamped_exp_max, s.doc_idx)
+                    })
+                    .collect();
+                entries.sort_by_key(|&(_, min_l, _, doc_i)| (min_l, doc_i));
+
+                for i in 0..entries.len() {
+                    let (seed_idx, min_l, exp_max, _) = entries[i];
+                    let max_l = if i + 1 < entries.len() {
+                        let next_min = entries[i + 1].1;
+                        let candidate = next_min.saturating_sub(1);
+                        // Clamp within `[min_l, effective_hi]` so `max_level >= min_level`
+                        // ALWAYS holds (even on duplicate `min_level`) and never drops a stage!
+                        candidate.clamp(min_l, effective_hi)
+                    } else {
+                        exp_max.unwrap_or(effective_hi).clamp(min_l, effective_hi)
+                    };
+                    seeds[seed_idx].min_level = min_l;
+                    seeds[seed_idx].max_level = max_l;
+                    final_order.push(seed_idx);
+                }
+            }
+        }
+
+        let (ordered_main, ordered_asc, unresolved) = order_nodes_for_single_spec_slicing(
+            &active_nodes,
+            &accepted_class_names,
+            resolved_ascendancy.as_deref(),
+        );
+
+        let mut brackets = Vec::with_capacity(final_order.len());
+        let mut tree_steps = Vec::with_capacity(final_order.len());
+        let mut default_active_stage_idx = 0usize;
+
+        for (stage_idx, &seed_idx) in final_order.iter().enumerate() {
+            let seed = &seeds[seed_idx];
+            if seed.is_active {
+                default_active_stage_idx = stage_idx;
+            }
+            let (_, _, _, act_name) = act_window_by_id(seed.act_id);
+            let stage_title = seed.ss.title.as_deref();
+            let stage_span = (seed.min_level, seed.max_level);
+
+            let stage_nodes = if let Some(spec_idx) = match_pob2_spec_for_stage(
+                &parsed_specs,
+                stage_title,
+                stage_span,
+                stage_idx,
+                final_order.len(),
+            ) {
+                parsed_specs[spec_idx].nodes.clone()
+            } else {
+                slice_ordered_nodes_for_level(
+                    &ordered_main,
+                    &ordered_asc,
+                    &unresolved,
+                    seed.max_level,
+                )
+            };
+
+            let matched_slots: &[(String, String)] = if !item_sets.is_empty() {
+                match_pob2_item_set_for_stage(
+                    &item_sets,
+                    &items_by_id,
+                    active_item_set_id.as_deref(),
+                    stage_title,
+                    stage_span,
+                    stage_idx,
+                    final_order.len(),
+                )
+                .map(|s| s.slots.as_slice())
+                .unwrap_or(&[])
+            } else {
+                direct_slots.as_slice()
+            };
+            let extracted_gear = extract_pob2_gear_for_slots(matched_slots, &items_by_id);
+
+            let act_hint = match stage_title {
+                Some(t) if !t.is_empty() => {
+                    if t.to_ascii_lowercase()
+                        .contains(&act_name.to_ascii_lowercase())
+                    {
+                        t.to_string()
+                    } else {
+                        format!("{act_name} · {t}")
+                    }
+                }
+                _ => format!("Imported PoB2 · {act_name}"),
+            };
+
+            let passive_priority = if stage_nodes.is_empty() {
+                Vec::new()
+            } else {
+                vec![PassiveMilestone {
+                    id: format!("pob2_stage_{}", stage_idx + 1),
+                    label: format!("{act_hint} ({} nodes)", stage_nodes.len()),
+                    passive_ids: stage_nodes.clone(),
+                    allocated: false,
+                }]
+            };
+
+            tree_steps.push(PassiveTreeStep {
+                id: format!("pob2_step_{}", stage_idx + 1),
+                label: format!("Lv {}-{} ({act_hint})", seed.min_level, seed.max_level),
+                min_level: Some(seed.min_level),
+                max_level: Some(seed.max_level),
+                nodes: stage_nodes.clone(),
+                weapon_set_nodes: BTreeMap::new(),
+                note: seed.is_active.then(|| "Active SkillSet".to_string()),
+            });
+
+            brackets.push(LevelBracket {
+                id: format!("pob2_{slug}_b{}", stage_idx + 1),
+                min_level: seed.min_level,
+                max_level: seed.max_level,
+                act_hint,
+                skill_links: seed.ss.skill_links.clone(),
+                spirit_gems: Vec::new(),
+                passive_priority,
+                vendor_regex: String::new(),
+                weapon_bases: extracted_gear.weapon_bases,
+                gear_stats: extracted_gear.gear_stats,
+                notes: notes.clone(),
+                gear_priorities: extracted_gear.gear_priorities,
+                spirit_gem_entries: Vec::new(),
+                passive_node_ids: stage_nodes,
+                pob2_reference_gear: extracted_gear.reference_gear,
+            });
+        }
+
+        return Ok(BuildPack {
+            id: format!("pob2_{slug}"),
+            name: title,
+            author: "PoB2 Import".to_string(),
+            source: BuildSource::Pob2ShareCode,
+            accepted_class_names,
+            character_name: None,
+            brackets,
+            raw_ggg_doc: None,
+            source_url: None,
+            ascendancy: resolved_ascendancy,
+            tree_steps,
+            user_renamed: false,
+            user_modified: false,
+            recommended_quest_choices: BTreeMap::new(),
+            recommended_attribute_hints: BTreeMap::new(),
+            default_active_stage_idx: Some(default_active_stage_idx),
+        });
+    }
+
+    // =========================================================================
+    // Single-non-empty-<SkillSet> (or empty) path (`I4`: even when activeSkillSet
+    // is absent, out-of-range, or points to an empty <SkillSet>, use the sole
+    // non-empty <SkillSet>!)
+    // =========================================================================
+    let skill_links: Vec<SkillLink> = non_empty_sets
+        .first()
+        .map(|(_, ss)| ss.skill_links.clone())
+        .unwrap_or_default();
+
+    let tree_steps: Vec<PassiveTreeStep> = parsed_specs
+        .iter()
+        .enumerate()
+        .map(|(idx, spec)| PassiveTreeStep {
+            id: format!("pob2_spec_{}", idx + 1),
+            label: spec.title.clone(),
+            min_level: None,
+            max_level: None,
+            nodes: spec.nodes.clone(),
+            weapon_set_nodes: BTreeMap::new(),
+            note: (idx == active_spec_idx && parsed_specs.len() > 1)
+                .then(|| "Active Spec".to_string()),
+        })
+        .collect();
+
+    let passive_priority = if active_nodes.is_empty() {
+        Vec::new()
+    } else {
+        vec![PassiveMilestone {
+            id: "pob2_tree_nodes".to_string(),
+            label: format!("PoB2 Tree ({} nodes)", active_nodes.len()),
+            passive_ids: active_nodes.clone(),
+            allocated: false,
+        }]
+    };
+
+    // Guardrail I1 fallback: use activeItemSet if valid & non-empty, else first non-empty ItemSet.
+    let chosen_slots: &[(String, String)] = if !item_sets.is_empty() {
+        match_pob2_item_set_for_stage(
+            &item_sets,
+            &items_by_id,
+            active_item_set_id.as_deref(),
+            None,
+            (1, build_level.max(65)),
+            0,
+            1,
+        )
+        .map(|s| s.slots.as_slice())
+        .unwrap_or(&[])
+    } else {
+        direct_slots.as_slice()
+    };
+    let extracted_gear = extract_pob2_gear_for_slots(chosen_slots, &items_by_id);
+
+    let (brackets, tree_steps) = if parsed_specs.len() <= 1 && active_nodes.len() > 18 {
+        slice_single_tree_pob2_brackets(
+            &slug,
+            &active_nodes,
+            build_level,
+            &accepted_class_names,
+            resolved_ascendancy.as_deref(),
+            &skill_links,
+            &extracted_gear.weapon_bases,
+            &extracted_gear.gear_stats,
+            &notes,
+            &extracted_gear.gear_priorities,
+            &extracted_gear.reference_gear,
+        )
+    } else {
+        let bracket = LevelBracket {
+            id: format!("pob2_{slug}_b1"),
+            min_level: 1,
+            max_level: build_level.max(65),
+            act_hint: format!("Imported PoB2 (Lv {build_level})"),
+            skill_links,
+            spirit_gems: Vec::new(),
+            passive_priority,
+            vendor_regex: String::new(),
+            weapon_bases: extracted_gear.weapon_bases,
+            gear_stats: extracted_gear.gear_stats,
+            notes,
+            gear_priorities: extracted_gear.gear_priorities,
+            spirit_gem_entries: Vec::new(),
+            passive_node_ids: active_nodes,
+            pob2_reference_gear: extracted_gear.reference_gear,
+        };
+        (vec![bracket], tree_steps)
+    };
+
+    Ok(BuildPack {
+        id: format!("pob2_{slug}"),
+        name: title,
+        author: "PoB2 Import".to_string(),
+        source: BuildSource::Pob2ShareCode,
+        accepted_class_names,
+        character_name: None,
+        brackets,
+        raw_ggg_doc: None,
+        source_url: None,
+        ascendancy: resolved_ascendancy,
+        tree_steps,
+        user_renamed: false,
+        user_modified: false,
+        recommended_quest_choices: BTreeMap::new(),
+        recommended_attribute_hints: BTreeMap::new(),
+        default_active_stage_idx: None,
+    })
+}
+
+/// Deterministic Act 1–6 + Mapping checkpoints for single-tree PoB2 level-budget
+/// slicing (`v0.3.1`, aligned with the locked gapless PoE 2 `1.0` Act table).
+/// Main-tree caps come strictly from [`realistic_campaign_main_passive_budget`]:
+/// `18, 39, 56, 68, 79, 88`, and `Mapping (Lv 66-100)` carries the remaining points
+/// (`123` max for standard 100-level trees).
+const POB2_SINGLE_TREE_CHECKPOINTS: &[(u8, u8, &str, Option<usize>)] = &[
+    (1, 15, "Imported PoB2 · Act 1", Some(0)),
+    (16, 32, "Imported PoB2 · Act 2", Some(2)),
+    (33, 45, "Imported PoB2 · Act 3", Some(4)),
+    (46, 53, "Imported PoB2 · Act 4", Some(6)),
+    (54, 60, "Imported PoB2 · Act 5", Some(6)),
+    (61, 65, "Imported PoB2 · Act 6", Some(6)),
+    (66, 100, "Imported PoB2 · Mapping", None),
+];
+
+#[allow(clippy::too_many_arguments)]
+fn slice_single_tree_pob2_brackets(
+    slug: &str,
+    active_nodes: &[u32],
+    build_level: u8,
+    accepted_class_names: &[String],
+    ascendancy: Option<&str>,
+    skill_links: &[SkillLink],
+    weapon_bases: &[String],
+    gear_stats: &[String],
+    notes: &str,
+    gear_priorities: &[GearSlotPriority],
+    reference_gear: &BTreeMap<EquippedSlot, EquippedItem>,
+) -> (Vec<LevelBracket>, Vec<PassiveTreeStep>) {
+    let (ordered_main, ordered_asc, trailing_unresolved) =
+        order_nodes_for_single_spec_slicing(active_nodes, accepted_class_names, ascendancy);
 
     let mut brackets: Vec<LevelBracket> = Vec::with_capacity(POB2_SINGLE_TREE_CHECKPOINTS.len());
     let mut tree_steps: Vec<PassiveTreeStep> =
         Vec::with_capacity(POB2_SINGLE_TREE_CHECKPOINTS.len());
 
     // F2 + F4: Always emit every individual Act 1..6 + Mapping (Lv 66-100) checkpoint.
-    // Once available passive nodes run out on early/mid-campaign trees, subsequent Act
-    // brackets cleanly repeat the full available node set rather than merging or dropping Acts.
     for &(min_lvl, max_lvl, act_hint, asc_override) in POB2_SINGLE_TREE_CHECKPOINTS {
         let is_mapping = asc_override.is_none();
         let main_take = if is_mapping {
@@ -2993,6 +4015,7 @@ fn slice_single_tree_pob2_brackets(
             gear_priorities: gear_priorities.to_vec(),
             spirit_gem_entries: Vec::new(),
             passive_node_ids: slice_nodes.clone(),
+            pob2_reference_gear: reference_gear.clone(),
         });
 
         tree_steps.push(PassiveTreeStep {
@@ -3109,7 +4132,7 @@ fn extract_pob2_spec(
 fn record_pob2_slot(
     e: &quick_xml::events::BytesStart<'_>,
     current_item_set_id: Option<&str>,
-    item_sets: &mut [(String, Vec<(String, String)>)],
+    item_sets: &mut [ParsedPob2ItemSet],
     direct_slots: &mut Vec<(String, String)>,
 ) {
     let Some(name) = extract_attr(e, "name")
@@ -3126,15 +4149,110 @@ fn record_pob2_slot(
     };
 
     if let Some(set_id) = current_item_set_id
-        && let Some((_, slots)) = item_sets.iter_mut().rev().find(|(id, _)| id == set_id)
+        && let Some(set) = item_sets.iter_mut().rev().find(|s| s.id == set_id)
     {
-        slots.push((name, item_id));
+        set.slots.push((name, item_id));
     } else {
         direct_slots.push((name, item_id));
     }
 }
 
-/// Pure factual PoB2 `<Item>` text summary extractor (strictly zero DPS/EHP math).
+fn parse_pob_first_u32(s: &str) -> Option<u32> {
+    let mut digits = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if !digits.is_empty() {
+            break;
+        }
+    }
+    digits.parse::<u32>().ok()
+}
+
+fn parse_pob_first_f64(s: &str) -> Option<f64> {
+    let mut buf = String::new();
+    let mut saw_dot = false;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            buf.push(ch);
+        } else if ch == '.' && !buf.is_empty() && !saw_dot {
+            saw_dot = true;
+            buf.push('.');
+        } else if !buf.is_empty() {
+            break;
+        }
+    }
+    buf.trim_end_matches('.').parse::<f64>().ok()
+}
+
+fn parse_pob_damage_avg(val: &str) -> Option<f64> {
+    let mut sum = 0.0;
+    let mut found = false;
+    for part in val.split(',') {
+        let tok = part.split_whitespace().next().unwrap_or("");
+        if let Some((a, b)) = tok.split_once('-').or_else(|| tok.split_once('\u{2013}'))
+            && let (Some(lo), Some(hi)) = (parse_pob_first_f64(a), parse_pob_first_f64(b))
+        {
+            sum += (lo + hi) * 0.5;
+            found = true;
+        }
+    }
+    found.then_some(sum)
+}
+
+/// Resolves unrolled `(A-B)` ranges in a PoB2 item modifier line using `{range:t}`
+/// interpolation (`round(A + t * (B - A))`, default `t = 0.5` midpoint) BEFORE
+/// stripping leading `{...}` tags (`01-Spec.md` `B1`/`N6`).
+pub fn resolve_pob2_mod_line(line: &str) -> String {
+    let mut s = line.trim();
+    let mut range_t: f64 = 0.5;
+
+    // Parse leading `{...}` tags, capturing `{range:t}` before stripping them.
+    while let Some(rest) = s.strip_prefix('{') {
+        let Some(end) = rest.find('}') else {
+            break;
+        };
+        let tag = rest[..end].trim();
+        if let Some(after) = tag
+            .strip_prefix("range:")
+            .or_else(|| tag.strip_prefix("Range:"))
+            && let Ok(t) = after.trim().parse::<f64>()
+        {
+            range_t = t.clamp(0.0, 1.0);
+        }
+        s = rest[end + 1..].trim();
+    }
+
+    // Resolve any `(A-B)` numeric range tokens using `round(A + t * (B - A))`.
+    static RANGE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = RANGE_RE.get_or_init(|| {
+        Regex::new(r"\((\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\)").expect("valid range regex")
+    });
+    let resolved = re.replace_all(s, |caps: &regex::Captures<'_>| {
+        let a_str = &caps[1];
+        let b_str = &caps[2];
+        let (Ok(a), Ok(b)) = (a_str.parse::<f64>(), b_str.parse::<f64>()) else {
+            return caps[0].to_string();
+        };
+        let interp = a + range_t * (b - a);
+        if !a_str.contains('.') && !b_str.contains('.') {
+            format!("{}", interp.round() as i64)
+        } else {
+            let formatted = format!("{interp:.2}");
+            formatted
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string()
+        }
+    });
+    resolved.trim().to_string()
+}
+
+/// Pure factual PoB2 `<Item>` text parser (`v0.5.0`, strictly zero DPS/EHP math):
+/// - Removes the v0.4.0 4-mod cap (uncapped modifier retention).
+/// - Reads `"Implicits: N"` and routes the following `N` modifier lines into
+///   `implicit_mods` (and remaining lines into `mods`).
+/// - Resolves unrolled `(A-B)` ranges via `{range:t}` before stripping `{...}` tags.
 fn parse_pob2_item_text(raw: &str) -> Option<ParsedPob2Item> {
     let lines: Vec<&str> = raw
         .lines()
@@ -3145,18 +4263,88 @@ fn parse_pob2_item_text(raw: &str) -> Option<ParsedPob2Item> {
         return None;
     }
 
-    let mut is_unique = false;
+    let mut rarity = ItemRarity::Rare;
     let mut header_lines: Vec<String> = Vec::new();
+    let mut implicit_mods: Vec<String> = Vec::new();
     let mut mod_lines: Vec<String> = Vec::new();
     let mut past_header = false;
+    let mut remaining_implicits: usize = 0;
+
+    let mut requires_level: Option<u8> = None;
+    let mut item_level: Option<u8> = None;
+    let mut defenses = ItemDefenseStats::default();
+    let mut phys_avg: Option<f64> = None;
+    let mut elem_avg: Option<f64> = None;
+    let mut aps: Option<f64> = None;
 
     for line in lines {
         if let Some(rest) = line.strip_prefix("Rarity:") {
-            is_unique = rest.trim().eq_ignore_ascii_case("UNIQUE");
+            rarity = match rest.trim().to_ascii_lowercase().as_str() {
+                "normal" => ItemRarity::Normal,
+                "magic" => ItemRarity::Magic,
+                "rare" => ItemRarity::Rare,
+                "unique" | "relic" => ItemRarity::Unique,
+                _ => ItemRarity::Rare,
+            };
             continue;
         }
         if line.starts_with("--------") {
             past_header = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Implicits:") {
+            past_header = true;
+            remaining_implicits = parse_pob_first_u32(rest).unwrap_or(0) as usize;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Item Level:") {
+            past_header = true;
+            item_level = parse_pob_first_u32(rest).map(|v| v.min(100) as u8);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("LevelReq:") {
+            past_header = true;
+            requires_level = parse_pob_first_u32(rest).map(|v| v.min(100) as u8);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Armour:") {
+            past_header = true;
+            defenses.armour = parse_pob_first_u32(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Evasion:") {
+            past_header = true;
+            defenses.evasion = parse_pob_first_u32(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Energy Shield:") {
+            past_header = true;
+            defenses.energy_shield = parse_pob_first_u32(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Block Chance:") {
+            past_header = true;
+            defenses.block_chance = parse_pob_first_u32(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Spirit:") {
+            past_header = true;
+            defenses.spirit = parse_pob_first_u32(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Physical Damage:") {
+            past_header = true;
+            phys_avg = parse_pob_damage_avg(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Elemental Damage:") {
+            past_header = true;
+            elem_avg = parse_pob_damage_avg(rest);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Attacks per Second:") {
+            past_header = true;
+            aps = parse_pob_first_f64(rest);
             continue;
         }
         if is_pob_item_metadata_line(line) {
@@ -3166,34 +4354,88 @@ fn parse_pob2_item_text(raw: &str) -> Option<ParsedPob2Item> {
         if !past_header && header_lines.len() < 2 {
             header_lines.push(line.to_string());
         } else {
-            let cleaned = strip_pob_mod_prefixes(line);
-            if !cleaned.is_empty() && mod_lines.len() < 4 {
-                mod_lines.push(cleaned);
+            let cleaned = resolve_pob2_mod_line(line);
+            if !cleaned.is_empty() {
+                if remaining_implicits > 0 {
+                    implicit_mods.push(cleaned);
+                    remaining_implicits -= 1;
+                } else {
+                    mod_lines.push(cleaned);
+                }
             }
         }
     }
 
-    let (unique_name, base_type) = if is_unique {
-        match header_lines.len() {
-            0 => (None, None),
-            1 => (Some(header_lines[0].clone()), None),
-            _ => (Some(header_lines[0].clone()), Some(header_lines[1].clone())),
-        }
-    } else {
-        match header_lines.len() {
-            0 => (None, None),
-            1 => (None, Some(header_lines[0].clone())),
-            _ => (None, Some(header_lines[1].clone())),
-        }
+    let (item_name, unique_name, base_type) = match rarity {
+        ItemRarity::Unique => match header_lines.len() {
+            0 => (None, None, None),
+            1 => (
+                Some(header_lines[0].clone()),
+                Some(header_lines[0].clone()),
+                None,
+            ),
+            _ => (
+                Some(header_lines[0].clone()),
+                Some(header_lines[0].clone()),
+                Some(header_lines[1].clone()),
+            ),
+        },
+        ItemRarity::Rare => match header_lines.len() {
+            0 => (None, None, None),
+            1 => (
+                Some(header_lines[0].clone()),
+                None,
+                Some(header_lines[0].clone()),
+            ),
+            _ => (
+                Some(header_lines[0].clone()),
+                None,
+                Some(header_lines[1].clone()),
+            ),
+        },
+        ItemRarity::Normal | ItemRarity::Magic => match header_lines.len() {
+            0 => (None, None, None),
+            1 => (
+                Some(header_lines[0].clone()),
+                None,
+                Some(header_lines[0].clone()),
+            ),
+            _ => (
+                Some(header_lines[0].clone()),
+                None,
+                Some(header_lines[1].clone()),
+            ),
+        },
     };
 
-    if unique_name.is_none() && base_type.is_none() && mod_lines.is_empty() {
+    if unique_name.is_none()
+        && base_type.is_none()
+        && implicit_mods.is_empty()
+        && mod_lines.is_empty()
+    {
         return None;
     }
 
+    let (physical_dps, total_dps) = if let Some(speed) = aps.filter(|&v| v > 0.0) {
+        let p_dps = phys_avg.map(|avg| (avg * speed).round().max(0.0) as u32);
+        let sum = phys_avg.unwrap_or(0.0) + elem_avg.unwrap_or(0.0);
+        let t_dps = (sum > 0.0).then(|| (sum * speed).round().max(0.0) as u32);
+        (p_dps, t_dps)
+    } else {
+        (None, None)
+    };
+
     Some(ParsedPob2Item {
+        rarity,
+        item_name,
         base_type,
         unique_name,
+        requires_level,
+        item_level,
+        physical_dps,
+        total_dps,
+        defenses,
+        implicit_mods,
         mods: mod_lines,
     })
 }
@@ -3226,25 +4468,19 @@ fn is_pob_item_metadata_line(line: &str) -> bool {
         "Variant:",
         "Selected Variant:",
         "League:",
+        "Charm Slots:",
+        "ArmourBasePercentile:",
+        "EvasionBasePercentile:",
+        "EnergyShieldBasePercentile:",
+        "Item Class:",
+        "Rune:",
     ];
     PREFIXES.iter().any(|p| line.starts_with(p))
 }
 
-fn strip_pob_mod_prefixes(line: &str) -> String {
-    let mut s = line.trim();
-    while let Some(rest) = s.strip_prefix('{') {
-        if let Some(end) = rest.find('}') {
-            s = rest[end + 1..].trim();
-        } else {
-            break;
-        }
-    }
-    s.to_string()
-}
-
 /// Canonical PoE 2 `1.0` ascendancy internal-ID map derived from pinned `tree.json`
 /// `classes[].ascendancies[].internalId` (`27` entries) plus legacy `Ranger2` alias (`V2-F8`).
-fn canonical_ascendancy_name(raw: &str) -> Option<&'static str> {
+pub(crate) fn canonical_ascendancy_name(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         // Ranger (tree.json: Ranger1=Deadeye, Ranger3=Pathfinder; legacy alias Ranger2=Pathfinder)
         "ranger1" => Some("Deadeye"),

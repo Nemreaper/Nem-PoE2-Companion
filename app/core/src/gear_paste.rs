@@ -325,12 +325,30 @@ pub struct EquippedItem {
     pub total_dps: Option<u32>,
     #[serde(default)]
     pub defenses: ItemDefenseStats,
+    /// Implicit modifier lines preserved separately from explicit `mods` (`v0.5.0`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implicit_mods: Vec<String>,
     #[serde(default)]
     pub mods: Vec<String>,
     #[serde(default)]
     pub is_unidentified: bool,
     #[serde(default)]
     pub pasted_at_ms: u64,
+}
+
+impl EquippedItem {
+    /// Iterates over every modifier line on this item (`implicit_mods` followed by explicit `mods`).
+    pub fn all_mods(&self) -> impl Iterator<Item = &str> {
+        self.implicit_mods
+            .iter()
+            .chain(self.mods.iter())
+            .map(String::as_str)
+    }
+
+    /// Total number of parsed modifier lines (`implicit_mods.len() + mods.len()`).
+    pub fn total_mod_count(&self) -> usize {
+        self.implicit_mods.len() + self.mods.len()
+    }
 }
 
 /// Intermediate parsed item before slot routing into [`EquippedSlot`].
@@ -348,6 +366,7 @@ pub struct ParsedClipboardItem {
     pub physical_dps: Option<u32>,
     pub total_dps: Option<u32>,
     pub defenses: ItemDefenseStats,
+    pub implicit_mods: Vec<String>,
     pub mods: Vec<String>,
     pub is_unidentified: bool,
 }
@@ -380,6 +399,7 @@ impl ParsedClipboardItem {
             physical_dps: self.physical_dps,
             total_dps: self.total_dps,
             defenses: self.defenses,
+            implicit_mods: self.implicit_mods,
             mods: self.mods,
             is_unidentified: self.is_unidentified,
             pasted_at_ms,
@@ -960,8 +980,8 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
     let mut chaos_avg: Option<f64> = None;
     let mut aps: Option<f64> = None;
 
-    // Track candidate modifier sections (index -> cleaned mod lines).
-    let mut candidate_mod_sections: Vec<Vec<String>> = Vec::new();
+    // Track candidate modifier sections (index -> (is_implicit, cleaned mod line)).
+    let mut candidate_mod_sections: Vec<Vec<(bool, String)>> = Vec::new();
 
     for section in sections.iter().skip(1) {
         let is_req_sec = is_requirements_section(section);
@@ -1011,9 +1031,11 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
             if is_metadata_line(line) {
                 continue;
             }
+            // Detect `(implicit)` BEFORE stripping modifier-source tags (`v0.5.0`).
+            let is_implicit = line.to_ascii_lowercase().contains("(implicit)");
             let cleaned = clean_mod_line(line);
             if !cleaned.is_empty() {
-                cleaned_lines.push(cleaned);
+                cleaned_lines.push((is_implicit, cleaned));
             }
         }
         if !cleaned_lines.is_empty() {
@@ -1024,12 +1046,20 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
     // Filter trailing unique flavor-text section when lines have no digits and no stat keywords.
     if rarity == ItemRarity::Unique
         && let Some(last_sec) = candidate_mod_sections.last()
-        && last_sec.iter().all(|line| !looks_like_stat_line(line))
+        && last_sec.iter().all(|(_, line)| !looks_like_stat_line(line))
     {
         candidate_mod_sections.pop();
     }
 
-    let mods: Vec<String> = candidate_mod_sections.into_iter().flatten().collect();
+    let mut implicit_mods = Vec::new();
+    let mut mods = Vec::new();
+    for (is_implicit, line) in candidate_mod_sections.into_iter().flatten() {
+        if is_implicit {
+            implicit_mods.push(line);
+        } else {
+            mods.push(line);
+        }
+    }
 
     let (physical_dps, total_dps) = if let Some(speed) = aps.filter(|&v| v > 0.0) {
         let p_dps = phys_avg.map(|avg| (avg * speed).round().max(0.0) as u32);
@@ -1053,6 +1083,7 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
         physical_dps,
         total_dps,
         defenses,
+        implicit_mods,
         mods,
         is_unidentified,
     });
@@ -1283,7 +1314,7 @@ pub struct EquippedGearTotals {
 /// Parses a signed leading integer (`+25`, `25`, `-10`), an optional `%` sign,
 /// and returns `(value, has_percent, trimmed_remainder)` using strictly
 /// UTF-8-safe character iteration (zero raw byte-offset slicing).
-fn parse_leading_signed_stat(line: &str) -> Option<(i32, bool, &str)> {
+pub(crate) fn parse_leading_signed_stat(line: &str) -> Option<(i32, bool, &str)> {
     let trimmed = line.trim();
     let mut chars = trimmed.chars();
     let first = chars.next()?;
@@ -1378,7 +1409,7 @@ pub fn aggregate_equipped_totals_for_weapon_set(
 
         let count_spirit_mods = item.defenses.spirit.is_none();
 
-        for raw_mod in &item.mods {
+        for raw_mod in item.all_mods() {
             let lower = raw_mod.trim().to_ascii_lowercase();
             if lower.starts_with("minions ")
                 || lower.starts_with("allies ")
@@ -1546,7 +1577,7 @@ fn mod_matches_ranked_stat(ranked_stat: &str, item: &EquippedItem, mod_norms: &[
     let target_stat_id = resolve_trade2_stat_id(ranked_stat);
     let target_collapsed = collapse_added_damage(target_bare);
 
-    for (raw_mod, mod_norm) in item.mods.iter().zip(mod_norms.iter()) {
+    for (raw_mod, mod_norm) in item.all_mods().zip(mod_norms.iter()) {
         let mod_bare = strip_leading_plus(mod_norm);
 
         // 1. Direct normalized match.
@@ -1634,8 +1665,7 @@ pub fn evaluate_equipped_gear_for_weapon_set(
             gear_slot.and_then(|gs| bracket.gear_priorities.iter().find(|gp| gp.slot == gs));
 
         let mod_norms: Vec<String> = item
-            .mods
-            .iter()
+            .all_mods()
             .map(|m| normalize_stat_phrase(m).0)
             .collect();
 
@@ -1673,7 +1703,7 @@ pub fn evaluate_equipped_gear_for_weapon_set(
                     SlotUpgradeGrade::UpgradePriority,
                     "Unidentified".to_string(),
                 )
-            } else if item.rarity == ItemRarity::Unique || item.mods.len() >= 2 {
+            } else if item.rarity == ItemRarity::Unique || item.total_mod_count() >= 2 {
                 (SlotUpgradeGrade::Strong, "Active utility charm".to_string())
             } else {
                 (SlotUpgradeGrade::Ok, "Equipped charm".to_string())
@@ -1691,7 +1721,7 @@ pub fn evaluate_equipped_gear_for_weapon_set(
                     SlotUpgradeGrade::UpgradePriority,
                     format!("Lv gap {level_gap} · upgrade flask tier"),
                 )
-            } else if item.rarity == ItemRarity::Unique || item.mods.len() >= 2 {
+            } else if item.rarity == ItemRarity::Unique || item.total_mod_count() >= 2 {
                 (SlotUpgradeGrade::Strong, "On-tier rolled flask".to_string())
             } else {
                 (SlotUpgradeGrade::Ok, "On-tier flask".to_string())

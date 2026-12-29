@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -532,4 +532,369 @@ pub fn resolve_display_act(status: &PlayerStatus, bracket: &LevelBracket) -> (u8
     } else {
         (infer_act_from_bracket(bracket), ActSource::BracketFallback)
     }
+}
+
+/// Active PoE 2 campaign Act (`1..=6`) or endgame Mapping elemental resistance
+/// penalty stage (`0%` in Act 1 down to `-50%` in Act 6 and `-60%` in Mapping).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ResistancePenaltyStage {
+    Act(u8),
+    Mapping,
+}
+
+impl Default for ResistancePenaltyStage {
+    fn default() -> Self {
+        Self::Act(1)
+    }
+}
+
+impl ResistancePenaltyStage {
+    pub const ALL: [ResistancePenaltyStage; 7] = [
+        ResistancePenaltyStage::Act(1),
+        ResistancePenaltyStage::Act(2),
+        ResistancePenaltyStage::Act(3),
+        ResistancePenaltyStage::Act(4),
+        ResistancePenaltyStage::Act(5),
+        ResistancePenaltyStage::Act(6),
+        ResistancePenaltyStage::Mapping,
+    ];
+
+    /// Normalized stage clamping `Act(n)` into `1..=6`.
+    pub fn normalized(self) -> Self {
+        match self {
+            ResistancePenaltyStage::Act(a) => ResistancePenaltyStage::Act(a.clamp(1, 6)),
+            ResistancePenaltyStage::Mapping => ResistancePenaltyStage::Mapping,
+        }
+    }
+
+    /// Elemental resistance penalty applied to Fire, Cold, and Lightning
+    /// resistances (`0`, `-10`, `-20`, `-30`, `-40`, `-50`, `-60`).
+    /// Chaos resistance carries `0%` campaign/mapping penalty in PoE 2 `1.0`.
+    pub fn penalty_percent(self) -> i32 {
+        match self.normalized() {
+            ResistancePenaltyStage::Act(act) => -((i32::from(act) - 1) * 10),
+            ResistancePenaltyStage::Mapping => -60,
+        }
+    }
+
+    /// Concise display label (`"Act 1"`..`"Act 6"`, `"Maps"`).
+    pub fn short_label(self) -> &'static str {
+        match self.normalized() {
+            ResistancePenaltyStage::Act(1) => "Act 1",
+            ResistancePenaltyStage::Act(2) => "Act 2",
+            ResistancePenaltyStage::Act(3) => "Act 3",
+            ResistancePenaltyStage::Act(4) => "Act 4",
+            ResistancePenaltyStage::Act(5) => "Act 5",
+            ResistancePenaltyStage::Act(6) => "Act 6",
+            _ => "Maps",
+        }
+    }
+
+    /// Maps a character level (`1..=100`) to its default campaign Act or Mapping stage.
+    pub fn from_level(level: u8) -> Self {
+        match level {
+            0..=15 => ResistancePenaltyStage::Act(1),
+            16..=32 => ResistancePenaltyStage::Act(2),
+            33..=45 => ResistancePenaltyStage::Act(3),
+            46..=53 => ResistancePenaltyStage::Act(4),
+            54..=60 => ResistancePenaltyStage::Act(5),
+            61..=65 => ResistancePenaltyStage::Act(6),
+            _ => ResistancePenaltyStage::Mapping,
+        }
+    }
+
+    /// Maps a guide bracket to its default stage (`min_level >= 66` -> `Mapping`,
+    /// otherwise `Act(infer_act_from_bracket(bracket))`).
+    pub fn from_bracket(bracket: &LevelBracket) -> Self {
+        if bracket.min_level >= 66 {
+            ResistancePenaltyStage::Mapping
+        } else {
+            ResistancePenaltyStage::Act(infer_act_from_bracket(bracket))
+        }
+    }
+}
+
+/// Signed attribute and resistance contribution from chosen Campaign Quest Choices.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QuestStatDelta {
+    pub strength: i32,
+    pub dexterity: i32,
+    pub intelligence: i32,
+    pub fire_res: i32,
+    pub cold_res: i32,
+    pub lightning_res: i32,
+    pub chaos_res: i32,
+}
+
+/// One selectable option inside a mutually exclusive Campaign Quest Choice (`02-Domain-Model.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CampaignQuestOptionDef {
+    pub id: &'static str,
+    pub short_label: &'static str,
+    pub label: &'static str,
+    pub strength: i32,
+    pub dexterity: i32,
+    pub intelligence: i32,
+    pub fire_res: i32,
+    pub cold_res: i32,
+    pub lightning_res: i32,
+}
+
+/// Static definition of one of the 6 verified PoE 2 `1.0` Campaign Quest Choices
+/// (`Path of Building Community (PoE2) Data/QuestRewards.lua:110-230`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CampaignQuestChoiceDef {
+    pub id: &'static str,
+    pub act: u8,
+    pub quest_name: &'static str,
+    pub parent_bonus_id: &'static str,
+    pub options: &'static [CampaignQuestOptionDef],
+}
+
+const VENOM_CRYPTS_OPTIONS: &[CampaignQuestOptionDef] = &[
+    CampaignQuestOptionDef {
+        id: "stun_threshold",
+        short_label: "25% Stun Threshold",
+        label: "25% increased Stun Threshold",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "ailment_threshold",
+        short_label: "30% Ailment Threshold",
+        label: "30% increased Elemental Ailment Threshold",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "mana_regen",
+        short_label: "25% Mana Regen",
+        label: "25% increased Mana Regeneration Rate",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+];
+
+const TRIBAL_MEDICINE_OPTIONS: &[CampaignQuestOptionDef] = &[
+    CampaignQuestOptionDef {
+        id: "global_defences",
+        short_label: "30% Global Defences",
+        label: "30% increased Global Armour, Evasion and Energy Shield",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "ele_deflection_es",
+        short_label: "Ele Armour / Deflect / ES",
+        label: "+15% of Armour also applies to Elemental Damage, Deflection Rating equal to 12% of Evasion Rating, 12% faster start of Energy Shield Recharge",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+];
+
+const TAWHOA_TEST_OPTIONS: &[CampaignQuestOptionDef] = &[
+    CampaignQuestOptionDef {
+        id: "dex_5",
+        short_label: "+5 Dex",
+        label: "+5 to Dexterity",
+        strength: 0,
+        dexterity: 5,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "lightning_res_5",
+        short_label: "+5% Light Res",
+        label: "+5% to Lightning Resistance",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 5,
+    },
+];
+
+const TASALIO_TEST_OPTIONS: &[CampaignQuestOptionDef] = &[
+    CampaignQuestOptionDef {
+        id: "int_5",
+        short_label: "+5 Int",
+        label: "+5 to Intelligence",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 5,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "cold_res_5",
+        short_label: "+5% Cold Res",
+        label: "+5% to Cold Resistance",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 5,
+        lightning_res: 0,
+    },
+];
+
+const NGAMAHU_TEST_OPTIONS: &[CampaignQuestOptionDef] = &[
+    CampaignQuestOptionDef {
+        id: "str_5",
+        short_label: "+5 Str",
+        label: "+5 to Strength",
+        strength: 5,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "fire_res_5",
+        short_label: "+5% Fire Res",
+        label: "+5% to Fire Resistance",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 5,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+];
+
+const GODDESS_OF_JUSTICE_OPTIONS: &[CampaignQuestOptionDef] = &[
+    CampaignQuestOptionDef {
+        id: "life_flask_30",
+        short_label: "30% Life Flask",
+        label: "30% increased Life Recovery from Flasks",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+    CampaignQuestOptionDef {
+        id: "mana_flask_30",
+        short_label: "30% Mana Flask",
+        label: "30% increased Mana Recovery from Flasks",
+        strength: 0,
+        dexterity: 0,
+        intelligence: 0,
+        fire_res: 0,
+        cold_res: 0,
+        lightning_res: 0,
+    },
+];
+
+/// Exact 6-row verified PoE 2 `1.0` Campaign Quest Choices catalog (`02-Domain-Model.md`).
+///
+/// `BONUS_CATALOG` remains strictly 16 rows (`N/16`); `venom_crypts` binds to `b10`
+/// and the 5 Act 4 choices attach under `b12`.
+pub const CAMPAIGN_QUEST_CHOICES: [CampaignQuestChoiceDef; 6] = [
+    CampaignQuestChoiceDef {
+        id: "venom_crypts",
+        act: 3,
+        quest_name: "Venom Crypts (Venom Draught)",
+        parent_bonus_id: "b10",
+        options: VENOM_CRYPTS_OPTIONS,
+    },
+    CampaignQuestChoiceDef {
+        id: "tribal_medicine",
+        act: 4,
+        quest_name: "Eye of Hinekora (Tribal Medicine)",
+        parent_bonus_id: "b12",
+        options: TRIBAL_MEDICINE_OPTIONS,
+    },
+    CampaignQuestChoiceDef {
+        id: "tawhoa_test",
+        act: 4,
+        quest_name: "Halls of the Dead (Tawhoa's Test)",
+        parent_bonus_id: "b12",
+        options: TAWHOA_TEST_OPTIONS,
+    },
+    CampaignQuestChoiceDef {
+        id: "tasalio_test",
+        act: 4,
+        quest_name: "Halls of the Dead (Tasalio's Test)",
+        parent_bonus_id: "b12",
+        options: TASALIO_TEST_OPTIONS,
+    },
+    CampaignQuestChoiceDef {
+        id: "ngamahu_test",
+        act: 4,
+        quest_name: "Halls of the Dead (Ngamahu's Test)",
+        parent_bonus_id: "b12",
+        options: NGAMAHU_TEST_OPTIONS,
+    },
+    CampaignQuestChoiceDef {
+        id: "goddess_of_justice",
+        act: 4,
+        quest_name: "Abandoned Prison (Goddess of Justice)",
+        parent_bonus_id: "b12",
+        options: GODDESS_OF_JUSTICE_OPTIONS,
+    },
+];
+
+/// Looks up one of the 6 verified Campaign Quest Choices by stable Choice ID.
+pub fn quest_choice_by_id(choice_id: &str) -> Option<&'static CampaignQuestChoiceDef> {
+    CAMPAIGN_QUEST_CHOICES
+        .iter()
+        .find(|c| c.id.eq_ignore_ascii_case(choice_id.trim()))
+}
+
+/// Looks up a valid option inside `choice_id` matching either option `id`,
+/// `short_label`, or full `label` (case-insensitive).
+pub fn quest_choice_option(
+    choice_id: &str,
+    option_id_or_label: &str,
+) -> Option<&'static CampaignQuestOptionDef> {
+    let def = quest_choice_by_id(choice_id)?;
+    let needle = option_id_or_label.trim();
+    def.options.iter().find(|opt| {
+        opt.id.eq_ignore_ascii_case(needle)
+            || opt.short_label.eq_ignore_ascii_case(needle)
+            || opt.label.eq_ignore_ascii_case(needle)
+    })
+}
+
+/// Sums attribute and resistance bonuses granted by a build's chosen Campaign Quest Choices.
+pub fn quest_choices_totals(chosen: &BTreeMap<String, String>) -> QuestStatDelta {
+    let mut sum = QuestStatDelta::default();
+    for (choice_id, option_val) in chosen {
+        if let Some(opt) = quest_choice_option(choice_id, option_val) {
+            sum.strength += opt.strength;
+            sum.dexterity += opt.dexterity;
+            sum.intelligence += opt.intelligence;
+            sum.fire_res += opt.fire_res;
+            sum.cold_res += opt.cold_res;
+            sum.lightning_res += opt.lightning_res;
+        }
+    }
+    sum
 }
