@@ -1491,6 +1491,33 @@ pub fn build_trade2_slot_search(
     build_trade2_slot_search_with_options(priority, bracket, status, settings, None, None)
 }
 
+/// Returns whether a Trade2 search for `slot` should include the build's
+/// ranked priority stats (`gp.ranked_stats`).
+///
+/// For Weapon Set II (`Weapon2` / `Offhand2`), Set I build-specific weapon stats
+/// are omitted whenever the equipped Set II item belongs to a different Trade2
+/// category (e.g. a Bow build swapping to a Wand/Staff) so the user is not
+/// locked into incompatible weapon-type mods.
+pub fn trade2_slot_uses_priority_stats(
+    slot: EquippedSlot,
+    priority: &GearSlotPriority,
+    equipped_item: Option<&EquippedItem>,
+) -> bool {
+    match slot {
+        EquippedSlot::Weapon2 | EquippedSlot::Offhand2 => {
+            let category_option = resolve_trade2_category_for_equipped_slot(
+                slot,
+                priority.recommended_base.as_deref(),
+                equipped_item,
+            );
+            let set1_cat =
+                resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
+            equipped_item.is_none() || category_option == set1_cat
+        }
+        _ => true,
+    }
+}
+
 /// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
 /// [`EquippedSlot`]s with optional Resistance Auto-Flex and Str/Dex/Int caps (`R10`).
 pub fn build_trade2_equipped_slot_search_with_options(
@@ -1510,17 +1537,8 @@ pub fn build_trade2_equipped_slot_search_with_options(
         resolve_trade2_category_for_equipped_slot(slot, recommended_base, equipped_item);
     let req_level_max = resolve_req_level_max_opt(bracket, status, settings);
 
-    // For Weapon Set II, omit Set I build-specific weapon stats if the equipped
-    // Set II weapon is a different category (e.g. Bow build swapping to Wand/Staff)
-    // so the user isn't locked into incompatible weapon-type mods.
-    let use_priority_stats = match (slot, priority) {
-        (EquippedSlot::Weapon2 | EquippedSlot::Offhand2, Some(gp)) => {
-            let set1_cat = resolve_trade2_category(gp.slot, gp.recommended_base.as_deref());
-            equipped_item.is_none() || category_option == set1_cat
-        }
-        (_, Some(_)) => true,
-        _ => false,
-    };
+    let use_priority_stats =
+        priority.is_some_and(|gp| trade2_slot_uses_priority_stats(slot, gp, equipped_item));
     let ranked_stats: &[String] = if use_priority_stats {
         priority.map(|gp| gp.ranked_stats.as_slice()).unwrap_or(&[])
     } else {

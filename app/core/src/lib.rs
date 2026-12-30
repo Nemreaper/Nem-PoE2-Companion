@@ -124,6 +124,7 @@ pub use trade_search::{
     humanize_stat_priority_label, is_generic_elemental_resistance_priority, normalize_stat_phrase,
     resolve_trade2_category, resolve_trade2_category_for_equipped_slot,
     resolve_trade2_category_from_item_class, resolve_trade2_stat_id, rfc3986_percent_encode,
+    trade2_slot_uses_priority_stats,
 };
 pub use tree_diff::{
     EdgeVisualState, HIT_INDEX_CELL_SIZE, NodeVisualState, StepNodeSummary, TreeHitIndex,

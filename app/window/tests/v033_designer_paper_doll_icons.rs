@@ -752,7 +752,7 @@ fn f6_element_specific_priority_checkmarks_and_f8_long_item_name_zero_overflow_a
         );
         assert!(
             frame.text_rects.iter().any(|(t, _)| {
-                t.starts_with("Apocalypse Doom") && t.ends_with('…') && t.chars().count() <= 34
+                t.starts_with("Apocalypse ") && t.ends_with('…') && t.chars().count() <= 34
             }),
             "F8: expected ellipsis-truncated item name (<=34 chars) at {size:?}"
         );

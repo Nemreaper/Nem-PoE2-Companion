@@ -1063,3 +1063,273 @@ fn progression_stages_full_row_manual_selection_live_badge_no_snapback_and_resum
 
     app.release_background_workers();
 }
+
+#[test]
+fn f10_cyclic_4_step_pob2_reload_undo_preserves_pasted_amulet_and_never_skips_intermediate_state() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (_ctx, mut app) = build_isolated_app(&temp);
+    app.select_build_and_sync("ice_shot_deadeye".to_string());
+    app.gear_clear_undo_stack.clear();
+
+    // Configure two distinct PoB2 reference gear sets A (stage 0) and B (stage 1).
+    let make_ref = |slot: EquippedSlot, class: &str, name: &str, base: &str| EquippedItem {
+        slot,
+        item_class: class.into(),
+        rarity: ItemRarity::Rare,
+        item_name: name.into(),
+        base_type: base.into(),
+        requires_level: Some(30),
+        item_level: Some(32),
+        physical_dps: Some(120),
+        total_dps: Some(180),
+        defenses: Default::default(),
+        implicit_mods: vec![],
+        mods: vec!["+60 to maximum Life".into()],
+        is_unidentified: false,
+        pasted_at_ms: 1,
+    };
+    let bow_a = make_ref(EquippedSlot::Weapon, "Bows", "PoB2 Bow A", "Dualstring Bow");
+    let helm_a = make_ref(
+        EquippedSlot::Helmet,
+        "Helmets",
+        "PoB2 Helm A",
+        "Leather Hood",
+    );
+    let bow_b = make_ref(EquippedSlot::Weapon, "Bows", "PoB2 Bow B", "Guardian Bow");
+    let helm_b = make_ref(
+        EquippedSlot::Helmet,
+        "Helmets",
+        "PoB2 Helm B",
+        "Shadow Hood",
+    );
+
+    {
+        let pack = app.session.active_build_mut().unwrap();
+        pack.brackets[0].pob2_reference_gear.clear();
+        pack.brackets[0]
+            .pob2_reference_gear
+            .insert(EquippedSlot::Weapon, bow_a.clone());
+        pack.brackets[0]
+            .pob2_reference_gear
+            .insert(EquippedSlot::Helmet, helm_a.clone());
+        pack.brackets[1].pob2_reference_gear.clear();
+        pack.brackets[1]
+            .pob2_reference_gear
+            .insert(EquippedSlot::Weapon, bow_b.clone());
+        pack.brackets[1]
+            .pob2_reference_gear
+            .insert(EquippedSlot::Helmet, helm_b.clone());
+    }
+
+    // Exact cyclic 4-step sequence: empty -> Load A -> Load B -> Load A -> paste Amulet.
+    assert!(app.session.active_equipped_gear().is_none());
+
+    app.select_bracket_and_sync_step(0);
+    assert_eq!(app.apply_load_pob2_reference_gear(false), 2);
+    let state_a = app.session.active_equipped_gear().unwrap().clone();
+    assert_eq!(state_a[&EquippedSlot::Weapon].item_name, "PoB2 Bow A");
+
+    app.select_bracket_and_sync_step(1);
+    assert_eq!(app.apply_load_pob2_reference_gear(false), 2);
+    let state_b = app.session.active_equipped_gear().unwrap().clone();
+    assert_eq!(state_b[&EquippedSlot::Weapon].item_name, "PoB2 Bow B");
+
+    app.select_bracket_and_sync_step(0);
+    assert_eq!(app.apply_load_pob2_reference_gear(false), 2);
+    assert_eq!(
+        app.session.active_equipped_gear().unwrap()[&EquippedSlot::Weapon].item_name,
+        "PoB2 Bow A"
+    );
+
+    let fresh_amulet_raw = "Item Class: Amulets\nRarity: Rare\nCyclic Amulet\nAmber Amulet\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n+24 to Strength (implicit)\n--------\n+62 to maximum Life\n+20% to all Elemental Resistances\n";
+    let paste_out =
+        app.paste_equipped_gear_from_text(fresh_amulet_raw.to_string(), Some(EquippedSlot::Amulet));
+    assert_eq!(paste_out.equipped_slots.len(), 1);
+    let pasted_amulet = app.session.active_equipped_gear().unwrap()[&EquippedSlot::Amulet].clone();
+
+    // Undo #1 -> restores B + Amulet.
+    assert!(app.undo_last_gear_clear() > 0);
+    let mut expected_b = state_b;
+    expected_b.insert(EquippedSlot::Amulet, pasted_amulet.clone());
+    assert_eq!(
+        app.session.active_equipped_gear().unwrap(),
+        &expected_b,
+        "F10: Undo #1 must restore B + Amulet"
+    );
+
+    // Undo #2 -> restores A + Amulet (MUST NOT skip intermediate A!).
+    assert!(app.undo_last_gear_clear() > 0);
+    let mut expected_a = state_a;
+    expected_a.insert(EquippedSlot::Amulet, pasted_amulet.clone());
+    assert_eq!(
+        app.session.active_equipped_gear().unwrap(),
+        &expected_a,
+        "F10: Undo #2 must restore intermediate A + Amulet instead of skipping A"
+    );
+
+    // Undo #3 -> restores initial empty + Amulet.
+    assert!(app.undo_last_gear_clear() > 0);
+    let mut expected_empty = BTreeMap::new();
+    expected_empty.insert(EquippedSlot::Amulet, pasted_amulet);
+    assert_eq!(
+        app.session.active_equipped_gear().unwrap(),
+        &expected_empty,
+        "F10: Undo #3 must restore empty pre-load state while preserving Amulet"
+    );
+    assert!(!app.has_gear_clear_undo_for_active_build());
+
+    app.release_background_workers();
+}
+
+#[test]
+fn f11_non_paste_direct_flush_paths_surface_bak_warning_toast_and_startup_notice() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (_ctx, mut app) = build_isolated_app(&temp);
+    app.select_build_and_sync("ice_shot_deadeye".to_string());
+
+    // Ensure state.json exists, then block state.json.bak by replacing it with a directory.
+    app.flush_state_atomic().expect("initial flush");
+    let bak_path = app.paths.data_dir.join(STATE_BACKUP_FILENAME);
+    let _ = fs::remove_file(&bak_path);
+    fs::create_dir_all(&bak_path).unwrap();
+
+    // 1. Direct flush_state_atomic() with modified session must succeed AND surface a .bak error toast!
+    app.toast = None;
+    app.session.trade2_settings.league = "Standard".to_string();
+    app.flush_state_atomic()
+        .expect("flush_state_atomic succeeds even when .bak fails");
+    let flush_toast = app
+        .toast
+        .as_ref()
+        .expect("F11: flush_state_atomic must set warning toast when .bak is unwritable");
+    assert!(
+        flush_toast.is_error && flush_toast.text.contains(STATE_BACKUP_FILENAME),
+        "F11: flush_state_atomic toast must mention {STATE_BACKUP_FILENAME} as error, got: {:?}",
+        flush_toast.text
+    );
+
+    // 2. apply_paths_from_settings() with a new Client.txt path must surface .bak warning toast
+    //    instead of masking it with "Saved local paths.".
+    let log_file = temp.path().join("Client.txt");
+    fs::write(
+        &log_file,
+        "2026/12/29 10:00:00 100 aabbccdd [INFO Client 1] [SCENE] Set Source [Clearfell]\n",
+    )
+    .unwrap();
+    app.toast = None;
+    app.settings_client_log_input = log_file.display().to_string();
+    app.apply_paths_from_settings();
+    let paths_toast = app
+        .toast
+        .as_ref()
+        .expect("F11: apply_paths_from_settings must set warning toast when .bak is unwritable");
+    assert!(
+        paths_toast.is_error && paths_toast.text.contains(STATE_BACKUP_FILENAME),
+        "F11: apply_paths_from_settings must not mask .bak warning, got: {:?} (is_error={})",
+        paths_toast.text,
+        paths_toast.is_error
+    );
+    app.release_background_workers();
+
+    // 3. Startup seed persistence with unwritable .bak surfaces warning in startup_notice.
+    let temp_start = tempfile::tempdir().expect("tempdir_start");
+    let data_dir = temp_start.path().join("data");
+    let poe2_dir = temp_start.path().join("poe2");
+    let start_log = temp_start.path().join("Client.txt");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&poe2_dir).unwrap();
+    fs::write(
+        &start_log,
+        "2026/12/29 10:00:00 100 aabbccdd [INFO Client 1] [SCENE] Set Source [Clearfell]\n",
+    )
+    .unwrap();
+    let seed_session = CompanionSession::new();
+    save_session_atomic(&data_dir, &seed_session).unwrap();
+    let start_bak = data_dir.join(STATE_BACKUP_FILENAME);
+    let _ = fs::remove_file(&start_bak);
+    fs::create_dir_all(&start_bak).unwrap();
+
+    let ctx2 = egui::Context::default();
+    let paths2 = AppPaths::with_roots(data_dir, Some(start_log), poe2_dir);
+    let mut start_app =
+        CompanionApp::new_with_config(&ctx2, None, paths2, Duration::from_millis(20), false);
+    let notice = start_app
+        .startup_notice
+        .as_deref()
+        .expect("F11: startup seed save with unwritable .bak must surface startup_notice");
+    assert!(
+        notice.contains(STATE_BACKUP_FILENAME),
+        "F11: startup_notice must mention {STATE_BACKUP_FILENAME}, got: {notice}"
+    );
+    start_app.release_background_workers();
+}
+
+#[test]
+fn f12_deleting_active_build_closes_clear_gear_modal_and_prunes_only_deleted_build_undo() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (_ctx, mut app) = build_isolated_app(&temp);
+
+    // Equip and create an undo snapshot on a secondary build so we verify it is NOT pruned.
+    app.select_build_and_sync("eclipse_blade_assassin".to_string());
+    let _ = app.paste_equipped_gear_from_text(
+        FIXTURE_15_SLOTS[0].1.to_string(),
+        Some(EquippedSlot::Weapon),
+    );
+    assert!(app.clear_equipped_slot_with_undo(EquippedSlot::Weapon));
+    assert!(app.has_gear_clear_undo_for_active_build());
+
+    // Switch to ice_shot_deadeye, equip gear, create an undo snapshot, and open Clear Gear modal.
+    app.select_build_and_sync("ice_shot_deadeye".to_string());
+    let _ = app.paste_equipped_gear_from_text(
+        FIXTURE_15_SLOTS[0].1.to_string(),
+        Some(EquippedSlot::Weapon),
+    );
+    let _ = app.paste_equipped_gear_from_text(
+        FIXTURE_15_SLOTS[2].1.to_string(),
+        Some(EquippedSlot::Helmet),
+    );
+    assert!(app.clear_equipped_slot_with_undo(EquippedSlot::Helmet));
+    assert!(app.request_clear_all_equipped_gear());
+    assert!(app.confirm_clear_all_gear_open);
+    assert!(
+        app.gear_clear_undo_stack
+            .iter()
+            .any(|u| u.build_id == "ice_shot_deadeye")
+    );
+
+    // Delete active build -> modal closes and deadeye undo snapshots are pruned cleanly.
+    app.confirm_delete_build("ice_shot_deadeye".to_string());
+    assert!(
+        !app.confirm_clear_all_gear_open,
+        "F12: deleting the active build must close confirm_clear_all_gear_open"
+    );
+    assert!(
+        !app.gear_clear_undo_stack
+            .iter()
+            .any(|u| u.build_id == "ice_shot_deadeye"),
+        "F12: deleting the active build must prune undo snapshots for the deleted build"
+    );
+    assert!(
+        app.gear_clear_undo_stack
+            .iter()
+            .any(|u| u.build_id == "eclipse_blade_assassin"),
+        "F12: deleting one build must keep undo snapshots belonging to other builds intact"
+    );
+
+    app.release_background_workers();
+}

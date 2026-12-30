@@ -905,5 +905,283 @@ fn f6_trade2_use_checkboxes_strictly_agree_with_5_stat_query_cap() {
     assert!(eff_unmapped.contains(&5));
     assert_eq!(plan_unmapped.mapped_stats.len(), eff_unmapped.len());
 
+    // F6 residual: attempting to check an unmapped stat must be rejected so checked count and
+    // Trade2 URL mapped_stats stay 100% aligned.
+    app.toggle_trade2_stat_included(slot, 0, 6); // uncheck #1 so room opens (< 5)
+    app.toggle_trade2_stat_included(slot, 1, 6); // try checking unmapped #2
+    assert!(
+        !app.is_trade2_stat_included(slot, 1),
+        "F6 residual: unmapped stat must not become checked"
+    );
+    assert_eq!(
+        app.effective_trade2_stat_indices(slot, &gp_with_unmapped)
+            .len(),
+        app.build_trade2_plan_for_equipped_slot(slot)
+            .mapped_stats
+            .len()
+    );
+
+    // F6 residual: category-mismatched Weapon Set II item (Wand equipped on a Bow build)
+    // omits Set I Bow stats in trade_search.rs, so USE checkboxes and Stats: X/Y checked
+    // must align at 0/6 (and block toggling) until a matching Bow is equipped.
+    app.select_bracket_and_sync_step(4);
+    let wand_raw = "Item Class: Wands\nRarity: Rare\nOmen Spire\nWithered Wand\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n+2 to Level of all Chaos Spell Skills\n";
+    let _ = app.paste_equipped_gear_from_text(wand_raw.to_string(), Some(EquippedSlot::Weapon2));
+    let w2 = EquippedSlot::Weapon2;
+    assert!(
+        app.effective_trade2_stat_indices(w2, &gp_all).is_empty(),
+        "F6 residual: category-mismatched Weapon2 must have 0 checked USE stats"
+    );
+    assert_eq!(
+        app.build_trade2_plan_for_equipped_slot(w2)
+            .mapped_stats
+            .len(),
+        0,
+        "F6 residual: category-mismatched Weapon2 Trade2 plan must have 0 mapped_stats"
+    );
+    app.toggle_trade2_stat_included(w2, 0, 6);
+    assert!(
+        app.effective_trade2_stat_indices(w2, &gp_all).is_empty(),
+        "F6 residual: toggling USE on category-mismatched Weapon2 must stay empty"
+    );
+
+    // Equipping a matching Bow in Weapon2 restores full 5/5 alignment.
+    let bow_raw = "Item Class: Bows\nRarity: Rare\nWind Splitter\nDualstring Bow\n--------\nPhysical Damage: 50-90\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n80% increased Physical Damage\n";
+    let _ = app.paste_equipped_gear_from_text(bow_raw.to_string(), Some(EquippedSlot::Weapon2));
+    assert_eq!(
+        app.effective_trade2_stat_indices(w2, &gp_all).len(),
+        MAX_TRADE2_STATS_PER_QUERY
+    );
+    assert_eq!(
+        app.build_trade2_plan_for_equipped_slot(w2)
+            .mapped_stats
+            .len(),
+        MAX_TRADE2_STATS_PER_QUERY
+    );
+
+    app.release_background_workers();
+}
+
+/// N1 Paper Doll long rare item name truncation guard: verifies unclipped text galley width
+/// for long rare item names fits strictly inside every Paper Doll tile rect at BOTH `960x600`
+/// and `1280x820` with zero horizontal edge clipping.
+#[test]
+fn n1_paper_doll_long_rare_item_names_fit_strictly_inside_tiles_at_960x600_and_1280x820() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app) = build_isolated_app(&temp);
+    app.select_build_and_sync("ice_shot_deadeye".to_string());
+    app.active_tab = AppTab::GearAndTrade;
+    app.selected_paper_doll_slot = EquippedSlot::Weapon;
+
+    let long_items: &[(EquippedSlot, &str)] = &[
+        (
+            EquippedSlot::Weapon,
+            "Item Class: Bows\nRarity: Rare\nCataclysmic Wraithbreaker Sovereign\nDualstring Bow\n--------\nPhysical Damage: 48-92\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n84% increased Physical Damage\n",
+        ),
+        (
+            EquippedSlot::Offhand,
+            "Item Class: Quivers\nRarity: Rare\nStormrender Broadhead Featherfall\nBroadhead Quiver\n--------\nRequires: Level 30\n--------\nItem Level: 34\n--------\n+42 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Helmet,
+            "Item Class: Helmets\nRarity: Rare\nMiracle Whispering Crownshade\nLeather Hood\n--------\nRequires: Level 31\n--------\nItem Level: 34\n--------\n+68 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::BodyArmour,
+            "Item Class: Body Armours\nRarity: Rare\nObsidian Warlord Mantleplate\nStudded Vest\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n+88 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Amulet,
+            "Item Class: Amulets\nRarity: Rare\nDoomhammer Medallion of Eternity\nJade Amulet\n--------\nRequires: Level 29\n--------\nItem Level: 34\n--------\n+54 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Ring1,
+            "Item Class: Rings\nRarity: Rare\nBloodstone Sovereign Bandloop\nSapphire Ring\n--------\nRequires: Level 28\n--------\nItem Level: 34\n--------\n+52 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Ring2,
+            "Item Class: Rings\nRarity: Rare\nViperfang Endless Signetcoil\nRuby Ring\n--------\nRequires: Level 28\n--------\nItem Level: 34\n--------\n+48 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Gloves,
+            "Item Class: Gloves\nRarity: Rare\nFrostbite Gauntlets of Mastery\nSuede Bracers\n--------\nRequires: Level 30\n--------\nItem Level: 33\n--------\n+49 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Belt,
+            "Item Class: Belts\nRarity: Rare\nThunderweave Heavy Waistguard\nRawhide Belt\n--------\nRequires: Level 30\n--------\nItem Level: 34\n--------\n+66 to maximum Life\n",
+        ),
+        (
+            EquippedSlot::Boots,
+            "Item Class: Boots\nRarity: Rare\nTempestrunner Windwalker Greaves\nRawhide Boots\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n25% increased Movement Speed\n",
+        ),
+    ];
+
+    for &(slot, raw) in long_items {
+        let out = app.paste_equipped_gear_from_text(raw.to_string(), Some(slot));
+        assert_eq!(out.equipped_slots.len(), 1, "equip {slot:?}");
+    }
+
+    fn collect_unclipped_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            egui::Shape::Vec(children) => {
+                for c in children {
+                    collect_unclipped_texts(c, out);
+                }
+            }
+            egui::Shape::Text(t) => {
+                let s = t.galley.text();
+                if !s.is_empty() {
+                    let unclipped = Rect::from_min_size(t.pos, t.galley.size());
+                    out.push((s.to_string(), unclipped));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for size in [Vec2::new(960.0, 600.0), Vec2::new(1280.0, 820.0)] {
+        let _ = render_pass(&ctx, &mut app, size);
+        let (_max_r, rects, _) = render_pass(&ctx, &mut app, size);
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ui| {
+                nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+            },
+        );
+        let mut unclipped_texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_unclipped_texts(&clipped.shape, &mut unclipped_texts);
+        }
+        output.textures_delta.clear();
+
+        let stage_rect = rects
+            .iter()
+            .filter(|(r, fill)| {
+                *fill == PAPER_DOLL_STAGE_BG && r.width() >= 300.0 && r.height() >= 240.0
+            })
+            .max_by(|a, b| (a.0.width() * a.0.height()).total_cmp(&(b.0.width() * b.0.height())))
+            .map(|(r, _)| *r)
+            .expect("Paper Doll stage rect");
+        let layout = compute_paper_doll_layout(stage_rect, app.active_weapon_set());
+
+        let mut checked_tiles = 0usize;
+        for &(slot, _) in long_items {
+            let slot_rect = layout.rect_of(slot).expect("slot rect");
+            // Footer item name sits in the bottom half of the Paper Doll tile.
+            let footer_texts: Vec<&(String, Rect)> = unclipped_texts
+                .iter()
+                .filter(|(_, tr)| {
+                    tr.center().y > slot_rect.center().y
+                        && tr.center().y <= slot_rect.bottom()
+                        && tr.center().x >= slot_rect.left()
+                        && tr.center().x <= slot_rect.right()
+                })
+                .collect();
+            assert!(
+                !footer_texts.is_empty(),
+                "N1: expected rendered footer name inside {slot:?} tile {slot_rect:?} at {size:?}"
+            );
+            for (text, tr) in footer_texts {
+                assert!(
+                    tr.left() >= slot_rect.left() - 0.5 && tr.right() <= slot_rect.right() + 0.5,
+                    "N1: item name {text:?} (unclipped {tr:?}) overflowed {slot:?} tile {slot_rect:?} at {size:?}"
+                );
+            }
+            checked_tiles += 1;
+        }
+        assert_eq!(checked_tiles, long_items.len());
+    }
+
+    app.release_background_workers();
+}
+
+/// F3 residual: verifies `eclipse_blade_assassin` stages 5–8 render passive tree callout pills
+/// with zero overlaps against active node circles and zero pill-on-pill overlaps at `1920x1080`.
+#[test]
+fn f3_residual_eclipse_blade_assassin_stages_5_to_8_have_zero_callout_overlaps() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app) = build_isolated_app(&temp);
+    app.select_build_and_sync("eclipse_blade_assassin".to_string());
+    app.active_tab = AppTab::PassiveTree;
+
+    let size = Vec2::new(1920.0, 1080.0);
+    let callout_fill = Color32::from_rgba_unmultiplied(0x16, 0x16, 0x16, 240);
+
+    fn collect_tree_shapes(
+        shape: &egui::Shape,
+        callout_fill: Color32,
+        pills: &mut Vec<Rect>,
+        circles: &mut Vec<(Pos2, f32)>,
+    ) {
+        match shape {
+            egui::Shape::Vec(children) => {
+                for child in children {
+                    collect_tree_shapes(child, callout_fill, pills, circles);
+                }
+            }
+            egui::Shape::Rect(rs) => {
+                if rs.fill == callout_fill && rs.rect.width() >= 24.0 && rs.rect.height() >= 18.0 {
+                    pills.push(rs.rect);
+                }
+            }
+            egui::Shape::Circle(cs)
+                if cs.radius >= 5.5
+                    && (cs.fill == BRAND
+                        || cs.fill == BRONZE
+                        || cs.stroke.color == BRAND
+                        || cs.stroke.color == BRONZE) =>
+            {
+                circles.push((cs.center, cs.radius));
+            }
+            _ => {}
+        }
+    }
+
+    // Stages 5–8 (1-indexed: indices 4, 5, 6, 7).
+    for stage_idx in 4..=7usize {
+        app.select_bracket_and_sync_step(stage_idx);
+        let _ = render_pass(&ctx, &mut app, size);
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ui| {
+                nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+            },
+        );
+        let mut pills = Vec::new();
+        let mut circles = Vec::new();
+        for clipped in &output.shapes {
+            collect_tree_shapes(&clipped.shape, callout_fill, &mut pills, &mut circles);
+        }
+        output.textures_delta.clear();
+
+        assert!(
+            !pills.is_empty(),
+            "F3 residual: expected callout pills on eclipse_blade_assassin stage {}",
+            stage_idx + 1
+        );
+        for (i, pill) in pills.iter().enumerate() {
+            for &(center, radius) in &circles {
+                assert!(
+                    !rect_intersects_circle(*pill, center, radius),
+                    "F3 residual: stage {} callout pill #{i} {pill:?} intersected active node circle ({center:?}, r={radius:.1})",
+                    stage_idx + 1
+                );
+            }
+            for (j, other) in pills.iter().enumerate().skip(i + 1) {
+                assert!(
+                    !pill.intersects(*other),
+                    "F3 residual: stage {} callout pill #{i} {pill:?} overlapped pill #{j} {other:?}",
+                    stage_idx + 1
+                );
+            }
+        }
+    }
+
     app.release_background_workers();
 }

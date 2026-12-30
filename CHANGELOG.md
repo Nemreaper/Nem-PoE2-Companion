@@ -2,6 +2,13 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.2] - 2026-12-30
+
+### Paper Doll Truncation, PoB2 Undo Preservation, Trade2 Alignment & Passive Tree Callouts
+- **Paper Doll Name Truncation:** Added measured galley truncation for long rare item names on Paper Doll tiles with zero edge clipping at `960x600` and `1280x820`.
+- **PoB2 Undo & Recovery Hardening:** Fixed the cyclic 4-step PoB2 reload undo sequence so intermediate pre-load states and newly pasted items are preserved without skipping steps, surfaced `.bak` warning toasts on direct non-paste state flushes, and added build-deletion Clear Gear modal regression coverage.
+- **Trade2 Alignment & Passive Tree Callouts:** Aligned Trade2 `USE` checkboxes and `Stats: X/Y checked` on category-mismatched items, and cleared remaining Passive Tree callout pill overlaps across all stages.
+
 ## [0.5.1] - 2026-12-29
 
 ### Round 4 Nem-Obsidian Orange UI Overhaul, Gear-Wipe Protection, Unlocked Progression Stages & Forged Skill Gem App Icon

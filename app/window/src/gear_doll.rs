@@ -1036,7 +1036,8 @@ fn render_designer_doll_slot(
         label_col,
     );
 
-    // Row 3 (bottom): Centered item name or muted "Empty" (hard >= 12px floor).
+    // Row 3 (bottom): Centered item name or muted "Empty" (hard >= 12px floor),
+    // truncated against measured egui galley width so it never clips outside `inner`.
     let name_font_size = if equipped.is_some() && !is_charm {
         (12.0 * scale).clamp(12.0, 12.5)
     } else {
@@ -1044,19 +1045,24 @@ fn render_designer_doll_slot(
     };
     let foot_h = (name_font_size + 2.0).ceil();
     let foot_y = inner.bottom() - foot_h * 0.5;
-    let max_chars = ((inner.width() / (name_font_size * 0.48)).floor() as usize).clamp(6, 24);
-    let foot_text = if let Some(item) = equipped {
-        truncate_chars(&item.item_name, max_chars)
+    let foot_font = FontId::new(name_font_size, egui::FontFamily::Name("semi".into()));
+    let raw_foot_text = if let Some(item) = equipped {
+        item.item_name.as_str()
     } else {
-        "Empty".to_string()
+        "Empty"
     };
-    clip_painter.text(
-        pos2(inner.center().x, foot_y),
-        Align2::CENTER_CENTER,
-        foot_text,
-        FontId::new(name_font_size, egui::FontFamily::Name("semi".into())),
+    let foot_max_w = (slot_rect.width() - 6.0).max(1.0);
+    let foot_galley = layout_truncated_single_line(
+        &clip_painter,
+        raw_foot_text,
+        foot_font,
         name_color,
+        foot_max_w,
     );
+    let foot_pos = Align2::CENTER_CENTER
+        .anchor_size(pos2(inner.center().x, foot_y), foot_galley.size())
+        .min;
+    clip_painter.galley(foot_pos, foot_galley, name_color);
 
     // Row 2 (center): Crisp embedded dark-fantasy PNG icon (neutralized warm gunmetal when empty).
     let icon_pad_y = if slot == EquippedSlot::Belt || is_charm {
@@ -1087,6 +1093,53 @@ fn render_designer_doll_slot(
             );
         }
         clip_painter.image(tex.id(), draw_rect, uv, Color32::WHITE);
+    }
+}
+
+fn layout_truncated_single_line(
+    painter: &egui::Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let full = painter.layout_no_wrap(text.to_string(), font.clone(), color);
+    if full.size().x <= max_width {
+        return full;
+    }
+
+    let char_ends: Vec<usize> = text.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+    let mut lo = 0usize;
+    let mut hi = char_ends.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let prefix = if mid == 0 {
+            ""
+        } else {
+            text[..char_ends[mid - 1]].trim_end()
+        };
+        let candidate = format!("{prefix}…");
+        let w = painter
+            .layout_no_wrap(candidate, font.clone(), color)
+            .size()
+            .x;
+        if w <= max_width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+
+    let truncated = if lo == 0 {
+        "…".to_string()
+    } else {
+        format!("{}…", text[..char_ends[lo - 1]].trim_end())
+    };
+    let galley = painter.layout_no_wrap(truncated, font.clone(), color);
+    if galley.size().x <= max_width {
+        galley
+    } else {
+        painter.layout_no_wrap(String::new(), font, color)
     }
 }
 
@@ -2693,6 +2746,12 @@ fn render_build_priorities_card(
             // Uniform `#1`–`#6` rows (`15px` at 1080p, `13px` at `1280×820`, ALL 6 identical brightness!).
             let row_font_sz = if compact { 13.0 } else { 15.0 };
             let row_min_h: f32 = if compact { 22.0 } else { 44.0 };
+            let equipped_item = app
+                .session
+                .active_equipped_gear()
+                .and_then(|m| m.get(&slot));
+            let slot_uses_priority =
+                nem_poe2_core::trade2_slot_uses_priority_stats(slot, gp, equipped_item);
             let checked_set = app.effective_trade2_stat_indices(slot, gp);
             let at_stat_cap = checked_set.len() >= nem_poe2_core::MAX_TRADE2_STATS_PER_QUERY;
 
@@ -2705,7 +2764,20 @@ fn render_build_priorities_card(
                 };
                 let matched = eval.is_some_and(|e| e.matched_stats.iter().any(|m| m == stat));
                 let is_checked = checked_set.contains(&idx);
-                let blocked_by_cap = !is_checked && at_stat_cap;
+                let is_mappable = app.trade2_stat_id_for_priority_stat(stat).is_some();
+                let disabled_reason: Option<&'static str> = if !slot_uses_priority {
+                    Some(
+                        "Weapon Set II holds a different item category than Set I — Set I priority stats are omitted from Trade2",
+                    )
+                } else if !is_checked && !is_mappable {
+                    Some("This priority note has no direct PoE 2 Trade2 stat filter")
+                } else if !is_checked && at_stat_cap {
+                    Some(
+                        "PoE 2 Trade2 queries cap at 5 priority stats — uncheck another stat first",
+                    )
+                } else {
+                    None
+                };
 
                 Frame::new()
                     .fill(Color32::from_rgb(0x15, 0x15, 0x15))
@@ -2720,14 +2792,14 @@ fn render_build_priorities_card(
                             ui.spacing_mut().item_spacing.x = 10.0;
 
                             // Interactive `16×16` USE checkbox (strictly capped at MAX_TRADE2_STATS_PER_QUERY = 5).
-                            let sense = if blocked_by_cap {
+                            let sense = if disabled_reason.is_some() {
                                 Sense::hover()
                             } else {
                                 Sense::click()
                             };
                             let (chk_r, chk_resp) =
                                 ui.allocate_exact_size(vec2(16.0, 16.0), sense);
-                            if blocked_by_cap {
+                            if let Some(reason) = disabled_reason {
                                 let p = ui.painter();
                                 p.rect_filled(chk_r, CornerRadius::same(4), BG_INPUT);
                                 p.rect_stroke(
@@ -2736,9 +2808,7 @@ fn render_build_priorities_card(
                                     Stroke::new(1.0, BORDER_SUBTLE),
                                     StrokeKind::Inside,
                                 );
-                                chk_resp.on_hover_text(
-                                    "PoE 2 Trade2 queries cap at 5 priority stats — uncheck another stat first",
-                                );
+                                chk_resp.on_hover_text(reason);
                             } else {
                                 theme::paint_obsidian_checkbox(
                                     ui.painter(),

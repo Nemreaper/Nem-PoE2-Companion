@@ -21,7 +21,7 @@ use nem_poe2_core::{
     export_ggg_build, import_build, is_generic_elemental_resistance_priority, load_embedded_tree,
     load_session_for_startup, parse_maxroll_poe2_url, parse_poe2_clipboard_items,
     preserve_corrupt_state_file, resolve_trade2_stat_id, sanitize_display_name,
-    save_session_atomic, save_session_atomic_with_warning, scan_build_planner_dir,
+    save_session_atomic_with_warning, scan_build_planner_dir, trade2_slot_uses_priority_stats,
     warm_embedded_tree_async, write_ggg_build_export,
 };
 use serde::{Deserialize, Serialize};
@@ -522,16 +522,24 @@ impl CompanionApp {
                 session.set_client_log_watermark(log_path.clone(), 0);
             }
         }
-        if persist_seed_state
-            && !load_failed
-            && !state_persist_blocked
-            && let Err(save_err) = save_session_atomic(&paths.data_dir, &session)
-        {
-            let msg = format!("Could not persist startup state.json ({save_err}).");
-            startup_notice = Some(match startup_notice {
-                Some(prev) => format!("{prev} | {msg}"),
-                None => msg,
-            });
+        if persist_seed_state && !load_failed && !state_persist_blocked {
+            match save_session_atomic_with_warning(&paths.data_dir, &session) {
+                Ok((_, Some(warn))) => {
+                    let msg = format!("Saved startup state.json, but {warn}.");
+                    startup_notice = Some(match startup_notice {
+                        Some(prev) => format!("{prev} | {msg}"),
+                        None => msg,
+                    });
+                }
+                Ok((_, None)) => {}
+                Err(save_err) => {
+                    let msg = format!("Could not persist startup state.json ({save_err}).");
+                    startup_notice = Some(match startup_notice {
+                        Some(prev) => format!("{prev} | {msg}"),
+                        None => msg,
+                    });
+                }
+            }
         }
 
         let window_mode = WindowModeController::load_from_dir(&paths.data_dir);
@@ -1341,8 +1349,12 @@ impl CompanionApp {
                     .to_string(),
             );
         }
-        save_session_atomic(&self.paths.data_dir, &self.session)
-            .map_err(|err| format!("failed to persist state.json: {err}"))?;
+        let (_, bak_warning) =
+            save_session_atomic_with_warning(&self.paths.data_dir, &self.session)
+                .map_err(|err| format!("failed to persist state.json: {err}"))?;
+        if let Some(warn) = bak_warning {
+            self.set_toast(format!("Saved state.json, but {warn}."), true);
+        }
         self.window_mode
             .save_atomic(&self.paths.data_dir)
             .map_err(|err| format!("failed to persist window_state.json: {err}"))?;
@@ -1625,40 +1637,60 @@ impl CompanionApp {
         )
     }
 
+    /// Resolves a single priority stat string to its verified Trade2 stat ID
+    /// (applying active Resistance Auto-Flex when applicable).
+    pub fn trade2_stat_id_for_priority_stat(&self, raw_stat: &str) -> Option<&'static str> {
+        let flex_target = self.active_resistance_flex_target();
+        if let Some(target) = flex_target
+            && is_generic_elemental_resistance_priority(raw_stat)
+        {
+            Some(target.trade2_stat_id())
+        } else {
+            resolve_trade2_stat_id(raw_stat)
+        }
+    }
+
     /// Computes the exact active Trade2 stat indices (`<= MAX_TRADE2_STATS_PER_QUERY`)
     /// for `(active_build, selected_stage, slot)` so UI `USE` checkboxes, the
-    /// `Stats: X/Y checked` chip, and the generated Trade2 URL always agree 100%.
+    /// `Stats: X/Y checked` chip, and the generated Trade2 URL always agree 100%,
+    /// including on category-mismatched Weapon Set II items (`F6 residual`).
     pub fn effective_trade2_stat_indices(
         &self,
         slot: EquippedSlot,
         gp: &GearSlotPriority,
     ) -> BTreeSet<usize> {
+        let equipped_item = self
+            .session
+            .active_equipped_gear()
+            .and_then(|map| map.get(&slot));
+        if !trade2_slot_uses_priority_stats(slot, gp, equipped_item) {
+            return BTreeSet::new();
+        }
         let total = gp.ranked_stats.len().min(6);
         let key = self.trade2_stat_selection_key(slot);
-        if let Some(custom) = self.trade2_slot_stat_selection.get(&key) {
-            return custom
-                .iter()
-                .copied()
-                .filter(|&i| i < total)
-                .take(MAX_TRADE2_STATS_PER_QUERY)
-                .collect();
-        }
-        // Default selection mirrors trade_search.rs resolution: up to 5 distinct mappable stats.
-        let flex_target = self.active_resistance_flex_target();
         let mut seen_ids: HashSet<&'static str> = HashSet::new();
         let mut out = BTreeSet::new();
+        if let Some(custom) = self.trade2_slot_stat_selection.get(&key) {
+            for &idx in custom {
+                if out.len() >= MAX_TRADE2_STATS_PER_QUERY {
+                    break;
+                }
+                if let Some(raw_stat) = gp.ranked_stats.get(idx)
+                    && idx < total
+                    && let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
+                    && seen_ids.insert(id)
+                {
+                    out.insert(idx);
+                }
+            }
+            return out;
+        }
+        // Default selection mirrors trade_search.rs resolution: up to 5 distinct mappable stats.
         for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
             if out.len() >= MAX_TRADE2_STATS_PER_QUERY {
                 break;
             }
-            let stat_id = if let Some(target) = flex_target
-                && is_generic_elemental_resistance_priority(raw_stat)
-            {
-                Some(target.trade2_stat_id())
-            } else {
-                resolve_trade2_stat_id(raw_stat)
-            };
-            if let Some(id) = stat_id
+            if let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
                 && seen_ids.insert(id)
             {
                 out.insert(idx);
@@ -1690,31 +1722,63 @@ impl CompanionApp {
     }
 
     /// Toggles the `USE` checkbox for priority stat `rank_idx` on `(active_build, stage, slot)`,
-    /// enforcing the PoE 2 Trade2 `MAX_TRADE2_STATS_PER_QUERY` (5) cap so checked boxes and
-    /// the generated Trade2 query never disagree.
+    /// enforcing the PoE 2 Trade2 `MAX_TRADE2_STATS_PER_QUERY` (5) cap, category compatibility,
+    /// and mappable stat IDs so checked boxes and the generated Trade2 query never disagree.
     pub fn toggle_trade2_stat_included(
         &mut self,
         slot: EquippedSlot,
         rank_idx: usize,
         total_stats: usize,
     ) {
-        let initial = slot
-            .to_gear_slot()
-            .and_then(|gs| {
-                self.session
-                    .active_build()
-                    .and_then(|b| b.brackets.get(self.selected_bracket_idx))
-                    .and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs))
-                    .map(|gp| self.effective_trade2_stat_indices(slot, gp))
-            })
+        let gp_opt = slot.to_gear_slot().and_then(|gs| {
+            self.session
+                .active_build()
+                .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+                .and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs))
+                .cloned()
+        });
+        if let Some(gp) = gp_opt.as_ref() {
+            let equipped_item = self
+                .session
+                .active_equipped_gear()
+                .and_then(|map| map.get(&slot));
+            if !trade2_slot_uses_priority_stats(slot, gp, equipped_item) {
+                return;
+            }
+        }
+        let initial = gp_opt
+            .as_ref()
+            .map(|gp| self.effective_trade2_stat_indices(slot, gp))
             .unwrap_or_else(|| (0..total_stats.min(MAX_TRADE2_STATS_PER_QUERY)).collect());
+        let candidate_stat_id = gp_opt
+            .as_ref()
+            .and_then(|gp| gp.ranked_stats.get(rank_idx))
+            .and_then(|raw| self.trade2_stat_id_for_priority_stat(raw));
+        let existing_ids: HashSet<&'static str> = gp_opt
+            .as_ref()
+            .map(|gp| {
+                initial
+                    .iter()
+                    .filter_map(|&i| gp.ranked_stats.get(i))
+                    .filter_map(|raw| self.trade2_stat_id_for_priority_stat(raw))
+                    .collect()
+            })
+            .unwrap_or_default();
         let key = self.trade2_stat_selection_key(slot);
         let entry = self
             .trade2_slot_stat_selection
             .entry(key)
             .or_insert(initial);
         if !entry.remove(&rank_idx) && entry.len() < MAX_TRADE2_STATS_PER_QUERY {
-            entry.insert(rank_idx);
+            if gp_opt.is_some() {
+                if let Some(stat_id) = candidate_stat_id
+                    && !existing_ids.contains(stat_id)
+                {
+                    entry.insert(rank_idx);
+                }
+            } else {
+                entry.insert(rank_idx);
+            }
         }
     }
 
@@ -2176,23 +2240,35 @@ impl CompanionApp {
     /// - For `replace_all` (PoB2-load) snapshots, writes the newly equipped item(s)
     ///   into `snap.slots` so Undo still restores all untouched pre-load slots (and
     ///   removes PoB2-added non-pasted slots) while keeping the newly pasted item(s)
-    ///   intact; drops the snapshot only if it becomes identical to current gear (`N1`).
+    ///   intact; drops a `replace_all` snapshot ONLY when it becomes identical to its
+    ///   immediate successor state on the undo timeline (current gear for the topmost
+    ///   snapshot, or the next kept `replace_all` snapshot above it), preserving cyclic
+    ///   multi-step reloads (`empty -> Load A -> Load B -> Load A -> paste Amulet`, `F10`).
     /// - For clear-undo snapshots (`replace_all == false`), removes written slots so
     ///   Undo Clear can never overwrite newer items (`F1`).
     fn prune_gear_undo_on_manual_write(&mut self, written_slots: &[EquippedSlot]) {
         if written_slots.is_empty() {
             return;
         }
-        let active_id = self.session.active_build_id.as_str();
+        let active_id = self.session.active_build_id.clone();
         let current_gear = self
             .session
             .equipped_gear
-            .get(active_id)
+            .get(&active_id)
             .cloned()
             .unwrap_or_default();
-        self.gear_clear_undo_stack.retain_mut(|snap| {
+
+        // Walk top-to-bottom (newest to oldest) so each `replace_all` snapshot is
+        // compared only against the state immediately following it, never skipping
+        // intermediate states in cyclic PoB2 reloads (`A -> B -> A`).
+        let mut next_state: Option<BTreeMap<EquippedSlot, EquippedItem>> =
+            Some(current_gear.clone());
+        let mut keep = vec![true; self.gear_clear_undo_stack.len()];
+
+        for idx in (0..self.gear_clear_undo_stack.len()).rev() {
+            let snap = &mut self.gear_clear_undo_stack[idx];
             if snap.build_id != active_id {
-                return true;
+                continue;
             }
             if snap.replace_all {
                 for slot in written_slots {
@@ -2200,12 +2276,30 @@ impl CompanionApp {
                         snap.slots.insert(*slot, item.clone());
                     }
                 }
-                return snap.slots != current_gear;
+                if next_state.as_ref().is_some_and(|next| next == &snap.slots) {
+                    keep[idx] = false;
+                } else {
+                    next_state = Some(snap.slots.clone());
+                }
+            } else {
+                for slot in written_slots {
+                    snap.slots.remove(slot);
+                }
+                if snap.slots.is_empty() {
+                    keep[idx] = false;
+                } else {
+                    // A partial clear snapshot mutates state when undone, so the
+                    // `replace_all` snapshot beneath it is not adjacent to `next_state`.
+                    next_state = None;
+                }
             }
-            for slot in written_slots {
-                snap.slots.remove(slot);
-            }
-            !snap.slots.is_empty()
+        }
+
+        let mut i = 0usize;
+        self.gear_clear_undo_stack.retain(|_| {
+            let k = keep[i];
+            i += 1;
+            k
         });
     }
 
@@ -2690,11 +2784,15 @@ impl CompanionApp {
             return;
         }
 
+        let mut persist_issue: Option<String> = None;
+        let mut client_log_warning: Option<String> = None;
         if log_changed {
             let (seed_events, seed_end_offset, err) =
                 self.workers.restart_tailer_with_offset(new_log.clone());
             if !seed_events.is_empty() {
-                self.dispatch_session_event(SessionEvent::SeedLogEvents(seed_events));
+                persist_issue = self.dispatch_session_event_with_persist_status(
+                    SessionEvent::SeedLogEvents(seed_events),
+                );
             }
             match (&new_log, seed_end_offset) {
                 (Some(path), Some(end_offset)) => {
@@ -2705,13 +2803,19 @@ impl CompanionApp {
                     self.session.client_log_watermark = None;
                 }
             }
-            if !self.state_persist_blocked
-                && let Err(save_err) = save_session_atomic(&self.paths.data_dir, &self.session)
-            {
-                self.set_toast(format!("Failed saving state.json: {save_err}"), true);
+            if !self.state_persist_blocked {
+                match save_session_atomic_with_warning(&self.paths.data_dir, &self.session) {
+                    Ok((_, Some(warn))) => {
+                        persist_issue = Some(format!("Saved state.json, but {warn}."));
+                    }
+                    Ok((_, None)) => {}
+                    Err(save_err) => {
+                        persist_issue = Some(format!("Failed saving state.json: {save_err}"));
+                    }
+                }
             }
             if let Some(msg) = err {
-                self.set_toast(format!("Client.txt warning: {msg}"), true);
+                client_log_warning = Some(format!("Client.txt warning: {msg}"));
             } else {
                 self.last_log_summary = match &new_log {
                     Some(p) => format!("Watching {} (read-only)", p.display()),
@@ -2720,7 +2824,13 @@ impl CompanionApp {
             }
         }
 
-        self.set_toast("Saved local paths.", false);
+        if let Some(err_msg) = persist_issue {
+            self.set_toast(format!("Saved local paths ({err_msg})"), true);
+        } else if let Some(warn_msg) = client_log_warning {
+            self.set_toast(warn_msg, true);
+        } else {
+            self.set_toast("Saved local paths.", false);
+        }
     }
 
     pub fn auto_detect_client_log(&mut self) {

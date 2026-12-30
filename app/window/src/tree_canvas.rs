@@ -1256,33 +1256,33 @@ pub fn place_callout_pill_avoiding_obstacles(
     let mut best_tier2: Option<(usize, f32, Rect)> = None;
     let mut best_fallback: Option<(usize, f32, Rect)> = None;
 
-    // 4 concentric rings x 12 compass directions (cardinals + diagonals + wide horizontal offsets).
-    for ring in 0..5usize {
-        let scale = match ring {
-            0 => 1.0_f32,
-            1 => 1.55,
-            2 => 2.25,
-            3 => 3.1,
-            _ => 4.2,
-        };
+    // 9 concentric rings x 16 compass directions (cardinals + 22.5°/45°/67.5° offsets)
+    // so dense late-game clusters (e.g. Assassin stages 5–8) find obstacle-free pills cleanly.
+    const RING_SCALES: [f32; 9] = [1.0, 1.55, 2.25, 3.1, 4.2, 5.5, 7.0, 8.8, 11.0];
+    const DIRS: [(f32, f32); 16] = [
+        (0.0, -1.0),
+        (1.0, 0.0),
+        (0.0, 1.0),
+        (-1.0, 0.0),
+        (0.85, -0.85),
+        (-0.85, -0.85),
+        (0.85, 0.85),
+        (-0.85, 0.85),
+        (1.15, -0.48),
+        (-1.15, -0.48),
+        (1.15, 0.48),
+        (-1.15, 0.48),
+        (0.45, -1.15),
+        (-0.45, -1.15),
+        (0.45, 1.15),
+        (-0.45, 1.15),
+    ];
+    for scale in RING_SCALES {
         let gx = base_gap * scale + half_w + 8.0;
         let gy = base_gap * scale + half_h + 4.0;
-        let candidates = [
-            vec2(0.0, -gy),
-            vec2(gx, 0.0),
-            vec2(0.0, gy),
-            vec2(-gx, 0.0),
-            vec2(gx * 0.85, -gy * 0.85),
-            vec2(-gx * 0.85, -gy * 0.85),
-            vec2(gx * 0.85, gy * 0.85),
-            vec2(-gx * 0.85, gy * 0.85),
-            vec2(gx * 1.15, -gy * 0.48),
-            vec2(-gx * 1.15, -gy * 0.48),
-            vec2(gx * 1.15, gy * 0.48),
-            vec2(-gx * 1.15, gy * 0.48),
-        ];
 
-        for off in candidates {
+        for (dx, dy) in DIRS {
+            let off = vec2(gx * dx, gy * dy);
             let cand = Rect::from_center_size(center + off, pill_sz);
             let footprint =
                 Rect::from_min_max(pos2(cand.left() - left_extra, cand.top()), cand.max);
@@ -1799,7 +1799,11 @@ fn paint_passive_tree_canvas(
                 StrokeKind::Inside,
             );
             painter.galley(chosen_pill.min + vec2(7.0, 4.0), galley, INK);
-            placed_pills.push(chosen_pill);
+            let placed_footprint = Rect::from_min_max(
+                pos2(chosen_pill.left() - left_extra, chosen_pill.top()),
+                chosen_pill.max,
+            );
+            placed_pills.push(placed_footprint);
             if is_primary_next {
                 primary_next_pill = Some(chosen_pill);
             }
