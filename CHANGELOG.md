@@ -2,6 +2,14 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.1] - 2026-12-29
+
+### Round 4 Nem-Obsidian Orange UI Overhaul, Gear-Wipe Protection, Unlocked Progression Stages & Forged Skill Gem App Icon
+- **Gear-Wipe Protection:** Added `Clear Gear` confirmation modal, multi-entry `Undo Clear` stack (protecting newly pasted items and PoB2 rollbacks), transactional clipboard paste staging, rolling `state.json.bak` recovery with user notice, and unique timestamped `.corrupt` preservation with save-block guard on copy failure.
+- **Unlocked Progression Stages:** Full-row manual click selection across all Act 1–Maps stages and sub-stages without snapping back, while keeping the character's live stage highlighted/badged alongside `Resume Live`.
+- **New C2 Forged Skill Gem App Icon:** Packaged multi-resolution `AppIcon.ico`, `256x256` PNG, and `64x64` RGBA viewport icon with `build.rs` change triggers.
+- **Round 4 Nem-Obsidian Orange UI Overhaul:** Adopted the strictly achromatic Nem-Obsidian surface ladder (`#090909`–`#282828`), removed the rainbow bar, standardized the `52px` top-left icon+title chrome and `12px+` typography floor (`Segoe UI`/`Bahnschrift`/`Cascadia Mono` + bundled SIL OFL `Barlow`/`IBM Plex Mono`), uniform `#1`–`#6` gear priority ladders, equal-height 50/50 Tab 3 Paper Doll (warm forged gunmetal icons) + Slot Inspector with compact orange Trade2 CTA and 5-stat `USE` selector, collision-free Passive Tree callouts, and harmonized Act Bonuses slide-over drawer.
+
 ## [0.5.0] - 2026-12-28
 
 ### Click 2 Hybrid 3-Tab Layout, Left Command Rail, Gem Attribute Floor, 6-Source Stat Tally, Batch Paste & Trade2 Auto-Flex

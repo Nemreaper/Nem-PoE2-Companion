@@ -35,10 +35,10 @@ Solo-first local desktop companion for **Path of Exile 2 (`1.0` — *Conquerors 
 
 Download the latest release from [GitHub Releases](https://github.com/Nemreaper/Nem-PoE2-Companion/releases/latest):
 
-- **Windows Installer (Recommended):** `Nem-PoE2-Companion-v0.5.0-windows-x64-setup.exe`
+- **Windows Installer (Recommended):** `Nem-PoE2-Companion-v0.5.1-windows-x64-setup.exe`
   - Per-user install into `%LOCALAPPDATA%\Programs\Nem PoE2 Companion` (no administrator prompt required).
   - Automatically upgrades prior versions while preserving your saved settings and builds in `%LOCALAPPDATA%\NemPoE2Companion`.
-- **Windows Portable ZIP:** `Nem-PoE2-Companion-v0.5.0-windows-x64.zip` — extract anywhere and run `NemPoE2Companion.exe`.
+- **Windows Portable ZIP:** `Nem-PoE2-Companion-v0.5.1-windows-x64.zip` — extract anywhere and run `NemPoE2Companion.exe`.
 
 ### Verify `SHA256SUMS.txt`
 
@@ -46,7 +46,7 @@ Every release publishes a `SHA256SUMS.txt` file covering all `.zip` and `.exe` a
 
 ```powershell
 # Windows (PowerShell) — compare the printed Hash against the matching line in SHA256SUMS.txt
-Get-FileHash .\Nem-PoE2-Companion-v0.5.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Nem-PoE2-Companion-v0.5.1-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Build From Source

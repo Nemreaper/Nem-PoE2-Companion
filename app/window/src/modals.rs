@@ -20,9 +20,10 @@ use nem_poe2_core::{
 use crate::app::{CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
 use crate::self_update_config::CURRENT_VERSION;
 use crate::theme::{
-    self, BG_BASE, BG_ELEVATED, BG_OBSIDIAN, BG_TOPBAR, BG_WELL, BORDER, BORDER_HI, BORDER_STRONG,
-    BORDER_V04, BRAND, BRAND_SOFT, BRONZE, CYAN, CYAN_SOFT, CYAN_V04, GOLD, GOLD_SOFT, GOLD_TXT,
-    GOLD_V04, GREEN, GREEN_SOFT, GREEN_TXT, INK, INK_DIM, INK_MUTED, INK_SECONDARY, RED, RED_SOFT,
+    self, BG_BASE, BG_ELEVATED, BG_INPUT, BG_OBSIDIAN, BG_PLATE, BG_TOPBAR, BG_WELL, BORDER,
+    BORDER_HI, BORDER_STRONG, BORDER_SUBTLE, BORDER_V04, BRAND, BRAND_SOFT, BRAND_TEXT_LIGHT,
+    BRONZE, GOLD, GOLD_SOFT, GOLD_TXT, GOLD_V04, GREEN, GREEN_SOFT, GREEN_TXT, INK, INK_BODY,
+    INK_DIM, INK_MUTED, INK_SECONDARY, RED, RED_SOFT, body, display, mono, semi,
 };
 use crate::updater::{self, UpdateStatus};
 
@@ -30,16 +31,17 @@ use crate::updater::{self, UpdateStatus};
 // C7: CAMPAIGN PERMANENT BONUSES SLIDE-OVER DRAWER
 // ============================================================================
 
-/// Renders the `C7` Campaign Bonuses slide-over drawer matching
-/// `V04-Drawer-Campaign-Bonuses-1280x820.png` (current Act first, completed
-/// collapsed by default, Esc / backdrop click / Close button dismissal, zero raw IDs).
+/// Renders the Round 4 Nem-Obsidian Campaign Permanent Bonuses slide-over drawer
+/// (`440px` wide, `#111111` rail surface, `4px` orange progress bar, current-act
+/// `3px` orange left accent bars, `18×18` checkboxes, mouse icon + `Right-click in game`,
+/// and distinct `★ Build pick` vs `✓ Yours` quest choice pills).
 pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
     if !app.bonus_drawer_open {
         return;
     }
 
     let screen = ctx.content_rect();
-    let drawer_w = 540.0_f32.min((screen.width() - 32.0).max(320.0));
+    let drawer_w = 440.0_f32.min((screen.width() - 32.0).max(320.0));
     let drawer_rect = Rect::from_min_max(pos2(screen.right() - drawer_w, screen.top()), screen.max);
 
     let mut close_req = false;
@@ -58,14 +60,14 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
         .cloned()
         .unwrap_or_default();
 
-    // 1. Dimmed backdrop covering the full screen; clicking outside drawer dismisses it.
+    // 1. Neutral dark backdrop covering the full screen; clicking outside drawer dismisses it.
     egui::Area::new(egui::Id::unique("v04_bonus_drawer_backdrop"))
         .order(Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(3, 5, 10, 195));
+                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 152));
             if resp.clicked()
                 && let Some(pos) = resp.interact_pointer_pos()
                 && !drawer_rect.contains(pos)
@@ -74,7 +76,6 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
             }
         });
 
-    // Determine current Act so Remaining bonuses show current Act first.
     let current_act = app
         .session
         .active_build()
@@ -106,75 +107,146 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
         .filter(|r| app.session.is_active_build_bonus_claimed(r.id))
         .collect();
 
-    // 2. Right-docked slide-over drawer panel.
+    // Group remaining bonuses cleanly into Act sections preserving current-act-first order.
+    let mut act_sections: Vec<(String, bool, Vec<&'static BonusCatalogRow>)> = Vec::new();
+    for row in &remaining {
+        let is_cur = row.act == current_act;
+        let label = if is_cur {
+            format!("ACT {} · CURRENT", row.act)
+        } else if row.act < current_act {
+            format!("ACT {} · EARLIER", row.act)
+        } else {
+            format!("ACT {}", row.act)
+        };
+        if let Some(last) = act_sections.last_mut()
+            && last.0 == label
+        {
+            last.2.push(*row);
+        } else {
+            act_sections.push((label, is_cur, vec![*row]));
+        }
+    }
+
+    // 2. Right-docked slide-over drawer panel (`#111111` rail surface, crisp `1px #424242` left divider strictly inside viewport).
     egui::Area::new(egui::Id::unique("v04_bonus_drawer_panel"))
         .order(Order::Foreground)
         .fixed_pos(drawer_rect.min)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(BG_BASE)
-                .stroke(Stroke::new(1.0, BORDER_HI))
+            let panel_resp = Frame::new()
+                .fill(BG_TOPBAR)
+                .stroke(Stroke::NONE)
                 .inner_margin(Margin::ZERO)
                 .show(ui, |ui| {
-                    let inner_w = (drawer_w - 2.0).max(280.0);
-                    let inner_h = (screen.height() - 2.0).max(240.0);
+                    let inner_w = drawer_w.max(280.0);
+                    let inner_h = screen.height().max(240.0);
                     ui.set_min_size(vec2(inner_w, inner_h));
                     ui.set_max_size(vec2(inner_w, inner_h));
                     ui.spacing_mut().item_spacing.y = 0.0;
 
-                    // Drawer Header.
-                    Frame::new()
+                    // Drawer Header + single-line subtitle + 4px orange-bronze progress bar.
+                    let hdr_resp = Frame::new()
                         .fill(BG_TOPBAR)
-                        .stroke(Stroke::new(1.0, BORDER_V04))
                         .inner_margin(Margin::symmetric(18, 14))
                         .show(ui, |ui| {
-                            ui.set_width((inner_w - 36.0).max(200.0));
+                            let hw = (inner_w - 36.0).max(200.0);
+                            ui.set_width(hw);
+                            ui.set_max_width(hw);
+                            ui.spacing_mut().item_spacing.y = 6.0;
+
                             ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.label(
-                                        RichText::new("Campaign Permanent Bonuses (Acts 1–6)")
-                                            .strong()
-                                            .size(15.5)
-                                            .color(INK),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{done_count} of {total_count} completed · Current act first"
-                                        ))
-                                        .size(11.5)
-                                        .color(INK_MUTED),
-                                    );
-                                });
+                                ui.label(
+                                    RichText::new("Campaign Permanent Bonuses (Acts 1–6)")
+                                        .font(display(15.0))
+                                        .color(INK),
+                                );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let close_btn = egui::Button::new(
-                                            RichText::new("Close").strong().size(11.5).color(INK_MUTED),
-                                        )
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::new(1.0, BORDER_HI))
-                                        .corner_radius(CornerRadius::same(6))
-                                        .min_size(vec2(56.0, 28.0));
-                                        if ui
-                                            .add(close_btn)
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
+                                        if theme::obsidian_button(ui, "Close", 28.0, true).clicked()
                                         {
                                             close_req = true;
                                         }
                                     },
                                 );
                             });
-                        });
+
+                            let mut sub_job = egui::text::LayoutJob::default();
+                            sub_job.wrap.max_width = hw;
+                            sub_job.append(
+                                &format!(
+                                    "{done_count}/{total_count} completed · Current act first · "
+                                ),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: body(12.0),
+                                    color: INK_MUTED,
+                                    ..Default::default()
+                                },
+                            );
+                            sub_job.append(
+                                "★ Build pick",
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: semi(12.0),
+                                    color: BRONZE,
+                                    ..Default::default()
+                                },
+                            );
+                            sub_job.append(
+                                " · ",
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: body(12.0),
+                                    color: INK_MUTED,
+                                    ..Default::default()
+                                },
+                            );
+                            sub_job.append(
+                                "✓ Yours",
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: semi(12.0),
+                                    color: BRAND_TEXT_LIGHT,
+                                    ..Default::default()
+                                },
+                            );
+                            ui.label(sub_job);
+
+                            // 4px orange-bronze progress bar (`done_count / total_count`).
+                            let (prog_r, _) =
+                                ui.allocate_exact_size(vec2(hw, 4.0), Sense::hover());
+                            ui.painter().rect_filled(
+                                prog_r,
+                                CornerRadius::same(2),
+                                Color32::from_rgb(0x24, 0x24, 0x24),
+                            );
+                            let frac = if total_count == 0 {
+                                0.0
+                            } else {
+                                (done_count as f32 / total_count as f32).clamp(0.0, 1.0)
+                            };
+                            if frac > 0.0 {
+                                let fill_r = Rect::from_min_size(
+                                    prog_r.min,
+                                    vec2(prog_r.width() * frac, prog_r.height()),
+                                );
+                                ui.painter()
+                                    .rect_filled(fill_r, CornerRadius::same(2), BRAND);
+                            }
+                        })
+                        .response;
+
+                    let (h_div, _) = ui.allocate_exact_size(vec2(inner_w, 1.0), Sense::hover());
+                    ui.painter().rect_filled(h_div, 0.0, BORDER);
 
                     // Drawer Scrollable Body.
+                    let hdr_h = hdr_resp.rect.height() + 1.0;
                     Frame::new()
-                        .fill(BG_BASE)
-                        .inner_margin(Margin::symmetric(18, 14))
+                        .fill(BG_TOPBAR)
+                        .inner_margin(Margin::symmetric(18, 12))
                         .show(ui, |ui| {
                             let body_w = (inner_w - 36.0).max(200.0);
-                            let body_h = (inner_h - 94.0).max(160.0);
+                            let body_h = (inner_h - hdr_h - 24.0).max(160.0);
                             ui.set_min_size(vec2(body_w, body_h));
                             ui.set_max_size(vec2(body_w, body_h));
 
@@ -182,21 +254,16 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                 .id_salt("v04_bonus_drawer_scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    ui.set_width((body_w - 6.0).max(180.0));
+                                    let sw = (body_w - 14.0).max(180.0);
+                                    ui.set_width(sw);
+                                    ui.set_max_width(sw);
                                     ui.spacing_mut().item_spacing.y = 7.0;
-
-                                    ui.label(
-                                        RichText::new(format!("REMAINING ({})", remaining.len()))
-                                            .strong()
-                                            .size(11.0)
-                                            .color(CYAN_V04),
-                                    );
 
                                     if remaining.is_empty() {
                                         Frame::new()
                                             .fill(GREEN_SOFT)
                                             .stroke(Stroke::new(1.0, GREEN))
-                                            .corner_radius(CornerRadius::same(6))
+                                            .corner_radius(CornerRadius::same(8))
                                             .inner_margin(Margin::symmetric(12, 10))
                                             .show(ui, |ui| {
                                                 ui.set_width((body_w - 32.0).max(160.0));
@@ -204,29 +271,44 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                                     RichText::new(
                                                         "All 16 campaign permanent bonuses completed for this build!",
                                                     )
-                                                    .strong()
-                                                    .size(12.0)
+                                                    .font(semi(13.0))
                                                     .color(GREEN_TXT),
                                                 );
                                             });
                                     } else {
-                                        for row in &remaining {
-                                            render_drawer_bonus_row(
-                                                ui,
-                                                (body_w - 10.0).max(180.0),
-                                                row,
-                                                false,
-                                                &recommended_quests,
-                                                &chosen_quests,
-                                                &mut toggle_req,
-                                                &mut quest_choice_req,
+                                        for (sec_label, is_current_act, rows) in &act_sections {
+                                            ui.add_space(2.0);
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{sec_label} ({} REMAINING)",
+                                                    rows.len()
+                                                ))
+                                                .font(semi(12.0))
+                                                .color(if *is_current_act {
+                                                    BRAND_TEXT_LIGHT
+                                                } else {
+                                                    INK_MUTED
+                                                }),
                                             );
+                                            for row in rows {
+                                                render_drawer_bonus_row(
+                                                    ui,
+                                                    sw,
+                                                    row,
+                                                    false,
+                                                    *is_current_act,
+                                                    &recommended_quests,
+                                                    &chosen_quests,
+                                                    &mut toggle_req,
+                                                    &mut quest_choice_req,
+                                                );
+                                            }
                                         }
                                     }
 
                                     ui.add_space(6.0);
 
-                                    // Collapsible Completed Earlier section.
+                                    // Collapsible Completed Earlier section (`#1E1E1E` / `#2D2D2D`).
                                     let comp_acts_summary = if completed.is_empty() {
                                         "Completed Earlier (0)".to_string()
                                     } else {
@@ -248,27 +330,23 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                         )
                                     };
                                     Frame::new()
-                                        .fill(BG_WELL)
-                                        .stroke(Stroke::new(1.0, BORDER_V04))
-                                        .corner_radius(CornerRadius::same(7))
-                                        .inner_margin(Margin::symmetric(12, 9))
+                                        .fill(BG_ELEVATED)
+                                        .stroke(Stroke::new(1.0, BORDER))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(Margin::symmetric(12, 10))
                                         .show(ui, |ui| {
-                                            let cw = (body_w - 34.0).max(160.0);
+                                            let cw = (sw - 24.0).max(160.0);
                                             ui.set_width(cw);
-                                            let arrow = if app.bonus_drawer_completed_expanded {
-                                                "▾"
-                                            } else {
-                                                "▸"
-                                            };
                                             let hdr = ui
                                                 .horizontal(|ui| {
                                                     ui.label(
-                                                        RichText::new(format!(
-                                                            "{arrow}  {comp_acts_summary}"
-                                                        ))
-                                                        .strong()
-                                                        .size(12.0)
-                                                        .color(GREEN_TXT),
+                                                        RichText::new(&comp_acts_summary)
+                                                            .font(semi(13.0))
+                                                            .color(if completed.is_empty() {
+                                                                INK_MUTED
+                                                            } else {
+                                                                GREEN_TXT
+                                                            }),
                                                     );
                                                 })
                                                 .response
@@ -286,7 +364,7 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                                         RichText::new(
                                                             "No campaign bonuses checked off yet.",
                                                         )
-                                                        .size(11.5)
+                                                        .font(body(12.0))
                                                         .color(INK_DIM),
                                                     );
                                                 } else {
@@ -296,6 +374,7 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                                             cw,
                                                             row,
                                                             true,
+                                                            false,
                                                             &recommended_quests,
                                                             &chosen_quests,
                                                             &mut toggle_req,
@@ -307,7 +386,16 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
                                         });
                                 });
                         });
-                });
+                })
+                .response;
+            ui.painter().rect_filled(
+                Rect::from_min_max(
+                    panel_resp.rect.min,
+                    pos2(panel_resp.rect.left() + 1.0, panel_resp.rect.max.y),
+                ),
+                0.0,
+                BORDER_STRONG,
+            );
         });
 
     if let Some((bonus_id, claimed)) = toggle_req {
@@ -330,12 +418,51 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
     }
 }
 
+/// Paints a quiet `10×13` right-click mouse glyph beside `"Right-click in game"`.
+fn paint_mouse_right_click_icon(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(10.0, 13.0), Sense::hover());
+    let p = ui.painter();
+    let outline = Color32::from_rgb(0xB4, 0xB4, 0xB4);
+    p.rect_stroke(
+        r,
+        CornerRadius::same(4),
+        Stroke::new(1.1, outline),
+        StrokeKind::Inside,
+    );
+    let mid_x = r.center().x;
+    let mid_y = r.top() + r.height() * 0.45;
+    p.line_segment(
+        [pos2(r.left() + 1.0, mid_y), pos2(r.right() - 1.0, mid_y)],
+        Stroke::new(1.0, outline),
+    );
+    p.line_segment(
+        [pos2(mid_x, r.top() + 1.0), pos2(mid_x, mid_y)],
+        Stroke::new(1.0, outline),
+    );
+    // Highlight right mouse button subtly in bronze.
+    let rbtn = Rect::from_min_max(
+        pos2(mid_x + 0.5, r.top() + 1.5),
+        pos2(r.right() - 1.5, mid_y - 0.5),
+    );
+    p.rect_filled(
+        rbtn,
+        CornerRadius {
+            nw: 0,
+            ne: 3,
+            sw: 0,
+            se: 0,
+        },
+        BRONZE,
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_drawer_bonus_row(
     ui: &mut egui::Ui,
     width: f32,
     row: &'static BonusCatalogRow,
     done: bool,
+    is_current_act: bool,
     recommended_quests: &BTreeMap<String, String>,
     chosen_quests: &BTreeMap<String, String>,
     toggle_req: &mut Option<(String, bool)>,
@@ -347,101 +474,103 @@ fn render_drawer_bonus_row(
         .collect();
     let venom_needs_pick = row.id == "b10" && done && !chosen_quests.contains_key("venom_crypts");
 
-    Frame::new()
-        .fill(BG_WELL)
+    let card_resp = Frame::new()
+        .fill(BG_ELEVATED)
         .stroke(Stroke::new(
             1.0,
             if venom_needs_pick {
-                GOLD_V04
+                GOLD
             } else {
-                Color32::from_rgb(0x1C, 0x26, 0x3B)
+                BORDER_SUBTLE
             },
         ))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(11, 8))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin {
+            left: if is_current_act { 14 } else { 12 },
+            right: 12,
+            top: 9,
+            bottom: 9,
+        })
         .show(ui, |ui| {
-            let inner_w = (width - 24.0).max(140.0);
+            let inner_w = (width - 26.0).max(140.0);
             ui.set_width(inner_w);
             ui.spacing_mut().item_spacing.y = 6.0;
+
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                let mut checked = done;
-                if ui.checkbox(&mut checked, "").changed() {
-                    *toggle_req = Some((row.id.to_string(), checked));
+
+                // Real 18×18 obsidian checkbox.
+                let (chk_r, chk_resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                theme::paint_obsidian_checkbox(ui.painter(), chk_r, done, chk_resp.hovered());
+                if chk_resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    *toggle_req = Some((row.id.to_string(), !done));
                 }
+
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(
-                            RichText::new(format!("Act {}", row.act))
-                                .strong()
-                                .size(12.5)
-                                .color(BRAND),
-                        );
-                        ui.label(
-                            RichText::new(row.reward_summary)
-                                .strong()
-                                .size(12.5)
-                                .color(if done { INK_MUTED } else { INK }),
-                        );
+                        let title_txt = if is_current_act {
+                            row.reward_summary.to_string()
+                        } else {
+                            format!("Act {} · {}", row.act, row.reward_summary)
+                        };
+                        ui.label(RichText::new(title_txt).font(semi(14.0)).color(if done {
+                            INK_MUTED
+                        } else {
+                            INK
+                        }));
                         if venom_needs_pick {
                             theme::tag_badge(
                                 ui,
                                 "Claimed — pick option",
                                 GOLD_TXT,
                                 GOLD_SOFT,
-                                GOLD_V04,
+                                GOLD,
                             );
                         }
                     });
-                    ui.label(RichText::new(row.label).size(11.0).color(INK_MUTED));
-                });
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if row.requires_right_click {
-                        Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(0xE6, 0xC1, 0x67, 30))
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(9))
-                            .inner_margin(Margin::symmetric(8, 3))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new("Right-click in game")
-                                        .strong()
-                                        .size(10.5)
-                                        .color(GOLD_TXT),
-                                );
-                            });
-                    } else {
-                        ui.label(
-                            RichText::new("Automatic")
-                                .size(10.5)
-                                .color(Color32::from_rgb(0x90, 0xA4, 0xC2)),
-                        );
-                    }
+                    // Location line + quiet mouse icon + `Right-click in game` (or `Automatic`).
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(RichText::new(row.label).font(body(12.0)).color(INK_MUTED));
+                        ui.label(RichText::new("·").font(body(12.0)).color(INK_DIM));
+                        if row.requires_right_click {
+                            paint_mouse_right_click_icon(ui);
+                            ui.label(
+                                RichText::new("Right-click in game")
+                                    .font(body(12.0))
+                                    .color(Color32::from_rgb(0xB4, 0xB4, 0xB4)),
+                            );
+                        } else {
+                            ui.label(RichText::new("Automatic").font(body(12.0)).color(INK_MUTED));
+                        }
+                    });
                 });
             });
 
-            // Verified Campaign Quest Choices attached to `b10` (Act 3 Venom Crypts) or `b12` (5 Act 4 choices).
+            // Quest Choices inset well (`★ Build pick` bronze on neutral border vs `✓ Yours` orange border + soft fill).
             if !attached_choices.is_empty() {
                 for choice in attached_choices {
                     let chosen = chosen_quests.get(choice.id).map(String::as_str);
                     let rec = recommended_quests.get(choice.id).map(String::as_str);
                     Frame::new()
-                        .fill(BG_OBSIDIAN)
-                        .stroke(Stroke::new(1.0, BORDER_V04))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 6))
+                        .fill(BG_INPUT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(10, 8))
                         .show(ui, |ui| {
-                            ui.set_width((inner_w - 18.0).max(120.0));
-                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.set_width((inner_w - 28.0).max(120.0));
+                            ui.spacing_mut().item_spacing.y = 6.0;
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(choice.quest_name)
-                                        .strong()
-                                        .size(11.0)
-                                        .color(CYAN_V04),
+                                        .font(semi(12.0))
+                                        .color(BRONZE),
                                 );
                                 if chosen.is_some() {
                                     ui.with_layout(
@@ -456,7 +585,7 @@ fn render_drawer_bonus_row(
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+                                ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
                                 for opt in choice.options {
                                     let is_selected = chosen == Some(opt.id);
                                     let is_rec = rec.is_some_and(|r| {
@@ -464,37 +593,26 @@ fn render_drawer_bonus_row(
                                             || r.eq_ignore_ascii_case(opt.short_label)
                                             || r.eq_ignore_ascii_case(opt.label)
                                     });
-                                    let btn_lbl = if is_rec {
-                                        format!("★ {}", opt.short_label)
+                                    let btn_lbl = match (is_selected, is_rec) {
+                                        (true, true) => format!("✓ ★ {}", opt.short_label),
+                                        (true, false) => format!("✓ {}", opt.short_label),
+                                        (false, true) => format!("★ {}", opt.short_label),
+                                        (false, false) => opt.short_label.to_string(),
+                                    };
+                                    let (fill, border_col, txt_col) = if is_selected {
+                                        // `✓ Yours`: orange border + soft ember fill!
+                                        (BRAND_SOFT, BRAND, Color32::from_rgb(0xFF, 0xD3, 0xA8))
+                                    } else if is_rec {
+                                        // `★ Build pick`: bronze text on neutral strong border!
+                                        (BG_ELEVATED, BORDER_STRONG, BRONZE)
                                     } else {
-                                        opt.short_label.to_string()
+                                        (BG_ELEVATED, BORDER, INK_BODY)
                                     };
                                     let btn = egui::Button::new(
-                                        RichText::new(btn_lbl).strong().size(10.5).color(
-                                            if is_selected {
-                                                INK
-                                            } else if is_rec {
-                                                GOLD_TXT
-                                            } else {
-                                                INK_MUTED
-                                            },
-                                        ),
+                                        RichText::new(btn_lbl).font(semi(12.0)).color(txt_col),
                                     )
-                                    .fill(if is_selected {
-                                        Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 46)
-                                    } else {
-                                        BG_WELL
-                                    })
-                                    .stroke(Stroke::new(
-                                        1.0,
-                                        if is_selected {
-                                            GREEN
-                                        } else if is_rec {
-                                            GOLD_V04
-                                        } else {
-                                            BORDER_V04
-                                        },
-                                    ))
+                                    .fill(fill)
+                                    .stroke(Stroke::new(1.0, border_col))
                                     .corner_radius(CornerRadius::same(4));
                                     if ui
                                         .add(btn)
@@ -510,7 +628,17 @@ fn render_drawer_bonus_row(
                         });
                 }
             }
-        });
+        })
+        .response;
+
+    // 3px `#FF6A00` left accent bar on current-act bonus cards!
+    if is_current_act {
+        let bar = Rect::from_min_max(
+            pos2(card_resp.rect.left() + 0.5, card_resp.rect.top() + 2.0),
+            pos2(card_resp.rect.left() + 3.5, card_resp.rect.bottom() - 2.0),
+        );
+        ui.painter().rect_filled(bar, CornerRadius::same(2), BRAND);
+    }
 }
 
 // ============================================================================
@@ -581,7 +709,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                         let done_btn = egui::Button::new(
                                             RichText::new("Done")
                                                 .strong()
-                                                .size(11.0)
+                                                .size(12.0)
                                                 .color(INK_MUTED),
                                         )
                                         .fill(Color32::TRANSPARENT)
@@ -616,7 +744,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                 ui.label(
                                     RichText::new("POE 2 CLIENT.TXT PATH (READ-ONLY)")
                                         .strong()
-                                        .size(10.5)
+                                        .size(12.0)
                                         .color(INK_MUTED),
                                 );
                                 ui.horizontal(|ui| {
@@ -630,7 +758,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                                 &mut app.settings_client_log_input,
                                             )
                                             .id_salt("v04_settings_client_log_edit")
-                                            .font(egui::FontId::monospace(11.0))
+                                            .font(egui::FontId::monospace(12.0))
                                             .desired_width(edit_w)
                                             .hint_text("Path to Path of Exile 2\\logs\\Client.txt"),
                                         );
@@ -690,7 +818,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                 ui.label(
                                     RichText::new("POE 2 FILTER FOLDER")
                                         .strong()
-                                        .size(10.5)
+                                        .size(12.0)
                                         .color(INK_MUTED),
                                 );
                                 ui.horizontal(|ui| {
@@ -704,7 +832,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                                 &mut app.settings_poe2_dir_input,
                                             )
                                             .id_salt("v04_settings_poe2_dir_edit")
-                                            .font(egui::FontId::monospace(11.0))
+                                            .font(egui::FontId::monospace(12.0))
                                             .desired_width(edit_w)
                                             .hint_text("Documents\\My Games\\Path of Exile 2"),
                                         );
@@ -761,7 +889,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("ACTIVE TRADE2 LEAGUE")
                                             .strong()
-                                            .size(10.5)
+                                            .size(12.0)
                                             .color(INK_MUTED),
                                     );
                                     egui::ComboBox::from_id_salt("v04_settings_league_combo")
@@ -785,7 +913,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("SELLER STATUS")
                                             .strong()
-                                            .size(10.5)
+                                            .size(12.0)
                                             .color(INK_MUTED),
                                     );
                                     egui::ComboBox::from_id_salt("v04_settings_status_combo")
@@ -818,7 +946,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("BUYOUT CURRENCY")
                                             .strong()
-                                            .size(10.5)
+                                            .size(12.0)
                                             .color(INK_MUTED),
                                     );
                                     egui::ComboBox::from_id_salt("v05_settings_currency_combo")
@@ -845,7 +973,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("MAX GOLD FEE (INSTANT BUYOUT)")
                                             .strong()
-                                            .size(10.5)
+                                            .size(12.0)
                                             .color(INK_MUTED),
                                     );
                                     let fee_resp = ui.add(
@@ -875,7 +1003,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                     RichText::new(
                                         "Cap Trade2 Str / Dex / Int requirements to Character Stat Tally",
                                     )
-                                    .size(11.0)
+                                    .size(12.0)
                                     .color(INK_SECONDARY),
                                 )
                                 .changed()
@@ -899,7 +1027,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                         (format!("✓ Up to date (v{CURRENT_VERSION})"), GREEN_TXT)
                                     }
                                     UpdateStatus::Checking { .. } => {
-                                        (updater::STATUS_CHECKING.to_string(), CYAN_V04)
+                                        (updater::STATUS_CHECKING.to_string(), BRONZE)
                                     }
                                     UpdateStatus::Available(info) => (
                                         format!("v{} available — open Update pill", info.version),
@@ -911,10 +1039,10 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                             info.version,
                                             progress.format_label()
                                         ),
-                                        CYAN_V04,
+                                        BRONZE,
                                     ),
                                     UpdateStatus::Verifying { .. } => {
-                                        (updater::STATUS_VERIFYING.to_string(), CYAN_V04)
+                                        (updater::STATUS_VERIFYING.to_string(), BRONZE)
                                     }
                                     UpdateStatus::ReadyToInstall { info, .. } => {
                                         (format!("v{} verified & ready", info.version), GREEN_TXT)
@@ -926,28 +1054,27 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                         ("Update check failed — retry".to_string(), RED)
                                     }
                                 };
-                                ui.label(RichText::new(status_text).size(11.5).color(status_col));
+                                ui.label(RichText::new(status_text).size(12.0).color(status_col));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         let can_check = !app.updater.is_busy();
                                         let chk_btn = egui::Button::new(
                                             RichText::new("Check Updates")
-                                                .strong()
-                                                .size(11.5)
+                                                .font(semi(12.0))
                                                 .color(if can_check {
-                                                    Color32::from_rgb(0x7D, 0xE6, 0xFC)
+                                                    BRAND_TEXT_LIGHT
                                                 } else {
                                                     INK_DIM
                                                 }),
                                         )
-                                        .fill(Color32::from_rgba_unmultiplied(0x1C, 0xC8, 0xEE, 36))
+                                        .fill(if can_check { BRAND_SOFT } else { BG_ELEVATED })
                                         .stroke(Stroke::new(
                                             1.0,
-                                            if can_check { CYAN_V04 } else { BORDER_V04 },
+                                            if can_check { BRAND } else { BORDER },
                                         ))
                                         .corner_radius(CornerRadius::same(6))
-                                        .min_size(vec2(104.0, 26.0));
+                                        .min_size(vec2(108.0, 28.0));
                                         if ui
                                             .add_enabled(can_check, chk_btn)
                                             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1042,11 +1169,11 @@ fn render_middle_ellipsized_path_field(
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     let hovered = enabled && resp.hovered();
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(4), BG_WELL);
+    painter.rect_filled(rect, CornerRadius::same(6), BG_INPUT);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, if hovered { CYAN_V04 } else { BORDER_HI }),
+        CornerRadius::same(6),
+        Stroke::new(1.0, if hovered { BRAND } else { BORDER_STRONG }),
         StrokeKind::Inside,
     );
     let clip = painter.with_clip_rect(rect.shrink2(vec2(7.0, 1.0)).intersect(ui.clip_rect()));
@@ -1054,7 +1181,7 @@ fn render_middle_ellipsized_path_field(
         pos2(rect.left() + 7.0, rect.center().y),
         Align2::LEFT_CENTER,
         display,
-        egui::FontId::monospace(11.0),
+        mono(12.0),
         if enabled { INK } else { INK_DIM },
     );
     let resp = resp.on_hover_text(format!("{full_path}\nClick to edit path"));
@@ -1066,7 +1193,7 @@ fn render_middle_ellipsized_path_field(
 }
 
 fn settings_ghost_btn(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
-    let btn = egui::Button::new(RichText::new(label).strong().size(11.0).color(if enabled {
+    let btn = egui::Button::new(RichText::new(label).strong().size(12.0).color(if enabled {
         INK_MUTED
     } else {
         INK_DIM
@@ -1115,7 +1242,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.label(
                 RichText::new("Zero web scraping · Official GGG .build JSON + PoB2 Share Code + inline bracket editor")
-                    .size(11.5)
+                    .size(12.0)
                     .color(INK_MUTED),
             );
             ui.add_space(8.0);
@@ -1134,7 +1261,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     ui,
                     "PoB2 Share Code",
                     app.import_modal_tab == ImportModalTab::Pob2,
-                    CYAN,
+                    BRAND,
                 ) {
                     app.import_modal_tab = ImportModalTab::Pob2;
                     app.import_modal_feedback = None;
@@ -1143,7 +1270,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     ui,
                     "Maxroll URL",
                     app.import_modal_tab == ImportModalTab::MaxrollUrl,
-                    CYAN,
+                    BRAND,
                 ) {
                     app.import_modal_tab = ImportModalTab::MaxrollUrl;
                     app.import_modal_feedback = None;
@@ -1163,15 +1290,15 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
 
             match app.import_modal_tab {
                 ImportModalTab::GggBuild => {
-                    theme::plate_frame(CYAN).show(ui, |ui| {
+                    theme::plate_frame(BORDER_STRONG).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new("BUILDPLANNER\\*.BUILD DISCOVERY (1-CLICK IMPORT)")
                                     .monospace()
                                     .strong()
-                                    .size(10.5)
-                                    .color(CYAN),
+                                    .size(12.0)
+                                    .color(BRONZE),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -1188,7 +1315,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                                     "No .build files found in {}\\BuildPlanner\\. Export from Maxroll/PoE 2 Build Planner and click Rescan, or Browse below.",
                                     app.paths.poe2_user_dir.display()
                                 ))
-                                .size(11.0)
+                                .size(12.0)
                                 .color(INK_MUTED),
                             );
                         } else {
@@ -1203,7 +1330,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                                             ui.label(
                                                 RichText::new(&file.filename)
                                                     .monospace()
-                                                    .size(11.5)
+                                                    .size(12.0)
                                                     .color(INK),
                                             );
                                             ui.label(
@@ -1212,7 +1339,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                                                     file.byte_len as f64 / 1024.0
                                                 ))
                                                 .monospace()
-                                                .size(10.5)
+                                                .size(12.0)
                                                 .color(INK_DIM),
                                             );
                                             ui.with_layout(
@@ -1221,9 +1348,9 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                                                     if theme::accent_button(
                                                         ui,
                                                         "Import",
-                                                        CYAN,
-                                                        CYAN_SOFT,
-                                                        CYAN,
+                                                        BRAND_TEXT_LIGHT,
+                                                        BRAND_SOFT,
+                                                        BRAND,
                                                         !busy_install,
                                                     )
                                                     .clicked()
@@ -1245,7 +1372,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                         RichText::new(
                             "Or paste/browse an official PoE 2 1.0 BuildPlanner\\*.build JSON file (<= 2 MiB):",
                         )
-                        .size(11.5)
+                        .size(12.0)
                         .color(INK_SECONDARY),
                     );
                     ui.add_space(4.0);
@@ -1291,9 +1418,9 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                         if theme::accent_button(
                             ui,
                             "Re-Export Active Pack to BuildPlanner\\",
-                            CYAN,
-                            CYAN_SOFT,
-                            CYAN,
+                            BRONZE,
+                            BRAND_SOFT,
+                            BRONZE,
                             !busy_install && active_has_raw_ggg,
                         )
                         .clicked()
@@ -1315,7 +1442,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                             };
                             ui.label(
                                 RichText::new(note)
-                                    .size(11.5)
+                                    .size(12.0)
                                     .color(if active_has_raw_ggg { GREEN } else { GOLD }),
                             );
                         });
@@ -1345,7 +1472,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     ui.checkbox(
                         &mut app.import_pob2_load_gear,
                         RichText::new("Also load PoB2 reference gear into Paper Doll (opt-in)")
-                            .size(11.5)
+                            .size(12.0)
                             .color(INK_SECONDARY),
                     );
                     ui.add_space(6.0);
@@ -1373,7 +1500,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                         RichText::new(
                             "Imports click-by-click passive history, ADR-0006 hover-only +5 attribute hints, leveling skill steps, slot priorities, reference gear, and recommended Act 3–4 quest choices.",
                         )
-                        .size(11.0)
+                        .size(12.0)
                         .color(INK_MUTED),
                     );
                     ui.add_space(8.0);
@@ -1396,7 +1523,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     ui.label(
                         RichText::new(format!("VENDOR REGEX ({bracket_label})"))
                             .monospace()
-                            .size(11.0)
+                            .size(12.0)
                             .color(BRONZE),
                     );
                     ui.add(
@@ -1408,7 +1535,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     ui.label(
                         RichText::new(format!("BRACKET COACHING NOTE ({bracket_label})"))
                             .monospace()
-                            .size(11.0)
+                            .size(12.0)
                             .color(BRONZE),
                     );
                     ui.add(
@@ -1433,7 +1560,7 @@ pub fn render_import_modal(app: &mut CompanionApp, ctx: &egui::Context) {
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(msg)
-                                .size(11.5)
+                                .size(12.0)
                                 .color(if *is_err { RED } else { GREEN }),
                         );
                     });
@@ -1596,7 +1723,7 @@ pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) 
                 LoadoutActionModal::ImportJson { text, error } => {
                     ui.label(
                         RichText::new("Paste a plan-only Build Loadout JSON envelope or load a .json file (<= 2 MiB):")
-                            .size(11.5)
+                            .size(12.0)
                             .color(INK_MUTED),
                     );
                     ui.horizontal(|ui| {
@@ -1621,14 +1748,14 @@ pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) 
                         .show(ui, |ui| {
                             ui.add(
                                 egui::TextEdit::multiline(text)
-                                    .font(egui::FontId::monospace(10.5))
+                                    .font(egui::FontId::monospace(12.0))
                                     .desired_rows(7)
                                     .desired_width(400.0)
                                     .hint_text("{\"schema_version\": 1, \"format\": \"nem-poe2-build-loadout\", ...}"),
                             );
                         });
                     if let Some(err) = error {
-                        ui.label(RichText::new(err.as_str()).size(11.5).color(RED));
+                        ui.label(RichText::new(err.as_str()).size(12.0).color(RED));
                     }
                     ui.horizontal(|ui| {
                         if theme::primary_button(ui, "Import JSON", !text.trim().is_empty())
@@ -1659,7 +1786,7 @@ pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) 
                         RichText::new(
                             "Bundled starters can always be recovered via ⋯ -> Restore Starters.",
                         )
-                        .size(11.0)
+                        .size(12.0)
                         .color(INK_MUTED),
                     );
                     ui.horizontal(|ui| {
@@ -1737,7 +1864,7 @@ pub fn render_offset_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                         RichText::new(
                             "Add jewels, temporary buffs, or missing gear deltas on top of your Character Stat Tally.",
                         )
-                        .size(10.5)
+                        .size(12.0)
                         .color(INK_MUTED),
                     );
 
@@ -1751,7 +1878,7 @@ pub fn render_offset_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                         ("Chaos Res %", &mut offset.chaos_res_offset),
                     ] {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).size(11.0).color(INK_SECONDARY));
+                            ui.label(RichText::new(label).size(12.0).color(INK_SECONDARY));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.add(egui::DragValue::new(val).speed(1).range(-500..=500)).changed() {
                                     changed = true;
@@ -1829,7 +1956,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(3, 5, 10, 175));
+                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 152));
             if resp.clicked()
                 && let Some(pos) = resp.interact_pointer_pos()
                 && !drawer_rect.contains(pos)
@@ -1900,14 +2027,14 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new("Act / Label:")
-                                                .size(11.5)
+                                                .size(12.0)
                                                 .color(INK_MUTED),
                                         );
                                         ui.add(
                                             egui::TextEdit::singleline(&mut draft.act_hint)
                                                 .desired_width(150.0),
                                         );
-                                        ui.label(RichText::new("Lv:").size(11.5).color(INK_MUTED));
+                                        ui.label(RichText::new("Lv:").size(12.0).color(INK_MUTED));
                                         ui.add(
                                             egui::DragValue::new(&mut draft.min_level)
                                                 .range(1..=100),
@@ -1947,8 +2074,8 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                                     ))
                                                     .monospace()
                                                     .strong()
-                                                    .size(10.5)
-                                                    .color(CYAN_V04),
+                                                    .size(12.0)
+                                                    .color(BRONZE),
                                                 );
                                                 if !draft_floor.unknown_gems.is_empty() {
                                                     theme::tag_badge(
@@ -1971,7 +2098,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                         ui.label(
                                             RichText::new("ACTIVE SKILL GEMS & SUPPORTS")
                                                 .strong()
-                                                .size(10.5)
+                                                .size(12.0)
                                                 .color(BRAND),
                                         );
                                         ui.with_layout(
@@ -2007,7 +2134,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                                 ui.horizontal(|ui| {
                                                     ui.label(
                                                         RichText::new("Skill:")
-                                                            .size(10.5)
+                                                            .size(12.0)
                                                             .color(INK_MUTED),
                                                     );
                                                     ui.add(
@@ -2070,7 +2197,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                                             "⚠ Unknown support: {}",
                                                             unk_sups.join(", ")
                                                         ))
-                                                        .size(9.5)
+                                                        .size(12.0)
                                                         .color(GOLD_TXT),
                                                     );
                                                 }
@@ -2086,8 +2213,8 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                         ui.label(
                                             RichText::new("SPIRIT GEMS")
                                                 .strong()
-                                                .size(10.5)
-                                                .color(CYAN_V04),
+                                                .size(12.0)
+                                                .color(BRONZE),
                                         );
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
@@ -2133,7 +2260,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("GEAR PRIORITY LADDER (#1–#6) & BASE ADVICE")
                                             .strong()
-                                            .size(10.5)
+                                            .size(12.0)
                                             .color(BRAND),
                                     );
                                     ui.horizontal_wrapped(|ui| {
@@ -2172,7 +2299,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                         ui.horizontal(|ui| {
                                             ui.label(
                                                 RichText::new("Base:")
-                                                    .size(10.5)
+                                                    .size(12.0)
                                                     .color(INK_MUTED),
                                             );
                                             if ui
@@ -2191,7 +2318,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                                 gp.leveling_unique.clone().unwrap_or_default();
                                             ui.label(
                                                 RichText::new("Unique:")
-                                                    .size(10.5)
+                                                    .size(12.0)
                                                     .color(INK_MUTED),
                                             );
                                             if ui
@@ -2211,7 +2338,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                             gp.base_implicit_advice.clone().unwrap_or_default();
                                         ui.label(
                                             RichText::new("Base / Implicit Advice:")
-                                                .size(10.5)
+                                                .size(12.0)
                                                 .color(INK_MUTED),
                                         );
                                         if ui
@@ -2232,7 +2359,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                                     RichText::new(format!("#{}", idx + 1))
                                                         .monospace()
                                                         .strong()
-                                                        .size(10.5)
+                                                        .size(12.0)
                                                         .color(if idx < 3 {
                                                             BRAND
                                                         } else {
@@ -2254,19 +2381,19 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("Vendor Search Regex:")
                                             .strong()
-                                            .size(11.0)
+                                            .size(12.0)
                                             .color(INK_MUTED),
                                     );
                                     ui.add(
                                         egui::TextEdit::singleline(&mut draft.vendor_regex)
-                                            .font(egui::FontId::monospace(11.0))
+                                            .font(egui::FontId::monospace(12.0))
                                             .desired_width(body_w - 16.0),
                                     );
 
                                     ui.label(
                                         RichText::new("Coaching Notes:")
                                             .strong()
-                                            .size(11.0)
+                                            .size(12.0)
                                             .color(INK_MUTED),
                                     );
                                     ui.add(
@@ -2279,13 +2406,13 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                     ui.label(
                                         RichText::new("STAGE STRUCTURE (SPLIT / MERGE)")
                                             .strong()
-                                            .size(10.5)
+                                            .size(12.0)
                                             .color(BRONZE),
                                     );
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new("Split at level:")
-                                                .size(11.5)
+                                                .size(12.0)
                                                 .color(INK_MUTED),
                                         );
                                         ui.add(
@@ -2305,9 +2432,9 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                         if theme::accent_button(
                                             ui,
                                             "Split Stage",
-                                            CYAN,
-                                            CYAN_SOFT,
-                                            CYAN,
+                                            BRAND_TEXT_LIGHT,
+                                            BRAND_SOFT,
+                                            BRAND,
                                             can_split,
                                         )
                                         .clicked()
@@ -2426,7 +2553,7 @@ pub fn render_pob2_gear_confirm_modal(app: &mut CompanionApp, ctx: &egui::Contex
                             "The following live equipped slots will be overwritten: {}. Untouched slots stay preserved unless cleared below.",
                             conflict_names.join(", ")
                         ))
-                        .size(11.5)
+                        .size(12.0)
                         .color(GOLD_TXT),
                     )
                     .wrap(),
@@ -2435,7 +2562,7 @@ pub fn render_pob2_gear_confirm_modal(app: &mut CompanionApp, ctx: &egui::Contex
             ui.checkbox(
                 &mut app.pob2_gear_clear_others,
                 RichText::new("Clear other slots first")
-                    .size(11.5)
+                    .size(12.0)
                     .color(INK_SECONDARY),
             );
             ui.horizontal(|ui| {
@@ -2456,10 +2583,78 @@ pub fn render_pob2_gear_confirm_modal(app: &mut CompanionApp, ctx: &egui::Contex
     }
 }
 
+/// Confirmation modal guarding destructive Clear All Equipped Gear actions.
+pub fn render_clear_gear_confirm_modal(app: &mut CompanionApp, ctx: &egui::Context) {
+    if !app.confirm_clear_all_gear_open {
+        return;
+    }
+    let equipped_count = app
+        .session
+        .active_equipped_gear()
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if equipped_count == 0 {
+        app.confirm_clear_all_gear_open = false;
+        return;
+    }
+    let build_name = app
+        .session
+        .active_build()
+        .map(|b| b.name.clone())
+        .unwrap_or_else(|| "this build".to_string());
+
+    let mut open = true;
+    let mut confirm_req = false;
+    let mut cancel_req = false;
+
+    egui::Window::new("Clear All Equipped Gear")
+        .id(egui::Id::unique("v05_clear_gear_confirm_modal"))
+        .collapsible(false)
+        .resizable(false)
+        .default_width(400.0)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.label(
+                RichText::new(format!(
+                    "Clear all {equipped_count} equipped gear slot(s) for '{build_name}'?"
+                ))
+                .strong()
+                .size(12.5)
+                .color(INK),
+            );
+            ui.label(
+                RichText::new(
+                    "This removes equipped items across Weapon Sets I & II. You can restore them immediately with Undo Clear.",
+                )
+                .size(12.0)
+                .color(INK_MUTED),
+            );
+            ui.horizontal(|ui| {
+                if theme::accent_button(ui, "Clear All Gear", RED, RED_SOFT, RED, true).clicked() {
+                    confirm_req = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel_req = true;
+                }
+            });
+        });
+
+    if confirm_req {
+        let _ = app.confirm_clear_all_equipped_gear();
+    } else if cancel_req || !open {
+        app.cancel_clear_all_equipped_gear();
+    }
+}
+
 #[allow(dead_code)]
 fn _unused_imports_guard() {
     let _ = (
         BG_ELEVATED,
+        BG_OBSIDIAN,
+        BG_PLATE,
+        BG_WELL,
         BORDER,
         BORDER_STRONG,
         GOLD_V04,

@@ -2,6 +2,7 @@
 //! dispatch, read-only `Client.txt` polling, user-initiated NeverSink quick-deploy,
 //! and locked Option A1 update apply ordering.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,16 +11,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use nem_poe2_core::{
     AppPaths, BuildImportInput, CompanionSession, DeployedFilterInfo, DiscoveredBuildFile,
-    EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority, LevelBracket, MAX_GGG_BUILD_BYTES,
-    NeverSinkDeployReceipt, NeverSinkStrictness, RegexMatchMode, ResistanceKind, SessionEffect,
-    SessionEvent, SlotRegexSelection, Trade2AttrCaps, Trade2SearchPlan, Trade2Settings,
-    Trade2Status, TreeHitIndex, WeaponSet, build_slot_regex,
-    build_trade2_equipped_slot_search_with_options, build_trade2_slot_search_with_options,
-    build_trade2_unique_search, canonicalize_legacy_build_id, detect_default_client_log_path,
-    export_build_loadout_json, export_ggg_build, import_build, load_embedded_tree,
-    load_session_with_migration_flag, parse_maxroll_poe2_url, parse_poe2_clipboard_items,
-    sanitize_display_name, save_session_atomic, scan_build_planner_dir, warm_embedded_tree_async,
-    write_ggg_build_export,
+    EquippedItem, EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority, LevelBracket,
+    MAX_GGG_BUILD_BYTES, MAX_TRADE2_STATS_PER_QUERY, NeverSinkDeployReceipt, NeverSinkStrictness,
+    RegexMatchMode, ResistanceKind, STATE_FILENAME, SessionEffect, SessionEvent,
+    SlotRegexSelection, Trade2AttrCaps, Trade2SearchPlan, Trade2Settings, Trade2Status,
+    TreeHitIndex, WeaponSet, build_slot_regex, build_trade2_equipped_slot_search_with_options,
+    build_trade2_slot_search_with_options, build_trade2_unique_search,
+    canonicalize_legacy_build_id, detect_default_client_log_path, export_build_loadout_json,
+    export_ggg_build, import_build, is_generic_elemental_resistance_priority, load_embedded_tree,
+    load_session_for_startup, parse_maxroll_poe2_url, parse_poe2_clipboard_items,
+    preserve_corrupt_state_file, resolve_trade2_stat_id, sanitize_display_name,
+    save_session_atomic, save_session_atomic_with_warning, scan_build_planner_dir,
+    warm_embedded_tree_async, write_ggg_build_export,
 };
 use serde::{Deserialize, Serialize};
 
@@ -212,6 +215,22 @@ pub struct Toast {
     pub expires_at: f64,
 }
 
+const MAX_GEAR_UNDO_HISTORY: usize = 16;
+
+/// In-memory undo snapshot captured before destructive equipped-gear clears or
+/// PoB2 reference gear loads so changes can be undone cleanly without ever
+/// overwriting newer manually pasted items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearedGearUndoSnapshot {
+    pub build_id: String,
+    pub slots: BTreeMap<EquippedSlot, EquippedItem>,
+    pub description: String,
+    /// When `true`, restoring replaces the build's equipped map verbatim (used
+    /// for PoB2-load rollback; automatically invalidated if any item is pasted).
+    /// When `false`, restoring only fills currently empty slots.
+    pub replace_all: bool,
+}
+
 /// Interactive per-slot PoE 2 stash/vendor upgrade regex builder state (Tab 1).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlotRegexBuilderState {
@@ -309,6 +328,11 @@ pub struct CompanionApp {
     pub cli_forced_size: Option<[f32; 2]>,
     pub selected_paper_doll_slot: EquippedSlot,
     pub paper_doll_icons: PaperDollIconCache,
+    pub brand_icon_tex: Option<egui::TextureHandle>,
+    /// Active Passive Tree camera toolbar preset (`0=Fit Step, 1=Class Start, 2=Ascendancy, 3=Full Tree`).
+    pub tree_active_preset: u8,
+    /// Per-(build, stage, slot) user-selected Trade2 stat indices (capped at `MAX_TRADE2_STATS_PER_QUERY`).
+    pub trade2_slot_stat_selection: BTreeMap<(String, usize, EquippedSlot), BTreeSet<usize>>,
 
     // C6 Official NeverSink PoE 2 Quick-Deploy ephemeral UI state.
     pub neversink_deploying: bool,
@@ -370,6 +394,13 @@ pub struct CompanionApp {
     pub pob2_gear_confirm_open: bool,
     pub pob2_gear_clear_others: bool,
 
+    // Destructive gear-clear confirmation modal & Undo stack safeguard.
+    pub confirm_clear_all_gear_open: bool,
+    pub gear_clear_undo_stack: Vec<ClearedGearUndoSnapshot>,
+    /// Set when an unreadable `state.json` could not be safely copied to a
+    /// `.corrupt.*` backup on startup, blocking any overwrite of `state.json`.
+    pub state_persist_blocked: bool,
+
     pub toast: Option<Toast>,
     pub current_ui_time: f64,
     initial_window_applied: bool,
@@ -408,18 +439,52 @@ impl CompanionApp {
 
         let mut startup_notice = None;
         let mut persist_seed_state = false;
-        let mut session = match load_session_with_migration_flag(&paths.data_dir) {
-            Ok(Some((loaded, migrated_or_sanitized))) => {
-                if migrated_or_sanitized {
+        let mut state_persist_blocked = false;
+        let mut load_failed = false;
+        let mut session = match load_session_for_startup(&paths.data_dir) {
+            Ok(Some(report)) => {
+                if report.needs_persist {
                     persist_seed_state = true;
                 }
-                loaded
+                if report.recovered_from_backup {
+                    if let Some(preserved_path) = report.preserved_corrupt_path {
+                        startup_notice = Some(format!(
+                            "Recovered previous backup state.json.bak because state.json was unreadable; preserved corrupt file at {}.",
+                            preserved_path.display()
+                        ));
+                    } else if let Some(copy_err) = report.preservation_error {
+                        state_persist_blocked = true;
+                        startup_notice = Some(format!(
+                            "Recovered previous backup state.json.bak in memory, but failed to back up corrupt state.json ({copy_err}); saving to state.json is paused to protect the existing file on disk."
+                        ));
+                    }
+                }
+                report.session
             }
             Ok(None) => CompanionSession::new(),
             Err(err) => {
-                startup_notice = Some(format!(
-                    "Could not load saved state.json ({err}); started fresh session."
-                ));
+                load_failed = true;
+                let state_path = paths.data_dir.join(STATE_FILENAME);
+                if state_path.exists() {
+                    match preserve_corrupt_state_file(&paths.data_dir) {
+                        Ok(preserved_path) => {
+                            startup_notice = Some(format!(
+                                "Could not load saved state.json ({err}); preserved corrupt copy at {} and started fresh session.",
+                                preserved_path.display()
+                            ));
+                        }
+                        Err(copy_err) => {
+                            state_persist_blocked = true;
+                            startup_notice = Some(format!(
+                                "Could not load saved state.json ({err}) and failed to preserve a backup copy ({copy_err}); saving to state.json is paused to protect the existing file on disk."
+                            ));
+                        }
+                    }
+                } else {
+                    startup_notice = Some(format!(
+                        "Could not load saved state.json ({err}); started fresh session."
+                    ));
+                }
                 CompanionSession::new()
             }
         };
@@ -457,8 +522,16 @@ impl CompanionApp {
                 session.set_client_log_watermark(log_path.clone(), 0);
             }
         }
-        if persist_seed_state {
-            let _ = save_session_atomic(&paths.data_dir, &session);
+        if persist_seed_state
+            && !load_failed
+            && !state_persist_blocked
+            && let Err(save_err) = save_session_atomic(&paths.data_dir, &session)
+        {
+            let msg = format!("Could not persist startup state.json ({save_err}).");
+            startup_notice = Some(match startup_notice {
+                Some(prev) => format!("{prev} | {msg}"),
+                None => msg,
+            });
         }
 
         let window_mode = WindowModeController::load_from_dir(&paths.data_dir);
@@ -527,6 +600,9 @@ impl CompanionApp {
             cli_forced_size: None,
             selected_paper_doll_slot: initial_paper_doll_slot,
             paper_doll_icons: PaperDollIconCache::default(),
+            brand_icon_tex: crate::theme::load_brand_icon_texture(ctx),
+            tree_active_preset: 0,
+            trade2_slot_stat_selection: BTreeMap::new(),
             neversink_deploying: false,
             neversink_last_error: None,
             neversink_last_receipt: None,
@@ -575,6 +651,9 @@ impl CompanionApp {
             import_pob2_load_gear: false,
             pob2_gear_confirm_open: false,
             pob2_gear_clear_others: false,
+            confirm_clear_all_gear_open: false,
+            gear_clear_undo_stack: Vec::new(),
+            state_persist_blocked,
             toast: None,
             current_ui_time: 0.0,
             initial_window_applied: false,
@@ -712,7 +791,12 @@ impl CompanionApp {
             .find(|b| b.id == build_id)
             .map(|b| b.name.clone())
             .unwrap_or_else(|| build_id.clone());
-        self.dispatch_session_event(SessionEvent::DeleteBuildPack { build_id });
+        self.dispatch_session_event(SessionEvent::DeleteBuildPack {
+            build_id: build_id.clone(),
+        });
+        self.gear_clear_undo_stack
+            .retain(|u| u.build_id != build_id);
+        self.confirm_clear_all_gear_open = false;
         self.confirm_delete_build_id = None;
         self.renaming_build_id = None;
         self.rename_build_input.clear();
@@ -814,6 +898,14 @@ impl CompanionApp {
     /// Dispatches `Escape` (closing drawer/popover/modals) and `Ctrl+1..3` tab switches.
     pub fn handle_tab_shortcuts(&mut self, ctx: &egui::Context) -> bool {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            if self.confirm_clear_all_gear_open {
+                self.confirm_clear_all_gear_open = false;
+                return true;
+            }
+            if self.pob2_gear_confirm_open {
+                self.pob2_gear_confirm_open = false;
+                return true;
+            }
             if self.loadout_action_modal.is_some() {
                 self.loadout_action_modal = None;
                 return true;
@@ -845,6 +937,8 @@ impl CompanionApp {
             || self.settings_popover_open
             || self.loadout_action_modal.is_some()
             || self.edit_stage_drawer_open
+            || self.confirm_clear_all_gear_open
+            || self.pob2_gear_confirm_open
             || self.window_mode.is_minibar()
         {
             return false;
@@ -895,6 +989,7 @@ impl CompanionApp {
             self.persist_active_build_selection();
         }
         self.dispatch_session_event(SessionEvent::SelectBuild { build_id });
+        self.confirm_clear_all_gear_open = false;
         self.renaming_build_id = None;
         self.confirm_delete_build_id = None;
 
@@ -975,19 +1070,17 @@ impl CompanionApp {
         if build_id.is_empty() {
             return;
         }
+        let target_lv = self
+            .session
+            .character_progress_level(&build_id)
+            .unwrap_or(self.session.local_status.level);
         self.dispatch_session_event(SessionEvent::ResumeLiveStage { build_id });
         let target_idx = self
             .session
             .saved_bracket_index_for_active_build()
             .unwrap_or(0);
         self.apply_bracket_and_step_ui(target_idx, None);
-        self.set_toast(
-            format!(
-                "Resumed live tracking (Lv {}).",
-                self.session.local_status.level
-            ),
-            false,
-        );
+        self.set_toast(format!("Resumed live tracking (Lv {target_lv})."), false);
     }
 
     /// Opens the slide-over `Edit Stage` drawer for `stage_idx`.
@@ -1242,6 +1335,12 @@ impl CompanionApp {
 
     /// Flushes `state.json` and `window_state.json` atomically into `data_dir`.
     pub fn flush_state_atomic(&mut self) -> Result<(), String> {
+        if self.state_persist_blocked {
+            return Err(
+                "saving state.json is paused because an unreadable state.json could not be backed up"
+                    .to_string(),
+            );
+        }
         save_session_atomic(&self.paths.data_dir, &self.session)
             .map_err(|err| format!("failed to persist state.json: {err}"))?;
         self.window_mode
@@ -1337,11 +1436,18 @@ impl CompanionApp {
     /// Applies a `SessionEvent` through the pure `CompanionSession` reducer and
     /// executes the returned `Vec<SessionEffect>` on the main UI loop.
     pub fn dispatch_session_event(&mut self, event: SessionEvent) {
-        let effects = self.session.apply(event);
-        self.apply_session_effects(effects);
+        let _ = self.dispatch_session_event_with_persist_status(event);
     }
 
-    fn apply_session_effects(&mut self, effects: Vec<SessionEffect>) {
+    fn dispatch_session_event_with_persist_status(
+        &mut self,
+        event: SessionEvent,
+    ) -> Option<String> {
+        let effects = self.session.apply(event);
+        self.apply_session_effects(effects)
+    }
+
+    fn apply_session_effects(&mut self, effects: Vec<SessionEffect>) -> Option<String> {
         let mut persist_needed = false;
 
         for effect in effects {
@@ -1392,10 +1498,29 @@ impl CompanionApp {
             }
         }
 
-        if persist_needed && let Err(err) = save_session_atomic(&self.paths.data_dir, &self.session)
-        {
-            self.set_toast(format!("Failed saving state.json: {err}"), true);
+        if persist_needed {
+            if self.state_persist_blocked {
+                let msg =
+                    "Saving state.json is paused to protect an unbacked-up unreadable state.json."
+                        .to_string();
+                self.set_toast(msg.clone(), true);
+                return Some(msg);
+            }
+            match save_session_atomic_with_warning(&self.paths.data_dir, &self.session) {
+                Ok((_, Some(warn))) => {
+                    let msg = format!("Saved state.json, but {warn}.");
+                    self.set_toast(msg.clone(), true);
+                    return Some(msg);
+                }
+                Ok((_, None)) => {}
+                Err(err) => {
+                    let msg = format!("Failed saving state.json: {err}");
+                    self.set_toast(msg.clone(), true);
+                    return Some(msg);
+                }
+            }
         }
+        None
     }
 
     /// Updates official Trade2 settings via the session reducer and syncs Settings inputs.
@@ -1492,20 +1617,140 @@ impl CompanionApp {
         tally.resistance_flex().primary_target
     }
 
+    fn trade2_stat_selection_key(&self, slot: EquippedSlot) -> (String, usize, EquippedSlot) {
+        (
+            self.session.active_build_id.clone(),
+            self.selected_bracket_idx,
+            slot,
+        )
+    }
+
+    /// Computes the exact active Trade2 stat indices (`<= MAX_TRADE2_STATS_PER_QUERY`)
+    /// for `(active_build, selected_stage, slot)` so UI `USE` checkboxes, the
+    /// `Stats: X/Y checked` chip, and the generated Trade2 URL always agree 100%.
+    pub fn effective_trade2_stat_indices(
+        &self,
+        slot: EquippedSlot,
+        gp: &GearSlotPriority,
+    ) -> BTreeSet<usize> {
+        let total = gp.ranked_stats.len().min(6);
+        let key = self.trade2_stat_selection_key(slot);
+        if let Some(custom) = self.trade2_slot_stat_selection.get(&key) {
+            return custom
+                .iter()
+                .copied()
+                .filter(|&i| i < total)
+                .take(MAX_TRADE2_STATS_PER_QUERY)
+                .collect();
+        }
+        // Default selection mirrors trade_search.rs resolution: up to 5 distinct mappable stats.
+        let flex_target = self.active_resistance_flex_target();
+        let mut seen_ids: HashSet<&'static str> = HashSet::new();
+        let mut out = BTreeSet::new();
+        for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
+            if out.len() >= MAX_TRADE2_STATS_PER_QUERY {
+                break;
+            }
+            let stat_id = if let Some(target) = flex_target
+                && is_generic_elemental_resistance_priority(raw_stat)
+            {
+                Some(target.trade2_stat_id())
+            } else {
+                resolve_trade2_stat_id(raw_stat)
+            };
+            if let Some(id) = stat_id
+                && seen_ids.insert(id)
+            {
+                out.insert(idx);
+            }
+        }
+        out
+    }
+
+    /// Returns whether priority stat `rank_idx` (`0..6`) for `slot` in the active
+    /// build and stage is checked for inclusion in the dynamic Trade2 query.
+    pub fn is_trade2_stat_included(&self, slot: EquippedSlot, rank_idx: usize) -> bool {
+        if let Some(gs) = slot.to_gear_slot()
+            && let Some(gp) = self
+                .session
+                .active_build()
+                .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+                .and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs))
+        {
+            return self
+                .effective_trade2_stat_indices(slot, gp)
+                .contains(&rank_idx);
+        }
+        let key = self.trade2_stat_selection_key(slot);
+        if let Some(selected) = self.trade2_slot_stat_selection.get(&key) {
+            selected.contains(&rank_idx)
+        } else {
+            rank_idx < MAX_TRADE2_STATS_PER_QUERY
+        }
+    }
+
+    /// Toggles the `USE` checkbox for priority stat `rank_idx` on `(active_build, stage, slot)`,
+    /// enforcing the PoE 2 Trade2 `MAX_TRADE2_STATS_PER_QUERY` (5) cap so checked boxes and
+    /// the generated Trade2 query never disagree.
+    pub fn toggle_trade2_stat_included(
+        &mut self,
+        slot: EquippedSlot,
+        rank_idx: usize,
+        total_stats: usize,
+    ) {
+        let initial = slot
+            .to_gear_slot()
+            .and_then(|gs| {
+                self.session
+                    .active_build()
+                    .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+                    .and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs))
+                    .map(|gp| self.effective_trade2_stat_indices(slot, gp))
+            })
+            .unwrap_or_else(|| (0..total_stats.min(MAX_TRADE2_STATS_PER_QUERY)).collect());
+        let key = self.trade2_stat_selection_key(slot);
+        let entry = self
+            .trade2_slot_stat_selection
+            .entry(key)
+            .or_insert(initial);
+        if !entry.remove(&rank_idx) && entry.len() < MAX_TRADE2_STATS_PER_QUERY {
+            entry.insert(rank_idx);
+        }
+    }
+
     /// Builds a deterministic official Trade2 search plan for ANY of the 17 logical
-    /// [`EquippedSlot`]s with live Resistance Auto-Flex (`v0.5.0`).
+    /// [`EquippedSlot`]s with live Resistance Auto-Flex (`v0.5.0`) and Tab 3 `USE`
+    /// stat checkbox overrides (strictly matching `effective_trade2_stat_indices`).
     pub fn build_trade2_plan_for_equipped_slot(&self, slot: EquippedSlot) -> Trade2SearchPlan {
         let bracket = self
             .session
             .active_build()
             .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let filtered_bracket: Option<LevelBracket> =
+            if let (Some(bk), Some(gs)) = (bracket, slot.to_gear_slot()) {
+                let mut cloned = bk.clone();
+                if let Some(gp) = cloned.gear_priorities.iter_mut().find(|g| g.slot == gs) {
+                    let included = self.effective_trade2_stat_indices(slot, gp);
+                    gp.ranked_stats = gp
+                        .ranked_stats
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, _)| included.contains(idx))
+                        .map(|(_, s)| s.clone())
+                        .collect();
+                }
+                Some(cloned)
+            } else {
+                None
+            };
+        let effective_bracket = filtered_bracket.as_ref().or(bracket);
         let equipped_item = self
             .session
             .active_equipped_gear()
             .and_then(|map| map.get(&slot));
         build_trade2_equipped_slot_search_with_options(
             slot,
-            bracket,
+            effective_bracket,
             equipped_item,
             &self.session.local_status,
             &self.session.trade2_settings,
@@ -1645,7 +1890,12 @@ impl CompanionApp {
             selected_slot,
             now_unix_ms(),
         );
-        self.apply_session_effects(effects);
+        if !outcome.equipped_slots.is_empty() {
+            let written_slots: Vec<EquippedSlot> =
+                outcome.equipped_slots.iter().map(|(s, _)| *s).collect();
+            self.prune_gear_undo_on_manual_write(&written_slots);
+        }
+        let persist_issue = self.apply_session_effects(effects);
 
         let (msg, is_error) = if !outcome.equipped_slots.is_empty() {
             let mut summary = if outcome.equipped_slots.len() == 1 {
@@ -1690,8 +1940,14 @@ impl CompanionApp {
             )
         };
 
-        self.last_gear_paste_feedback = Some((msg.clone(), is_error));
-        self.set_toast(msg, is_error);
+        if let Some(err_msg) = persist_issue {
+            let combined = format!("{msg} ({err_msg})");
+            self.last_gear_paste_feedback = Some((combined.clone(), true));
+            self.set_toast(combined, true);
+        } else {
+            self.last_gear_paste_feedback = Some((msg.clone(), is_error));
+            self.set_toast(msg, is_error);
+        }
         outcome
     }
 
@@ -1888,6 +2144,208 @@ impl CompanionApp {
         }
     }
 
+    /// Requests clearing all equipped gear on the active build by opening a
+    /// confirmation modal (never wipes gear on a single click).
+    pub fn request_clear_all_equipped_gear(&mut self) -> bool {
+        let has_gear = self
+            .session
+            .active_equipped_gear()
+            .is_some_and(|m| !m.is_empty());
+        if !has_gear {
+            self.confirm_clear_all_gear_open = false;
+            return false;
+        }
+        self.confirm_clear_all_gear_open = true;
+        true
+    }
+
+    /// Dismisses the Clear All Gear confirmation modal without modifying equipped gear.
+    pub fn cancel_clear_all_equipped_gear(&mut self) {
+        self.confirm_clear_all_gear_open = false;
+    }
+
+    fn push_gear_undo_snapshot(&mut self, snapshot: ClearedGearUndoSnapshot) {
+        self.gear_clear_undo_stack.push(snapshot);
+        if self.gear_clear_undo_stack.len() > MAX_GEAR_UNDO_HISTORY {
+            let overflow = self.gear_clear_undo_stack.len() - MAX_GEAR_UNDO_HISTORY;
+            self.gear_clear_undo_stack.drain(0..overflow);
+        }
+    }
+
+    /// Updates active-build undo snapshots whenever slots are manually pasted:
+    /// - For `replace_all` (PoB2-load) snapshots, writes the newly equipped item(s)
+    ///   into `snap.slots` so Undo still restores all untouched pre-load slots (and
+    ///   removes PoB2-added non-pasted slots) while keeping the newly pasted item(s)
+    ///   intact; drops the snapshot only if it becomes identical to current gear (`N1`).
+    /// - For clear-undo snapshots (`replace_all == false`), removes written slots so
+    ///   Undo Clear can never overwrite newer items (`F1`).
+    fn prune_gear_undo_on_manual_write(&mut self, written_slots: &[EquippedSlot]) {
+        if written_slots.is_empty() {
+            return;
+        }
+        let active_id = self.session.active_build_id.as_str();
+        let current_gear = self
+            .session
+            .equipped_gear
+            .get(active_id)
+            .cloned()
+            .unwrap_or_default();
+        self.gear_clear_undo_stack.retain_mut(|snap| {
+            if snap.build_id != active_id {
+                return true;
+            }
+            if snap.replace_all {
+                for slot in written_slots {
+                    if let Some(item) = current_gear.get(slot) {
+                        snap.slots.insert(*slot, item.clone());
+                    }
+                }
+                return snap.slots != current_gear;
+            }
+            for slot in written_slots {
+                snap.slots.remove(slot);
+            }
+            !snap.slots.is_empty()
+        });
+    }
+
+    fn set_toast_preserving_persist_issue(
+        &mut self,
+        msg: String,
+        is_error: bool,
+        persist_issue: Option<String>,
+    ) {
+        if let Some(err_msg) = persist_issue {
+            self.set_toast(format!("{msg} ({err_msg})"), true);
+        } else {
+            self.set_toast(msg, is_error);
+        }
+    }
+
+    /// Executes a confirmed Clear All Equipped Gear action, pushing an in-memory
+    /// Undo snapshot onto the stack so cleared gear can be restored in 1 click.
+    pub fn confirm_clear_all_equipped_gear(&mut self) -> usize {
+        self.confirm_clear_all_gear_open = false;
+        let build_id = self.session.active_build_id.clone();
+        let Some(existing) = self.session.active_equipped_gear().cloned() else {
+            return 0;
+        };
+        if existing.is_empty() {
+            return 0;
+        }
+        let count = existing.len();
+        self.push_gear_undo_snapshot(ClearedGearUndoSnapshot {
+            build_id,
+            slots: existing,
+            description: format!("all {count} cleared slot(s)"),
+            replace_all: false,
+        });
+        let persist_issue =
+            self.dispatch_session_event_with_persist_status(SessionEvent::ClearAllEquippedGear);
+        self.set_toast_preserving_persist_issue(
+            format!("Cleared {count} equipped gear slot(s). Click Undo Clear to restore."),
+            false,
+            persist_issue,
+        );
+        count
+    }
+
+    /// Clears a single equipped gear slot on the active build while pushing an
+    /// Undo snapshot onto the stack without clobbering prior Clear All snapshots (`F4`).
+    pub fn clear_equipped_slot_with_undo(&mut self, slot: EquippedSlot) -> bool {
+        let build_id = self.session.active_build_id.clone();
+        let Some(item) = self
+            .session
+            .active_equipped_gear()
+            .and_then(|m| m.get(&slot))
+            .cloned()
+        else {
+            return false;
+        };
+        let mut slots = BTreeMap::new();
+        slots.insert(slot, item);
+        self.push_gear_undo_snapshot(ClearedGearUndoSnapshot {
+            build_id,
+            slots,
+            description: slot.display_name().to_string(),
+            replace_all: false,
+        });
+        let persist_issue = self
+            .dispatch_session_event_with_persist_status(SessionEvent::ClearEquippedSlot { slot });
+        self.set_toast_preserving_persist_issue(
+            format!(
+                "Cleared {} slot. Click Undo Clear to restore.",
+                slot.display_name()
+            ),
+            false,
+            persist_issue,
+        );
+        true
+    }
+
+    /// Restores the most recent Undo snapshot for the active build if available.
+    /// Non-PoB2 snapshots restore strictly into empty slots so newer items are
+    /// never overwritten (`F1`); PoB2-load snapshots restore the exact pre-load map (`F5`).
+    pub fn undo_last_gear_clear(&mut self) -> usize {
+        let active_id = self.session.active_build_id.as_str();
+        let Some(pos) = self
+            .gear_clear_undo_stack
+            .iter()
+            .rposition(|u| u.build_id == active_id)
+        else {
+            return 0;
+        };
+        let snapshot = self.gear_clear_undo_stack.remove(pos);
+        let desc = snapshot.description;
+        let restored_count = if snapshot.replace_all {
+            let before = self
+                .session
+                .active_equipped_gear()
+                .cloned()
+                .unwrap_or_default();
+            if before == snapshot.slots {
+                0
+            } else {
+                snapshot.slots.len().max(before.len())
+            }
+        } else {
+            let occupied = self.session.active_equipped_gear();
+            snapshot
+                .slots
+                .keys()
+                .filter(|slot| occupied.is_none_or(|m| !m.contains_key(slot)))
+                .count()
+        };
+        let persist_issue =
+            self.dispatch_session_event_with_persist_status(SessionEvent::RestoreEquippedGear {
+                build_id: snapshot.build_id,
+                items: snapshot.slots,
+                replace_all: snapshot.replace_all,
+            });
+        if restored_count > 0 {
+            self.set_toast_preserving_persist_issue(
+                format!("Restored {desc}."),
+                false,
+                persist_issue,
+            );
+        } else {
+            self.set_toast_preserving_persist_issue(
+                "Skipped Undo Clear because those slot(s) already contain newer gear.".to_string(),
+                false,
+                persist_issue,
+            );
+        }
+        restored_count
+    }
+
+    /// Returns `true` when an Undo snapshot is available for the active build.
+    pub fn has_gear_clear_undo_for_active_build(&self) -> bool {
+        let active_id = self.session.active_build_id.as_str();
+        self.gear_clear_undo_stack
+            .iter()
+            .any(|u| u.build_id == active_id && (u.replace_all || !u.slots.is_empty()))
+    }
+
     /// Loads PoB2 reference gear for the currently selected stage (with Ticket 06
     /// fallback to nearest earlier / first non-empty stage), replacing ONLY
     /// supplied slots unless `clear_other_slots` is `true`.
@@ -1901,21 +2359,50 @@ impl CompanionApp {
             self.pob2_gear_confirm_open = false;
             return 0;
         };
-        self.dispatch_session_event(SessionEvent::LoadPob2ReferenceGear {
-            build_id,
-            stage_idx: self.selected_bracket_idx,
-            clear_other_slots,
-        });
+        let existing = self
+            .session
+            .equipped_gear
+            .get(&build_id)
+            .cloned()
+            .unwrap_or_default();
+        let persist_issue =
+            self.dispatch_session_event_with_persist_status(SessionEvent::LoadPob2ReferenceGear {
+                build_id: build_id.clone(),
+                stage_idx: self.selected_bracket_idx,
+                clear_other_slots,
+            });
         self.pob2_gear_confirm_open = false;
-        let stage_note = if resolved_stage_idx != self.selected_bracket_idx {
-            format!(" (from stage #{})", resolved_stage_idx + 1)
+        let after = self
+            .session
+            .equipped_gear
+            .get(&build_id)
+            .cloned()
+            .unwrap_or_default();
+        // N3: only push an undo snapshot if the PoB2 load actually changed equipped gear.
+        if after != existing {
+            self.push_gear_undo_snapshot(ClearedGearUndoSnapshot {
+                build_id,
+                slots: existing,
+                description: "previous equipped gear".to_string(),
+                replace_all: true,
+            });
+            let stage_note = if resolved_stage_idx != self.selected_bracket_idx {
+                format!(" (from stage #{})", resolved_stage_idx + 1)
+            } else {
+                String::new()
+            };
+            self.set_toast_preserving_persist_issue(
+                format!("Loaded {count} PoB2 reference gear slot(s){stage_note}."),
+                false,
+                persist_issue,
+            );
         } else {
-            String::new()
-        };
-        self.set_toast(
-            format!("Loaded {count} PoB2 reference gear slot(s){stage_note}."),
-            false,
-        );
+            self.set_toast_preserving_persist_issue(
+                "PoB2 reference gear already matches equipped slots.".to_string(),
+                false,
+                persist_issue,
+            );
+        }
         count
     }
 
@@ -2218,7 +2705,11 @@ impl CompanionApp {
                     self.session.client_log_watermark = None;
                 }
             }
-            let _ = save_session_atomic(&self.paths.data_dir, &self.session);
+            if !self.state_persist_blocked
+                && let Err(save_err) = save_session_atomic(&self.paths.data_dir, &self.session)
+            {
+                self.set_toast(format!("Failed saving state.json: {save_err}"), true);
+            }
             if let Some(msg) = err {
                 self.set_toast(format!("Client.txt warning: {msg}"), true);
             } else {
@@ -2478,6 +2969,7 @@ impl eframe::App for CompanionApp {
             crate::modals::render_offset_popover(self, &ctx);
             crate::modals::render_edit_stage_drawer(self, &ctx);
             crate::modals::render_pob2_gear_confirm_modal(self, &ctx);
+            crate::modals::render_clear_gear_confirm_modal(self, &ctx);
         }
 
         crate::tabs::render_toast(self, &ctx);

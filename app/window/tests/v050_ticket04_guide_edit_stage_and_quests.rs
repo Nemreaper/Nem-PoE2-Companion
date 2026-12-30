@@ -103,8 +103,10 @@ fn tab1_renders_slim_floor_slot_filter_1_to_6_ladders_unknown_gem_badges_and_zer
             "ZERO 'Plain English' copy permitted anywhere on Tab 1"
         );
         assert!(
-            texts.iter().any(|(t, _)| t.contains("Floor Now:")),
-            "Tab 1 must render slim 1-line Floor Now -> Next header"
+            texts
+                .iter()
+                .any(|(t, _)| t.contains("GEM FLOOR (NOW → NEXT)")),
+            "Tab 1 must render Round 4 GEM FLOOR (NOW → NEXT) header"
         );
         assert!(
             texts.iter().any(|(t, _)| t == "All Slots"),
@@ -184,7 +186,7 @@ fn permanent_bonuses_drawer_surfaces_6_verified_quest_choices_venom_pick_prompt_
     let _ = render_all(&ctx, &mut app, Vec2::new(1280.0, 2200.0));
     let (_, drawer_texts) = render_all(&ctx, &mut app, Vec2::new(1280.0, 2200.0));
     assert!(
-        drawer_texts.iter().any(|(t, _)| t.contains("1 of 16")),
+        drawer_texts.iter().any(|(t, _)| t.contains("1/16")),
         "Permanent Bonuses denominator must remain strictly N/16"
     );
     assert!(

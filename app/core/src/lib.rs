@@ -109,8 +109,10 @@ pub use session::{
     sanitize_display_name,
 };
 pub use storage::{
-    STATE_FILENAME, STATE_SCHEMA_VERSION, StorageError, atomic_write_with_backup, load_session,
-    load_session_with_migration_flag, save_session_atomic,
+    STATE_BACKUP_FILENAME, STATE_FILENAME, STATE_SCHEMA_VERSION, SessionLoadReport, StorageError,
+    atomic_write_with_backup, load_session, load_session_for_startup,
+    load_session_with_migration_flag, preserve_corrupt_state_file, save_session_atomic,
+    save_session_atomic_with_warning,
 };
 pub use trade_search::{
     DEFAULT_TRADE2_LEAGUE, MAX_TRADE2_STATS_PER_QUERY, MappedTrade2Stat, TRADE2_SEARCH_URL_PREFIX,

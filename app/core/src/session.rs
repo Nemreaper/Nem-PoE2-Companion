@@ -251,6 +251,16 @@ pub enum SessionEvent {
     ClearEquippedSlot { slot: EquippedSlot },
     /// Clear all equipped gear slots on the active build (`v0.2.3`).
     ClearAllEquippedGear,
+    /// Restore a snapshotted set of equipped gear slots on `build_id` (e.g. Undo clear).
+    /// When `replace_all` is `false`, restores strictly into currently empty slots so
+    /// Undo Clear can NEVER overwrite a newer item pasted after the clear.
+    /// When `replace_all` is `true`, replaces the build's equipped map verbatim (used
+    /// for exact PoB2-load rollback when no subsequent manual paste occurred).
+    RestoreEquippedGear {
+        build_id: String,
+        items: BTreeMap<EquippedSlot, EquippedItem>,
+        replace_all: bool,
+    },
     /// Switch active PoE 2 Weapon Set (`[I]` / `[II]`) on the active build (`v0.3.2`).
     SetActiveWeaponSet { weapon_set: WeaponSet },
     /// Persist the selected bracket ID and passive tree step index for `build_id` (`v0.3.3`).
@@ -1511,12 +1521,10 @@ impl CompanionSession {
         self.manual_stage_overrides.contains(build_id)
     }
 
-    /// Returns `Some(level)` when `build_id` can show the `"Resume Live (Lv X)"` chip
-    /// (manual stage override is active and live or seeded character progress exists).
-    pub fn live_resume_level(&self, build_id: &str) -> Option<u8> {
-        if !self.manual_stage_overrides.contains(build_id) {
-            return None;
-        }
+    /// Resolves the character's authoritative level for `build_id` strictly from
+    /// live log, offline manual override, or seeded log progress (never from the
+    /// currently inspected progression stage).
+    pub fn character_progress_level(&self, build_id: &str) -> Option<u8> {
         let is_live = self.live_log_observed_builds.contains(build_id);
         let prog_level = if build_id == self.active_build_id {
             self.local_status.level
@@ -1526,6 +1534,12 @@ impl CompanionSession {
                 .map(|p| p.level)
                 .unwrap_or(1)
         };
+        if is_live {
+            return Some(prog_level.clamp(1, 100));
+        }
+        if let Some(ov) = self.offline_overrides.get(build_id) {
+            return Some(ov.level.clamp(1, 100));
+        }
         let has_seeded_progress = if build_id == self.active_build_id {
             self.local_status.level > 1
                 || self.local_status.zone_id.is_some()
@@ -1535,11 +1549,30 @@ impl CompanionSession {
                 .get(build_id)
                 .is_some_and(|p| p.level > 1 || p.zone_id.is_some() || p.friendly_zone.is_some())
         };
-        if is_live || has_seeded_progress {
-            Some(prog_level.max(1))
+        if has_seeded_progress {
+            Some(prog_level.clamp(1, 100))
         } else {
             None
         }
+    }
+
+    /// Returns the Progression Stage (`brackets`) index matching the character's
+    /// live/current level for `build_id`, independent of whichever stage is
+    /// currently manually selected for inspection.
+    pub fn live_stage_index_for_build(&self, build_id: &str) -> Option<usize> {
+        let level = self.character_progress_level(build_id)?;
+        let pack = self.builds.iter().find(|b| b.id == build_id)?;
+        pack.bracket_index_for_level(level)
+    }
+
+    /// Returns `Some(level)` when `build_id` can show the `"Resume Live (Lv X)"` chip
+    /// (manual stage override is active and live, offline-manual, or seeded character
+    /// progress exists).
+    pub fn live_resume_level(&self, build_id: &str) -> Option<u8> {
+        if !self.manual_stage_overrides.contains(build_id) {
+            return None;
+        }
+        self.character_progress_level(build_id)
     }
 
     /// Returns the graph node index of the first allocated selectable `+5 Attribute`
@@ -1852,38 +1885,39 @@ impl CompanionSession {
         let mut changed = false;
         let is_single_item = parsed.items.len() == 1;
 
-        {
-            let map = self.equipped_gear.entry(build_id).or_default();
-            for (idx, item) in parsed.items.into_iter().enumerate() {
-                let ts = now_ms.saturating_add(idx as u64);
-                let sel_hint = if is_single_item { selected_slot } else { None };
-                match resolve_target_slot_in_set(
-                    &item,
-                    target_slot,
-                    active_ws,
-                    sel_hint,
-                    map,
-                    active_bracket.as_ref(),
-                ) {
-                    Ok(slot) => {
-                        let name = item.item_name.clone();
-                        map.insert(slot, item.into_equipped(slot, ts));
-                        outcome.equipped_slots.push((slot, name));
-                        changed = true;
-                    }
-                    Err(err) => {
-                        outcome.errors.push(err);
-                    }
+        // Transactional staging: mutate a clone of existing gear and commit ONLY
+        // when at least one valid parsed item resolves cleanly to a slot so failed
+        // or partial parses can never clear or corrupt existing equipped gear.
+        let mut staged = self
+            .equipped_gear
+            .get(&build_id)
+            .cloned()
+            .unwrap_or_default();
+        for (idx, item) in parsed.items.into_iter().enumerate() {
+            let ts = now_ms.saturating_add(idx as u64);
+            let sel_hint = if is_single_item { selected_slot } else { None };
+            match resolve_target_slot_in_set(
+                &item,
+                target_slot,
+                active_ws,
+                sel_hint,
+                &staged,
+                active_bracket.as_ref(),
+            ) {
+                Ok(slot) => {
+                    let name = item.item_name.clone();
+                    staged.insert(slot, item.into_equipped(slot, ts));
+                    outcome.equipped_slots.push((slot, name));
+                    changed = true;
+                }
+                Err(err) => {
+                    outcome.errors.push(err);
                 }
             }
         }
 
-        if self
-            .equipped_gear
-            .get(&self.active_build_id)
-            .is_some_and(BTreeMap::is_empty)
-        {
-            self.equipped_gear.remove(&self.active_build_id);
+        if changed && !staged.is_empty() {
+            self.equipped_gear.insert(build_id, staged);
         }
 
         let upgrade_count = self.active_upgrade_priority_count();
@@ -2119,6 +2153,65 @@ impl CompanionSession {
                     vec![
                         SessionEffect::PersistSnapshot,
                         SessionEffect::EquippedGearReevaluated { upgrade_count: 0 },
+                    ]
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEvent::RestoreEquippedGear {
+                build_id,
+                items,
+                replace_all,
+            } => {
+                if build_id.is_empty() || !self.builds.iter().any(|b| b.id == build_id) {
+                    return Vec::new();
+                }
+                let mut changed = false;
+                if replace_all {
+                    let mut normalized = BTreeMap::new();
+                    for (slot, mut item) in items {
+                        item.slot = slot;
+                        normalized.insert(slot, item);
+                    }
+                    let existing = self.equipped_gear.get(&build_id);
+                    if normalized.is_empty() {
+                        changed = self
+                            .equipped_gear
+                            .remove(&build_id)
+                            .is_some_and(|m| !m.is_empty());
+                    } else if existing != Some(&normalized) {
+                        self.equipped_gear.insert(build_id.clone(), normalized);
+                        changed = true;
+                    }
+                } else {
+                    if items.is_empty() {
+                        return Vec::new();
+                    }
+                    let entry = self.equipped_gear.entry(build_id.clone()).or_default();
+                    for (slot, mut item) in items {
+                        // F1 guard: restore strictly into empty slots so Undo Clear
+                        // can NEVER overwrite a newer equipped item.
+                        if let std::collections::btree_map::Entry::Vacant(vacant) =
+                            entry.entry(slot)
+                        {
+                            item.slot = slot;
+                            vacant.insert(item);
+                            changed = true;
+                        }
+                    }
+                    if entry.is_empty() {
+                        self.equipped_gear.remove(&build_id);
+                    }
+                }
+                if changed {
+                    let upgrade_count = if build_id == self.active_build_id {
+                        self.active_upgrade_priority_count()
+                    } else {
+                        0
+                    };
+                    vec![
+                        SessionEffect::PersistSnapshot,
+                        SessionEffect::EquippedGearReevaluated { upgrade_count },
                     ]
                 } else {
                     Vec::new()
@@ -2773,14 +2866,16 @@ impl CompanionSession {
             return Vec::new();
         };
         let was_manual = self.manual_stage_overrides.remove(build_id);
-        let level = if build_id == self.active_build_id {
-            self.local_status.level
-        } else {
-            self.build_progress
-                .get(build_id)
-                .map(|p| p.level)
-                .unwrap_or(1)
-        };
+        let level = self.character_progress_level(build_id).unwrap_or_else(|| {
+            if build_id == self.active_build_id {
+                self.local_status.level
+            } else {
+                self.build_progress
+                    .get(build_id)
+                    .map(|p| p.level)
+                    .unwrap_or(1)
+            }
+        });
         let target_idx = pack.bracket_index_for_level(level).unwrap_or(0);
         let target_id = pack.brackets.get(target_idx).map(|b| b.id.clone());
         let entry = self.build_progress.entry(build_id.to_string()).or_default();
@@ -3271,7 +3366,9 @@ impl CompanionSession {
             prog.character_name = Some(character_name.to_string());
             prog.class_name = Some(class_name.to_string());
             prog.level = level.max(1);
-            if new_bracket != prev_bracket || prog.active_bracket_id.is_none() {
+            if !self.manual_stage_overrides.contains(local_build_id)
+                && (new_bracket != prev_bracket || prog.active_bracket_id.is_none())
+            {
                 prog.active_bracket_id = next_bracket_id;
                 prog.selected_tree_step_idx = None;
             }

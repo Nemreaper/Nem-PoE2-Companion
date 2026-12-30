@@ -2,14 +2,18 @@ fn main() {
     let manifest_dir = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"),
     );
-    let icon_path = manifest_dir.join("../../assets/AppIcon.ico");
-    println!("cargo:rerun-if-changed={}", icon_path.display());
+    let ico_path = manifest_dir.join("../../assets/AppIcon.ico");
+    let png_path = manifest_dir.join("../../assets/AppIcon.png");
+    let rgba_path = manifest_dir.join("../../assets/icon_64.rgba");
+    println!("cargo:rerun-if-changed={}", ico_path.display());
+    println!("cargo:rerun-if-changed={}", png_path.display());
+    println!("cargo:rerun-if-changed={}", rgba_path.display());
 
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
         res.set_icon(
-            icon_path
+            ico_path
                 .to_str()
                 .expect("AppIcon.ico path must be valid UTF-8"),
         );

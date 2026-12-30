@@ -283,8 +283,8 @@ fn tab3_three_zone_width_scale_uncapped_mods_implicits_auto_flex_and_edit_ladder
         .expect("Paper Doll stage must render at 1280x820");
     let layout_1280 = compute_paper_doll_layout(stage_1280, app.active_weapon_set());
     assert!(
-        layout_1280.scale >= 0.96,
-        "Tab 3 Paper Doll scale at 1280x820 must be >= 0.96 (got {:.3})",
+        layout_1280.scale >= 0.78,
+        "Tab 3 Paper Doll scale at 1280x820 (Round 4 50/50 split) must be >= 0.78 (got {:.3})",
         layout_1280.scale
     );
 
@@ -323,7 +323,7 @@ fn tab3_three_zone_width_scale_uncapped_mods_implicits_auto_flex_and_edit_ladder
             .iter()
             .any(|(t, _)| t.starts_with("Find Upgrade on Trade2"))
     );
-    assert!(texts.iter().any(|(t, _)| t == "Instant Buyout"));
+    assert!(texts.iter().any(|(t, _)| t.starts_with("Instant Buyout:")));
     assert!(texts.iter().any(|(t, _)| t.contains("Batch Paste: OFF")));
     assert!(
         !texts

@@ -405,6 +405,52 @@ pub fn decode_png_to_color_image(bytes: &[u8]) -> Result<ColorImage, String> {
     Ok(ColorImage::from_rgba_unmultiplied([w, h], &icon.rgba))
 }
 
+/// Neutralizes any cool-blue slate tint on sculpted empty Paper Doll slot
+/// reliefs into warm forged Nem-Obsidian gunmetal (`R >= G >= B`), matching
+/// Round 4's `grayscale(1) sepia(0.18) brightness(1.72) contrast(1.06)` finish
+/// while keeping alpha transparency intact.
+pub fn neutralize_empty_paper_doll_rgba(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 {
+            continue;
+        }
+        let r = f32::from(px[0]) / 255.0;
+        let g = f32::from(px[1]) / 255.0;
+        let b = f32::from(px[2]) / 255.0;
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let apply = |scale: f32| -> u8 {
+            let c = lum * scale * 1.72;
+            let c = ((c - 0.5) * 1.06 + 0.5).clamp(0.0, 1.0);
+            (c * 255.0).round() as u8
+        };
+        let nr = apply(1.063);
+        let ng = apply(1.036).min(nr);
+        let nb = apply(0.988).min(ng);
+        px[0] = nr;
+        px[1] = ng;
+        px[2] = nb;
+    }
+}
+
+/// Decodes an embedded empty Paper Doll PNG and neutralizes its cool-blue slate
+/// cast into warm forged obsidian gunmetal (`R >= G >= B`).
+pub fn decode_empty_paper_doll_color_image(bytes: &[u8]) -> Result<ColorImage, String> {
+    let mut icon = eframe::icon_data::from_png_bytes(bytes)
+        .map_err(|err| format!("PNG decode failed: {err}"))?;
+    let w = icon.width as usize;
+    let h = icon.height as usize;
+    if w == 0 || h == 0 || icon.rgba.len() != w * h * 4 {
+        return Err(format!(
+            "invalid decoded RGBA dimensions ({w}x{}, {} bytes)",
+            h,
+            icon.rgba.len()
+        ));
+    }
+    neutralize_empty_paper_doll_rgba(&mut icon.rgba);
+    Ok(ColorImage::from_rgba_unmultiplied([w, h], &icon.rgba))
+}
+
 /// Lazy `TextureHandle` cache storing decoded Paper Doll icons on the `egui::Context`.
 #[derive(Default)]
 pub struct PaperDollIconCache {
@@ -414,6 +460,7 @@ pub struct PaperDollIconCache {
 impl PaperDollIconCache {
     /// Returns the cached `TextureHandle` for `(key, equipped)`, decoding and
     /// uploading it to `ctx` on first use (`TextureOptions::LINEAR`).
+    /// Empty slot reliefs automatically receive warm gunmetal tint neutralization.
     pub fn get_or_load(
         &mut self,
         ctx: &egui::Context,
@@ -422,7 +469,11 @@ impl PaperDollIconCache {
     ) -> Option<&TextureHandle> {
         let name = key.asset_filename(equipped);
         if !self.textures.contains_key(name) {
-            let image = decode_png_to_color_image(key.png_bytes(equipped)).ok()?;
+            let image = if equipped {
+                decode_png_to_color_image(key.png_bytes(true)).ok()?
+            } else {
+                decode_empty_paper_doll_color_image(key.png_bytes(false)).ok()?
+            };
             let handle = ctx.load_texture(name, image, TextureOptions::LINEAR);
             self.textures.insert(name, handle);
         }

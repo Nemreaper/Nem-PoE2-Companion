@@ -50,6 +50,7 @@ struct PaintedFrameMetrics {
     text_rects: Vec<(String, Rect)>,
     rect_shapes: Vec<(Rect, Color32, Color32, f32)>,
     circle_shapes: Vec<(Pos2, f32, Color32, f32)>,
+    filled_circles: Vec<(Pos2, f32, Color32)>,
 }
 
 fn collect_metrics(
@@ -119,6 +120,13 @@ fn collect_metrics(
                     circle_shape.stroke.color,
                     circle_shape.stroke.width,
                 ));
+                if circle_shape.fill != Color32::TRANSPARENT {
+                    out.filled_circles.push((
+                        circle_shape.center,
+                        circle_shape.radius,
+                        circle_shape.fill,
+                    ));
+                }
             }
         }
         other => {
@@ -158,6 +166,7 @@ fn render_frame_detailed(
         text_rects: Vec::new(),
         rect_shapes: Vec::new(),
         circle_shapes: Vec::new(),
+        filled_circles: Vec::new(),
     };
     for clipped in &output.shapes {
         collect_metrics(
@@ -357,20 +366,20 @@ fn f1_passive_tree_selected_node_mark_path_sync_count_reset_manual_and_next_badg
     let frontier_screen_pos = app
         .tree_viewport
         .world_to_screen([f_node.x, f_node.y], canvas_rect);
-    let expected_outer_cyan = Color32::from_rgba_unmultiplied(0x00, 0xE5, 0xFF, 165);
-    let has_inner_cyan_ring = detailed.circle_shapes.iter().any(|(c, _, color, width)| {
+    let expected_outer_orange = Color32::from_rgba_unmultiplied(0xFF, 0x6A, 0x00, 150);
+    let has_inner_orange_ring = detailed.circle_shapes.iter().any(|(c, _, color, width)| {
         c.distance(frontier_screen_pos) <= 2.0
-            && *color == nem_poe2_window::theme::CYAN
-            && (*width - 2.0).abs() < 0.2
+            && *color == nem_poe2_window::theme::BRAND
+            && (*width - 2.2).abs() < 0.2
     });
-    let has_outer_cyan_ring = detailed.circle_shapes.iter().any(|(c, _, color, width)| {
+    let has_outer_orange_ring = detailed.circle_shapes.iter().any(|(c, _, color, width)| {
         c.distance(frontier_screen_pos) <= 2.0
-            && *color == expected_outer_cyan
-            && (*width - 1.2).abs() < 0.2
+            && *color == expected_outer_orange
+            && (*width - 1.5).abs() < 0.2
     });
     assert!(
-        has_inner_cyan_ring && has_outer_cyan_ring,
-        "expected Cyan double-ring frontier highlight painted at frontier node screen_pos={frontier_screen_pos:?}"
+        has_inner_orange_ring && has_outer_orange_ring,
+        "expected Blaze Orange double-ring NEXT frontier highlight painted at frontier node screen_pos={frontier_screen_pos:?}"
     );
 
     // Real canvas left-click selects the clicked frontier node!
@@ -517,9 +526,9 @@ fn f2_paper_doll_slot_direct_paste_cross_slot_routing_batch_paste_and_trade2_cta
     );
     let cta_rect = texts
         .iter()
-        .find(|(t, _)| t == "Find Upgrade on Trade2 — Main Hand (I)")
+        .find(|(t, _)| t == "Find Upgrade on Trade2")
         .map(|(_, r)| *r)
-        .expect("expected prominent Find Upgrade on Trade2 — Main Hand (I) CTA");
+        .expect("expected compact Brand-Orange Find Upgrade on Trade2 CTA");
     click_at(&ctx, &mut app, size, cta_rect.center());
 
     let urls = LAUNCHED_URLS.get().unwrap().lock().unwrap().clone();
@@ -554,69 +563,70 @@ fn f4_tab1_gem_attribute_colors_and_str_dex_int_header_pill() {
         detailed
             .text_rects
             .iter()
-            .any(|(t, _)| t.contains("Floor Now:")),
-        "expected slim 1-line Floor Now -> Next header in Tab 1 texts"
+            .any(|(t, _)| t.contains("GEM FLOOR (NOW → NEXT)")),
+        "expected Round 4 GEM FLOOR (NOW → NEXT) header in Tab 1 texts"
     );
 
-    // F2: Assert actual painted fill + stroke RGB colors on real Str (Red), Dex (Green),
-    // and Int (Blue) gem badges in Tab 1 FullOutput shapes!
-    let find_badge_colors = |gem_label: &str| -> (Color32, Color32) {
+    // Round 4: Support gem chips render as neutral `#282828` obsidian pills with crisp `6px`
+    // STR (Red), DEX (Green), and INT (Blue) semantic dots directly left of the gem name!
+    let find_support_dot_color = |gem_label: &str| -> (Color32, Color32) {
         let text_rect = detailed
             .text_rects
             .iter()
             .find(|(t, _)| t == gem_label)
             .map(|(_, r)| *r)
             .unwrap_or_else(|| panic!("expected gem text '{gem_label}' on Tab 1"));
-        detailed
+        let chip_rect = detailed
             .rect_shapes
             .iter()
-            .filter(|(r, _, stroke, sw)| {
-                *sw > 0.0
-                    && *stroke != Color32::TRANSPARENT
+            .filter(|(r, fill, _, _)| {
+                *fill == nem_poe2_window::theme::BG_CHIP
                     && r.contains_rect(text_rect.shrink(1.0))
-                    && r.height() <= 30.0
-                    && r.width() <= text_rect.width() + 36.0
+                    && r.height() <= 32.0
+                    && r.width() <= text_rect.width() + 44.0
             })
             .min_by(|a, b| (a.0.width() * a.0.height()).total_cmp(&(b.0.width() * b.0.height())))
-            .map(|(_, fill, stroke, _)| (*fill, *stroke))
-            .unwrap_or_else(|| panic!("expected painted badge Rect enclosing '{gem_label}'"))
+            .map(|(r, fill, _, _)| (*r, *fill))
+            .unwrap_or_else(|| {
+                panic!("expected neutral BG_CHIP support pill enclosing '{gem_label}'")
+            });
+        let dot_color = detailed
+            .filled_circles
+            .iter()
+            .find(|(c, rad, _)| {
+                (*rad - 3.0).abs() <= 0.5 && chip_rect.0.contains(*c) && c.x < text_rect.left()
+            })
+            .map(|(_, _, col)| *col)
+            .unwrap_or_else(|| {
+                panic!("expected 6px attribute dot inside support chip '{gem_label}'")
+            });
+        (chip_rect.1, dot_color)
     };
 
-    let (str_fill, str_stroke) = find_badge_colors("Elemental Armament I");
+    let (str_chip, str_dot) = find_support_dot_color("Elemental Armament I");
+    assert_eq!(str_chip, nem_poe2_window::theme::BG_CHIP);
     assert!(
-        str_stroke.r() > str_stroke.g() && str_stroke.r() > str_stroke.b(),
-        "Str gem 'Elemental Armament I' must paint Red stroke (got {str_stroke:?})"
-    );
-    assert!(
-        str_fill.r() > str_fill.g() && str_fill.r() > str_fill.b(),
-        "Str gem 'Elemental Armament I' must paint Red tint fill (got {str_fill:?})"
+        str_dot.r() > str_dot.g() && str_dot.r() > str_dot.b(),
+        "Str gem 'Elemental Armament I' must paint Red attribute dot (got {str_dot:?})"
     );
 
-    let (dex_fill, dex_stroke) = find_badge_colors("Rapid Attacks I");
+    let (dex_chip, dex_dot) = find_support_dot_color("Rapid Attacks I");
+    assert_eq!(dex_chip, nem_poe2_window::theme::BG_CHIP);
     assert!(
-        dex_stroke.g() > dex_stroke.r() && dex_stroke.g() > dex_stroke.b(),
-        "Dex gem 'Rapid Attacks I' must paint Green stroke (got {dex_stroke:?})"
-    );
-    assert!(
-        dex_fill.g() > dex_fill.r() && dex_fill.g() > dex_fill.b(),
-        "Dex gem 'Rapid Attacks I' must paint Green tint fill (got {dex_fill:?})"
+        dex_dot.g() > dex_dot.r() && dex_dot.g() > dex_dot.b(),
+        "Dex gem 'Rapid Attacks I' must paint Green attribute dot (got {dex_dot:?})"
     );
 
-    let (int_fill, int_stroke) = find_badge_colors("Cold Attunement");
-    assert_ne!(int_fill, nem_poe2_window::theme::BG_OBSIDIAN);
-    assert_ne!(int_stroke, nem_poe2_window::theme::BORDER);
+    let (int_chip, int_dot) = find_support_dot_color("Cold Attunement");
+    assert_eq!(int_chip, nem_poe2_window::theme::BG_CHIP);
     assert!(
-        int_stroke.b() > int_stroke.r(),
-        "Int gem 'Cold Attunement' must paint Blue stroke (got {int_stroke:?})"
-    );
-    assert!(
-        int_fill.b() > int_fill.r(),
-        "Int gem 'Cold Attunement' must paint Blue tint fill (got {int_fill:?})"
+        int_dot.b() > int_dot.r(),
+        "Int gem 'Cold Attunement' must paint Blue attribute dot (got {int_dot:?})"
     );
 
-    assert_ne!((str_fill, str_stroke), (dex_fill, dex_stroke));
-    assert_ne!((str_fill, str_stroke), (int_fill, int_stroke));
-    assert_ne!((dex_fill, dex_stroke), (int_fill, int_stroke));
+    assert_ne!(str_dot, dex_dot);
+    assert_ne!(str_dot, int_dot);
+    assert_ne!(dex_dot, int_dot);
 
     app.release_background_workers();
 }

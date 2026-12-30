@@ -143,18 +143,18 @@ fn r10_instant_buyout_toggle_attr_caps_and_vqa1_vqa2_tab3_layout() {
         .expect("Paper Doll stage at 1280x820");
     let layout = compute_paper_doll_layout(stage_rect, app.active_weapon_set());
     assert!(
-        layout.scale >= 0.96,
-        "Paper Doll scale at 1280x820 must stay >= 0.96 (got {:.3})",
+        layout.scale >= 0.78,
+        "Paper Doll scale at 1280x820 (Round 4 50/50 split) must stay >= 0.78 (got {:.3})",
         layout.scale
     );
 
-    // VQA-1: `Recommended:` rect must sit strictly below `[Set I]` / `[Set II]` (zero vertical overlap!).
+    // VQA-1: `Recommended:` rect must sit strictly below the `52px` panel header (`Set I` in Left header, `SLOT INSPECTOR` in Right header — zero vertical overlap!).
     let set1_rect = frame
         .texts
         .iter()
         .find(|(t, _)| t == "Set I")
         .map(|(_, r)| *r)
-        .expect("Set I button in inspector header");
+        .expect("Set I button in Paper Doll header");
     let rec_rect = frame
         .texts
         .iter()
@@ -163,17 +163,22 @@ fn r10_instant_buyout_toggle_attr_caps_and_vqa1_vqa2_tab3_layout() {
         .expect("Recommended: line in inspector hero");
     assert!(
         rec_rect.min.y >= set1_rect.max.y,
-        "VQA-1: Recommended: ({rec_rect:?}) must render strictly below Set I ({set1_rect:?})"
+        "VQA-1: Recommended: ({rec_rect:?}) must render strictly below header bar ({set1_rect:?})"
     );
 
-    // VQA-2: Consolidated primary Trade2 CTA + Instant Buyout toggle; ZERO duplicate bottom Search Trade2 button!
+    // VQA-2: Compact primary Trade2 CTA + explicit Instant Buyout: ON/OFF checkbox; ZERO duplicate bottom Search Trade2 button!
     assert!(
         frame
             .texts
             .iter()
-            .any(|(t, _)| t == "Find Upgrade on Trade2 — Main Hand (I)")
+            .any(|(t, _)| t == "Find Upgrade on Trade2")
     );
-    assert!(frame.texts.iter().any(|(t, _)| t == "Instant Buyout"));
+    assert!(
+        frame
+            .texts
+            .iter()
+            .any(|(t, _)| t.starts_with("Instant Buyout:"))
+    );
     assert!(
         !frame
             .texts

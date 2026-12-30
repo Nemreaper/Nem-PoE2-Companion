@@ -493,7 +493,7 @@ fn v032_weapon_set_swap_tabs_charm_paste_and_direct_trade2_on_flasks_charms_and_
     let w2_cta = frame_s2
         .text_rects
         .iter()
-        .find(|(t, _)| t == "Find Upgrade on Trade2 — Main Hand (II)")
+        .find(|(t, _)| t == "Find Upgrade on Trade2")
         .map(|(_, r)| *r)
         .expect("Weapon2 Trade2 CTA");
     click_at(&ctx, &mut app, size, w2_cta.center());
@@ -578,7 +578,7 @@ fn v032_weapon_set_swap_tabs_charm_paste_and_direct_trade2_on_flasks_charms_and_
     let life_trade_cta = frame_lf
         .text_rects
         .iter()
-        .find(|(t, _)| t == "Find Upgrade on Trade2 — Life Flask")
+        .find(|(t, _)| t == "Find Upgrade on Trade2")
         .map(|(_, r)| *r)
         .expect("Life Flask Inspector Trade2 CTA");
     click_at(&ctx, &mut app, size, life_trade_cta.center());
@@ -589,7 +589,7 @@ fn v032_weapon_set_swap_tabs_charm_paste_and_direct_trade2_on_flasks_charms_and_
     let mana_trade_cta = frame_mf
         .text_rects
         .iter()
-        .find(|(t, _)| t == "Find Upgrade on Trade2 — Mana Flask")
+        .find(|(t, _)| t == "Find Upgrade on Trade2")
         .map(|(_, r)| *r)
         .expect("Mana Flask Inspector Trade2 CTA");
     click_at(&ctx, &mut app, size, mana_trade_cta.center());

@@ -322,9 +322,10 @@ fn v033_headless_paper_doll_exact_symmetry_zero_in_slot_buttons_and_zero_overflo
         let layout = compute_paper_doll_layout(stage_rect, WeaponSet::Set1);
         let c = layout.canvas_rect;
         if size.x >= 1280.0 {
+            // Round 4 equal-height ~50/50 split yields scale >= 0.78 at 1280x820 and >= 1.0 at 1920x1080.
             assert!(
-                (layout.scale - 1.0).abs() < 0.03,
-                "expected ~1:1 scale at 1280x820, got {}",
+                layout.scale >= 0.78,
+                "expected responsive >= 0.78 scale at 1280x820 (Round 4 50/50 split), got {}",
                 layout.scale
             );
             assert!((c.width() - PAPER_DOLL_CANVAS_WIDTH * layout.scale).abs() < 0.5);

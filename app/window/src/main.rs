@@ -7,6 +7,7 @@ use nem_poe2_window::self_update::spawn_startup_cleanup;
 use nem_poe2_window::self_update_config::{
     APP_DISPLAY_NAME, CURRENT_VERSION, default_data_dir, poe2_companion_self_update_config,
 };
+use nem_poe2_window::theme::window_icon_data;
 use nem_poe2_window::window_mode::{
     FULL_DEFAULT_HEIGHT, FULL_DEFAULT_WIDTH, FULL_MIN_HEIGHT, FULL_MIN_WIDTH,
 };
@@ -33,7 +34,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_DISPLAY_NAME)
             .with_inner_size([init_w, init_h])
-            .with_min_inner_size([FULL_MIN_WIDTH, FULL_MIN_HEIGHT]),
+            .with_min_inner_size([FULL_MIN_WIDTH, FULL_MIN_HEIGHT])
+            .with_icon(window_icon_data()),
         ..Default::default()
     };
 
