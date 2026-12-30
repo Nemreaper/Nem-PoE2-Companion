@@ -208,7 +208,13 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
         app.updater.is_check_worker_alive(),
         "Updater check worker must restart cleanly after swap failure"
     );
-    assert!(app.updater.drawer_open);
+    let err_btn = app
+        .updater
+        .stationary_button()
+        .expect("stationary button must remain visible on retryable error");
+    assert!(err_btn.is_error);
+    assert!(err_btn.enabled);
+    assert_eq!(err_btn.label, "Retry Update");
     match &app.updater.status {
         UpdateStatus::Error {
             can_retry,
@@ -259,7 +265,16 @@ fn apply_update_releases_workers_and_flushes_state_strictly_before_swap_and_reco
     assert!(!ok);
     assert!(!app.updater.install_in_progress());
     assert!(app.workers.is_tailer_running());
-    assert!(app.updater.drawer_open);
+    let rollback_btn = app
+        .updater
+        .stationary_button()
+        .expect("stationary button must show non-retryable error state");
+    assert!(rollback_btn.is_error);
+    assert!(
+        rollback_btn.enabled,
+        "non-retryable error button remains clickable to re-check for updates"
+    );
+    assert_eq!(rollback_btn.label, "Update Failed");
     match &app.updater.status {
         UpdateStatus::Error {
             message,
@@ -341,6 +356,266 @@ fn updater_release_parser_and_url_allowlist_target_nem_poe2_companion() {
         validate_release_page_url("https://github.com/Nemreaper/Nem-PvP-Coach/releases/tag/v0.2.0")
             .is_err()
     );
+}
+
+#[test]
+fn stationary_update_button_triggers_in_place_update_without_dropdown_or_github_option() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app, _, _) = build_isolated_app(&temp);
+
+    // Idle / UpToDate: stationary button is hidden.
+    assert!(app.updater.stationary_button().is_none());
+
+    // Available: single stationary "Update v0.2.0" button, enabled, non-error.
+    let info = sample_release_info();
+    app.updater.status = UpdateStatus::Available(info.clone());
+    let btn = app
+        .updater
+        .stationary_button()
+        .expect("stationary button visible when Available");
+    assert_eq!(btn.label, "Update v0.2.0");
+    assert!(btn.enabled);
+    assert!(!btn.is_error);
+    assert!(!btn.tooltip.to_ascii_lowercase().contains("github"));
+
+    // Render full shell at standard width to verify stationary top-bar render doesn't panic.
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(1280.0, 720.0),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw, |ui| {
+        nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+    });
+    out.textures_delta.clear();
+
+    // Downloading / Verifying / Installing: stationary button is disabled to block double-clicks.
+    app.updater.status = UpdateStatus::Downloading {
+        info: info.clone(),
+        progress: nem_poe2_window::self_update::DownloadProgress {
+            downloaded_bytes: 50,
+            total_bytes: Some(100),
+        },
+    };
+    let dl_btn = app.updater.stationary_button().expect("downloading button");
+    assert_eq!(dl_btn.label, "Updating 50%...");
+    assert!(!dl_btn.enabled);
+    assert!(!dl_btn.is_error);
+
+    app.updater.status = UpdateStatus::Verifying { info: info.clone() };
+    let ver_btn = app.updater.stationary_button().expect("verifying button");
+    assert_eq!(ver_btn.label, "Verifying...");
+    assert!(!ver_btn.enabled);
+
+    app.updater.status = UpdateStatus::Installing { info: info.clone() };
+    let inst_btn = app.updater.stationary_button().expect("installing button");
+    assert_eq!(inst_btn.label, "Installing...");
+    assert!(!inst_btn.enabled);
+
+    // ReadyToInstall: stationary "Install v0.2.0" button, enabled.
+    let staged = sample_staged_update(temp.path());
+    app.updater.status = UpdateStatus::ReadyToInstall {
+        info: info.clone(),
+        staged,
+    };
+    let ready_btn = app.updater.stationary_button().expect("ready button");
+    assert_eq!(ready_btn.label, "Install v0.2.0");
+    assert!(ready_btn.enabled);
+    assert!(!ready_btn.is_error);
+
+    // Clicking / triggering in-place update on a ReadOnly install transitions directly to
+    // stationary error state (no GitHub dropdown or external link).
+    app.updater.status = UpdateStatus::Available(info);
+    app.updater
+        .set_capability_for_test(InstallCapability::ReadOnly(
+            "Install folder is read-only.".to_string(),
+        ));
+    app.trigger_in_place_update(&ctx);
+    let ro_btn = app
+        .updater
+        .stationary_button()
+        .expect("readonly error button");
+    assert_eq!(ro_btn.label, "Update Failed");
+    assert!(ro_btn.enabled);
+    assert!(ro_btn.is_error);
+    assert!(ro_btn.tooltip.contains("Install folder is read-only."));
+    assert!(!ro_btn.tooltip.to_ascii_lowercase().contains("github"));
+
+    app.release_background_workers();
+}
+
+fn collect_painted_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let mut out = Vec::new();
+    for clipped in shapes {
+        collect_shape_text(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn collect_shape_text(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::epaint::Shape::Text(text_shape) => {
+            out.push(text_shape.galley.job.text.clone());
+        }
+        egui::epaint::Shape::Vec(children) => {
+            for child in children {
+                collect_shape_text(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn deferred_install_paints_installing_frame_before_running_synchronous_swap() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app, _, _) = build_isolated_app(&temp);
+
+    let info = sample_release_info();
+    let staged = sample_staged_update(temp.path());
+    app.updater.status = UpdateStatus::ReadyToInstall { info, staged };
+
+    // Arming deferred install transitions to Installing... without running the swap yet.
+    assert!(app.request_deferred_install(&ctx));
+    assert!(app.updater.install_in_progress());
+    assert!(app.updater.has_deferred_install());
+    assert_eq!(
+        app.updater
+            .stationary_button()
+            .expect("installing button")
+            .label,
+        "Installing..."
+    );
+
+    // Before the Installing... frame has painted, run_deferred_install_with is a no-op.
+    let swap_ran = Arc::new(AtomicBool::new(false));
+    let swap_flag = Arc::clone(&swap_ran);
+    assert!(!app.run_deferred_install_with(&ctx, move |_app, _staged| {
+        swap_flag.store(true, Ordering::Release);
+        Ok(())
+    }));
+    assert!(
+        !swap_ran.load(Ordering::Acquire),
+        "synchronous swap must NOT run before Installing... has painted"
+    );
+
+    // Paint 1 frame and confirm "Installing..." is visibly drawn.
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(1280.0, 720.0),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw, |ui| {
+        nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+    });
+    let painted = collect_painted_text(&out.shapes);
+    out.textures_delta.clear();
+    assert!(
+        painted.iter().any(|t| t.contains("Installing...")),
+        "expected Installing... to paint before swap; painted={painted:?}"
+    );
+
+    // After the painted frame, mark painted and verify the next frame executes the swap.
+    app.updater.mark_deferred_install_painted();
+    let swap_flag2 = Arc::clone(&swap_ran);
+    assert!(app.run_deferred_install_with(&ctx, move |_app, _staged| {
+        swap_flag2.store(true, Ordering::Release);
+        Ok(())
+    }));
+    assert!(
+        swap_ran.load(Ordering::Acquire),
+        "synchronous swap must run on the frame after Installing... painted"
+    );
+    assert!(!app.updater.has_deferred_install());
+}
+
+#[test]
+fn rollback_failed_renders_persistent_visible_manual_restore_banner_naming_backup_file() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app, _, _) = build_isolated_app(&temp);
+
+    let info = sample_release_info();
+    let staged = sample_staged_update(temp.path());
+    app.updater.status = UpdateStatus::ReadyToInstall { info, staged };
+
+    let backup = temp.path().join("NemPoE2Companion.exe.old");
+    let target = temp.path().join("NemPoE2Companion.exe");
+    let ok = app.apply_update_with(&ctx, move |_app, _staged| {
+        Err(SelfUpdateError::RollbackFailed {
+            backup_path: backup,
+            target_path: target,
+            cause: "simulated rollback permission error".into(),
+            additional_failures: Vec::new(),
+        })
+    });
+    assert!(!ok);
+    assert!(app.updater.rollback_failure_message().is_some());
+
+    // Render full shell with zero hover input and confirm manual-restore text is visibly painted.
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(1280.0, 720.0),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw, |ui| {
+        nem_poe2_window::tabs::render_full_shell(&mut app, ui);
+    });
+    let painted = collect_painted_text(&out.shapes);
+    out.textures_delta.clear();
+
+    assert!(
+        painted
+            .iter()
+            .any(|t| t.contains("MANUAL RESTORE REQUIRED")),
+        "expected persistent MANUAL RESTORE REQUIRED heading in painted shapes"
+    );
+    assert!(
+        painted
+            .iter()
+            .any(|t| t.contains("NemPoE2Companion.exe.old")),
+        "expected exact .old backup filename in persistent painted banner"
+    );
+
+    app.release_background_workers();
+}
+
+#[test]
+fn non_retryable_update_error_allows_recheck_without_restart() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app, _, _) = build_isolated_app(&temp);
+
+    // Put updater into a non-retryable ReadOnly error state.
+    let info = sample_release_info();
+    app.updater.status = UpdateStatus::Available(info);
+    app.updater
+        .set_capability_for_test(InstallCapability::ReadOnly(
+            "Install folder is read-only.".to_string(),
+        ));
+    app.trigger_in_place_update(&ctx);
+    assert!(matches!(
+        app.updater.status,
+        UpdateStatus::Error {
+            can_retry: false,
+            ..
+        }
+    ));
+
+    // Clicking the stationary control (or Settings Check Updates) triggers a fresh manual check
+    // without requiring an app restart.
+    app.trigger_in_place_update(&ctx);
+    assert!(
+        matches!(app.updater.status, UpdateStatus::Checking { manual: true }),
+        "expected non-retryable error to allow manual re-check, got {:?}",
+        app.updater.status
+    );
+
+    app.release_background_workers();
 }
 
 #[test]

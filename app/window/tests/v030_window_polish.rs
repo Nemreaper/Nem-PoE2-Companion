@@ -257,6 +257,6 @@ fn self_update_rs_sha256_is_byte_identical_lf_only() {
     }
     assert_eq!(
         hex,
-        "9a0720168213545d0c7f87aa6ed579a3cfd7b5ae8551997b689c05e48ebc7812"
+        "9f866ab62fb82be6095bc790a0ade4471721f1af91e7fbcc8aaba47dddade153"
     );
 }

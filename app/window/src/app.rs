@@ -31,13 +31,13 @@ use crate::batch_paste::{
 };
 use crate::paper_doll_icons::PaperDollIconCache;
 use crate::self_update::{
-    RealExtractor, RealFileOps, RealLauncher, RetryPolicy, SelfUpdateConfig, SelfUpdateError,
-    StagedUpdate, TargetPlatform, apply_staged_update_with,
+    RealExtractor, RealFileOps, RetryPolicy, SelfUpdateConfig, SelfUpdateError, StagedUpdate,
+    TargetPlatform, apply_staged_update_with,
 };
 use crate::self_update_config::poe2_companion_self_update_config;
 use crate::theme::install_theme;
 use crate::tree_canvas::TreeViewport;
-use crate::updater::Updater;
+use crate::updater::{DesktopLauncher, Updater};
 use crate::window_mode::{WindowMode, WindowModeController};
 use crate::workers::BackgroundWorkers;
 
@@ -1387,6 +1387,90 @@ impl CompanionApp {
         }
     }
 
+    /// Triggers the 1-click stationary in-place update flow directly from the top bar
+    /// or Settings popover (download -> verify -> 1-frame `Installing...` paint ->
+    /// swap -> `SHChangeNotify` -> relaunch). On non-retryable errors, re-checks for
+    /// updates so the user can recover without restarting the app.
+    pub fn trigger_in_place_update(&mut self, ctx: &egui::Context) {
+        match self.updater.status.clone() {
+            crate::updater::UpdateStatus::Available(info) => {
+                let cfg = self.self_update_config();
+                self.updater.start_download(info, cfg);
+            }
+            crate::updater::UpdateStatus::ReadyToInstall { .. } => {
+                let _ = self.request_deferred_install(ctx);
+            }
+            crate::updater::UpdateStatus::Error {
+                retry_info,
+                can_retry: true,
+                ..
+            } => {
+                if let Some(info) = retry_info {
+                    let cfg = self.self_update_config();
+                    self.updater.start_download(info, cfg);
+                } else {
+                    self.updater.start_check(true);
+                }
+            }
+            crate::updater::UpdateStatus::Error {
+                can_retry: false, ..
+            } => {
+                self.updater.start_check(true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Arms a 1-frame deferred binary swap so `"Installing..."` visibly paints before
+    /// the synchronous exe replacement and relaunch run.
+    pub fn request_deferred_install(&mut self, ctx: &egui::Context) -> bool {
+        if self.updater.arm_deferred_install() {
+            ctx.request_repaint();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Executes an armed deferred install after its `"Installing..."` frame has painted.
+    pub fn run_deferred_install_with<F>(&mut self, ctx: &egui::Context, apply_fn: F) -> bool
+    where
+        F: FnOnce(&Self, &StagedUpdate) -> Result<(), SelfUpdateError>,
+    {
+        let Some((info, staged)) = self.updater.take_ready_deferred_install() else {
+            return false;
+        };
+        self.execute_staged_install(ctx, info, staged, apply_fn)
+    }
+
+    /// Production deferred-install step executed at the start of the frame after
+    /// `"Installing..."` has been painted.
+    pub fn run_deferred_install_now(&mut self, ctx: &egui::Context) -> bool {
+        let Some((info, staged)) = self.updater.take_ready_deferred_install() else {
+            return false;
+        };
+        let config = self.self_update_config();
+        let platform = TargetPlatform::current();
+        let pid = std::process::id();
+        let cwd = std::env::current_dir().ok();
+        self.execute_staged_install(ctx, info, staged, |_app, staged| {
+            let files = RealFileOps;
+            let extractor = RealExtractor;
+            let launcher = DesktopLauncher;
+            apply_staged_update_with(
+                &config,
+                platform,
+                staged,
+                pid,
+                cwd.as_deref(),
+                RetryPolicy::production_swap(),
+                &files,
+                &extractor,
+                &launcher,
+            )
+        })
+    }
+
     /// Production **Close & Install Now** handler executing the locked Option A1
     /// synchronous apply order.
     pub fn apply_update_now(&mut self, ctx: &egui::Context) -> bool {
@@ -1397,7 +1481,7 @@ impl CompanionApp {
         self.apply_update_with(ctx, |_app, staged| {
             let files = RealFileOps;
             let extractor = RealExtractor;
-            let launcher = RealLauncher;
+            let launcher = DesktopLauncher;
             apply_staged_update_with(
                 &config,
                 platform,
@@ -1423,7 +1507,19 @@ impl CompanionApp {
         let Some((info, staged)) = self.updater.begin_install() else {
             return false;
         };
+        self.execute_staged_install(ctx, info, staged, apply_fn)
+    }
 
+    fn execute_staged_install<F>(
+        &mut self,
+        ctx: &egui::Context,
+        info: crate::updater::ReleaseInfo,
+        staged: StagedUpdate,
+        apply_fn: F,
+    ) -> bool
+    where
+        F: FnOnce(&Self, &StagedUpdate) -> Result<(), SelfUpdateError>,
+    {
         if let Err(flush_err) = self.flush_state_atomic() {
             self.updater
                 .finish_install_error(info, SelfUpdateError::SwapFailed(flush_err));
@@ -3064,7 +3160,16 @@ impl eframe::App for CompanionApp {
             let _ = self.window_mode.save_atomic(&self.paths.data_dir);
         }
 
+        if self.run_deferred_install_now(&ctx) {
+            return;
+        }
+
         self.poll_all();
+        if self.updater.take_pending_auto_install() {
+            let _ = self.request_deferred_install(&ctx);
+        }
+
+        let installing_armed_before_paint = self.updater.has_deferred_install();
 
         ctx.request_repaint_after(Duration::from_millis(250));
 
@@ -3083,5 +3188,10 @@ impl eframe::App for CompanionApp {
         }
 
         crate::tabs::render_toast(self, &ctx);
+
+        if installing_armed_before_paint {
+            self.updater.mark_deferred_install_painted();
+            ctx.request_repaint();
+        }
     }
 }

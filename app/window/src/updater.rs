@@ -13,6 +13,7 @@
 
 use std::fmt;
 use std::io::{self, Read};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -41,32 +42,20 @@ const MAX_METADATA_BYTES: u64 = 64 * 1024;
 const PER_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const METADATA_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-// Verbatim Option A1 UI microcopy constants.
-pub const BTN_CHECK_FOR_UPDATES: &str = "Check for updates";
+// Updater status copy constants.
 pub const STATUS_CHECKING: &str = "Checking for updates...";
-pub const LINK_RELEASE_NOTES: &str = "Release notes";
-pub const BTN_DOWNLOAD_UPDATE: &str = "Download update";
-pub const BTN_DOWNLOAD_ON_GITHUB: &str = "Download on GitHub";
-pub const BTN_RETRY: &str = "Retry";
-pub const BTN_CANCEL: &str = "Cancel";
-pub const BTN_CLOSE_AND_INSTALL_NOW: &str = "Close & Install Now";
-pub const BTN_LATER: &str = "Later";
-pub const BTN_OPEN_GITHUB_RELEASE: &str = "Open GitHub Release";
 pub const STATUS_VERIFYING: &str = "Verifying SHA-256 checksum...";
 pub const STATUS_INSTALLING: &str = "Installing update and restarting...";
 pub const ERR_OFFLINE_CHECK: &str =
-    "Couldn't check for updates. Check your connection and try again, or open GitHub Releases.";
+    "Couldn't check for updates. Check your connection and try again.";
 
-pub fn label_pill_update(version: &str) -> String {
-    format!("Update v{version}")
-}
-
-pub fn label_up_to_date(version: &str) -> String {
-    format!("Up to date (v{version})")
-}
-
-pub fn label_version_available(version: &str) -> String {
-    format!("Version v{version} is available.")
+/// Stationary top-bar update button presentation state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationaryUpdateButton {
+    pub label: String,
+    pub tooltip: String,
+    pub enabled: bool,
+    pub is_error: bool,
 }
 
 /// Strict 3-component SemVer (`X.Y.Z`, ASCII digits only, no prerelease/build).
@@ -150,7 +139,6 @@ pub enum UpdateStatus {
     },
     Error {
         message: String,
-        release_url: String,
         retry_info: Option<ReleaseInfo>,
         can_retry: bool,
         is_rollback_failure: bool,
@@ -163,8 +151,8 @@ enum UpdateCmd {
 
 enum UpdateEvent {
     Checking { manual: bool },
-    UpToDate { manual: bool },
-    Available { info: ReleaseInfo, manual: bool },
+    UpToDate,
+    Available(ReleaseInfo),
     CheckFailed { manual: bool },
 }
 
@@ -174,7 +162,7 @@ enum DownloadEvent {
     Done(Result<StagedUpdate, SelfUpdateError>),
 }
 
-/// Owns the background update-checker/download worker threads and drawer state.
+/// Owns the background update-checker/download worker threads and stationary button state.
 pub struct Updater {
     ctx: egui::Context,
     tx: Option<Sender<UpdateCmd>>,
@@ -185,9 +173,10 @@ pub struct Updater {
     download_handle: Option<JoinHandle<()>>,
     capability: Option<InstallCapability>,
     install_in_progress: bool,
+    auto_install_on_ready: bool,
+    pending_deferred_install: Option<(ReleaseInfo, StagedUpdate)>,
+    deferred_install_painted: bool,
     pub status: UpdateStatus,
-    pub drawer_open: bool,
-    pub snoozed_version: Option<String>,
 }
 
 impl Updater {
@@ -214,9 +203,10 @@ impl Updater {
             download_handle: None,
             capability: None,
             install_in_progress: false,
+            auto_install_on_ready: false,
+            pending_deferred_install: None,
+            deferred_install_painted: false,
             status: UpdateStatus::Idle,
-            drawer_open: false,
-            snoozed_version: None,
         };
         if spawned && auto_check {
             updater.start_check(false);
@@ -294,9 +284,6 @@ impl Updater {
         if self.is_busy() {
             return;
         }
-        if manual {
-            self.snoozed_version = None;
-        }
         let sent = self
             .tx
             .as_ref()
@@ -306,36 +293,40 @@ impl Updater {
         } else {
             self.status = UpdateStatus::Error {
                 message: ERR_OFFLINE_CHECK.to_string(),
-                release_url: RELEASES_PAGE_URL.to_string(),
                 retry_info: None,
                 can_retry: true,
                 is_rollback_failure: false,
             };
-            if manual {
-                self.drawer_open = true;
-            }
         }
     }
 
-    /// Starts an asynchronous verified download into the per-PID staging directory.
+    /// Starts an asynchronous verified download into the per-PID staging directory
+    /// and arms automatic in-place install once verification finishes.
     pub fn start_download(&mut self, info: ReleaseInfo, config: SelfUpdateConfig) {
         if self.is_busy() {
             return;
         }
-        if !matches!(self.capability(), InstallCapability::Supported) {
-            self.status = UpdateStatus::Available(info);
-            self.drawer_open = true;
-            return;
+        match self.capability() {
+            InstallCapability::Supported => {}
+            InstallCapability::ReadOnly(reason) | InstallCapability::Unsupported(reason) => {
+                self.auto_install_on_ready = false;
+                self.status = UpdateStatus::Error {
+                    message: reason,
+                    retry_info: None,
+                    can_retry: false,
+                    is_rollback_failure: false,
+                };
+                return;
+            }
         }
         let Ok(current_exe) = std::env::current_exe() else {
+            self.auto_install_on_ready = false;
             self.status = UpdateStatus::Error {
-                message: "Unable to locate current executable. Use Download on GitHub.".to_string(),
-                release_url: info.release_url.clone(),
+                message: "Unable to locate current executable.".to_string(),
                 retry_info: Some(info),
                 can_retry: true,
                 is_rollback_failure: false,
             };
-            self.drawer_open = true;
             return;
         };
 
@@ -388,8 +379,7 @@ impl Updater {
                 self.download_rx = Some(ev_rx);
                 self.download_cancel = Some(cancel);
                 self.download_handle = Some(handle);
-                self.snoozed_version = None;
-                self.drawer_open = true;
+                self.auto_install_on_ready = true;
                 self.status = UpdateStatus::Downloading {
                     info,
                     progress: DownloadProgress {
@@ -399,31 +389,76 @@ impl Updater {
                 };
             }
             Err(err) => {
+                self.auto_install_on_ready = false;
                 self.status = UpdateStatus::Error {
-                    message: format!(
-                        "Could not start update download ({err}). Try again or use Download on GitHub."
-                    ),
-                    release_url: info.release_url.clone(),
+                    message: format!("Could not start update download ({err}). Click to retry."),
                     retry_info: Some(info),
                     can_retry: true,
                     is_rollback_failure: false,
                 };
-                self.drawer_open = true;
             }
         }
     }
 
-    /// Cancels an active download.
-    pub fn cancel_download(&mut self) {
-        if let Some(flag) = &self.download_cancel {
-            flag.store(true, Ordering::Release);
+    /// Returns `true` once when a user-initiated 1-click download has finished
+    /// verifying and is ready for immediate in-place installation.
+    pub fn take_pending_auto_install(&mut self) -> bool {
+        if self.auto_install_on_ready
+            && !self.install_in_progress
+            && matches!(self.status, UpdateStatus::ReadyToInstall { .. })
+        {
+            self.auto_install_on_ready = false;
+            true
+        } else {
+            false
         }
     }
 
-    /// Defers installation when the user clicks "Later", keeping the verified update staged.
-    pub fn defer_install(&mut self) {
-        if matches!(self.status, UpdateStatus::ReadyToInstall { .. }) {
-            self.drawer_open = false;
+    /// Transitions `ReadyToInstall` -> `Installing` and queues the synchronous
+    /// binary swap to run after at least one full UI frame has painted `"Installing..."`.
+    pub fn arm_deferred_install(&mut self) -> bool {
+        if self.install_in_progress || self.pending_deferred_install.is_some() {
+            return false;
+        }
+        let Some((info, staged)) = self.begin_install() else {
+            return false;
+        };
+        self.pending_deferred_install = Some((info, staged));
+        self.deferred_install_painted = false;
+        true
+    }
+
+    /// Returns `true` when an install has been armed and is waiting for its paint frame or execution.
+    pub fn has_deferred_install(&self) -> bool {
+        self.pending_deferred_install.is_some()
+    }
+
+    /// Marks that at least one frame has visibly painted `"Installing..."` while armed.
+    pub fn mark_deferred_install_painted(&mut self) {
+        if self.pending_deferred_install.is_some() {
+            self.deferred_install_painted = true;
+        }
+    }
+
+    /// Takes the armed install payload once `"Installing..."` has been painted for 1 frame.
+    pub fn take_ready_deferred_install(&mut self) -> Option<(ReleaseInfo, StagedUpdate)> {
+        if self.deferred_install_painted {
+            self.deferred_install_painted = false;
+            self.pending_deferred_install.take()
+        } else {
+            None
+        }
+    }
+
+    /// Returns the persistent manual-restore message whenever an automatic rollback failed.
+    pub fn rollback_failure_message(&self) -> Option<&str> {
+        match &self.status {
+            UpdateStatus::Error {
+                message,
+                is_rollback_failure: true,
+                ..
+            } => Some(message.as_str()),
+            _ => None,
         }
     }
 
@@ -436,6 +471,7 @@ impl Updater {
         match prev {
             UpdateStatus::ReadyToInstall { info, staged } => {
                 self.install_in_progress = true;
+                self.auto_install_on_ready = false;
                 self.status = UpdateStatus::Installing { info: info.clone() };
                 Some((info, staged))
             }
@@ -452,65 +488,87 @@ impl Updater {
         let can_retry = err.is_retryable();
         let is_rollback_failure = matches!(err, SelfUpdateError::RollbackFailed { .. });
         self.install_in_progress = false;
+        self.auto_install_on_ready = false;
+        self.pending_deferred_install = None;
+        self.deferred_install_painted = false;
         self.status = UpdateStatus::Error {
             message: err.user_message(),
-            release_url: info.release_url.clone(),
             retry_info: can_retry.then_some(info),
             can_retry,
             is_rollback_failure,
         };
-        self.drawer_open = true;
     }
 
-    pub fn snooze_current(&mut self) {
-        if let UpdateStatus::Available(info) = &self.status {
-            self.snoozed_version = Some(info.version.clone());
-        }
-        self.drawer_open = false;
-    }
-
-    pub fn dismiss_drawer(&mut self) {
-        if self.install_in_progress {
-            return;
-        }
-        match &self.status {
-            UpdateStatus::Available(_) => self.snooze_current(),
-            UpdateStatus::ReadyToInstall { .. } => self.defer_install(),
-            UpdateStatus::Error { .. } => {
-                self.status = UpdateStatus::Idle;
-                self.drawer_open = false;
-            }
-            _ => {
-                self.drawer_open = false;
-            }
-        }
-    }
-
-    pub fn show_pill(&self) -> bool {
+    /// Returns the single stationary top-bar Update/Install button descriptor
+    /// whenever an update is available, active, or in an error/retry state.
+    pub fn stationary_button(&self) -> Option<StationaryUpdateButton> {
         match &self.status {
             UpdateStatus::Available(info) => {
-                self.snoozed_version.as_deref() != Some(info.version.as_str())
+                let tooltip = if info.summary.is_empty() {
+                    format!("Download and install v{} in place", info.version)
+                } else {
+                    format!(
+                        "Download and install v{} in place — {}",
+                        info.version, info.summary
+                    )
+                };
+                Some(StationaryUpdateButton {
+                    label: format!("Update v{}", info.version),
+                    tooltip,
+                    enabled: !self.install_in_progress,
+                    is_error: false,
+                })
             }
-            UpdateStatus::Downloading { .. }
-            | UpdateStatus::Verifying { .. }
-            | UpdateStatus::ReadyToInstall { .. }
-            | UpdateStatus::Installing { .. } => true,
-            UpdateStatus::Error { .. } => self.drawer_open,
-            UpdateStatus::Idle | UpdateStatus::Checking { .. } | UpdateStatus::UpToDate => false,
-        }
-    }
-
-    pub fn pill_text(&self) -> Option<String> {
-        if !self.show_pill() {
-            return None;
-        }
-        match &self.status {
-            UpdateStatus::Available(info)
-            | UpdateStatus::Downloading { info, .. }
-            | UpdateStatus::Verifying { info }
-            | UpdateStatus::ReadyToInstall { info, .. }
-            | UpdateStatus::Installing { info } => Some(label_pill_update(&info.version)),
-            UpdateStatus::Error { .. } => Some("Update Error".to_string()),
+            UpdateStatus::Downloading { info, progress } => {
+                let label = match progress.fraction() {
+                    Some(frac) => format!("Updating {}%...", (frac * 100.0).round() as u32),
+                    None => "Updating...".to_string(),
+                };
+                Some(StationaryUpdateButton {
+                    label,
+                    tooltip: format!(
+                        "Downloading v{} ({})",
+                        info.version,
+                        progress.format_label()
+                    ),
+                    enabled: false,
+                    is_error: false,
+                })
+            }
+            UpdateStatus::Verifying { info } => Some(StationaryUpdateButton {
+                label: "Verifying...".to_string(),
+                tooltip: format!("Verifying SHA-256 checksum for v{}...", info.version),
+                enabled: false,
+                is_error: false,
+            }),
+            UpdateStatus::ReadyToInstall { info, .. } => Some(StationaryUpdateButton {
+                label: format!("Install v{}", info.version),
+                tooltip: format!("Install v{} in place and restart", info.version),
+                enabled: !self.install_in_progress,
+                is_error: false,
+            }),
+            UpdateStatus::Installing { info } => Some(StationaryUpdateButton {
+                label: "Installing...".to_string(),
+                tooltip: format!("Installing v{} and restarting...", info.version),
+                enabled: false,
+                is_error: false,
+            }),
+            UpdateStatus::Error {
+                message, can_retry, ..
+            } => Some(StationaryUpdateButton {
+                label: if *can_retry {
+                    "Retry Update".to_string()
+                } else {
+                    "Update Failed".to_string()
+                },
+                tooltip: if *can_retry {
+                    message.clone()
+                } else {
+                    format!("{message} Click to check for updates again.")
+                },
+                enabled: !self.install_in_progress,
+                is_error: true,
+            }),
             UpdateStatus::Idle | UpdateStatus::Checking { .. } | UpdateStatus::UpToDate => None,
         }
     }
@@ -524,32 +582,22 @@ impl Updater {
                         self.status = UpdateStatus::Checking { manual };
                     }
                 }
-                UpdateEvent::UpToDate { manual } => {
+                UpdateEvent::UpToDate => {
                     self.status = UpdateStatus::UpToDate;
-                    if !manual {
-                        self.drawer_open = false;
-                    }
                 }
-                UpdateEvent::Available { info, manual } => {
-                    let snoozed = self.snoozed_version.as_deref() == Some(info.version.as_str());
+                UpdateEvent::Available(info) => {
                     self.status = UpdateStatus::Available(info);
-                    if manual || (!snoozed && self.drawer_open) {
-                        self.drawer_open = true;
-                    }
                 }
                 UpdateEvent::CheckFailed { manual } => {
                     if manual {
                         self.status = UpdateStatus::Error {
                             message: ERR_OFFLINE_CHECK.to_string(),
-                            release_url: RELEASES_PAGE_URL.to_string(),
                             retry_info: None,
                             can_retry: true,
                             is_rollback_failure: false,
                         };
-                        self.drawer_open = true;
                     } else {
                         self.status = UpdateStatus::Idle;
-                        self.drawer_open = false;
                     }
                 }
             }
@@ -596,23 +644,22 @@ impl Updater {
                         match result {
                             Ok(staged) => {
                                 self.status = UpdateStatus::ReadyToInstall { info, staged };
-                                self.drawer_open = true;
                             }
                             Err(SelfUpdateError::Cancelled) => {
+                                self.auto_install_on_ready = false;
                                 self.status = UpdateStatus::Available(info);
                             }
                             Err(err) => {
+                                self.auto_install_on_ready = false;
                                 let can_retry = err.is_retryable();
                                 let is_rollback_failure =
                                     matches!(err, SelfUpdateError::RollbackFailed { .. });
                                 self.status = UpdateStatus::Error {
                                     message: err.user_message(),
-                                    release_url: info.release_url.clone(),
                                     retry_info: can_retry.then_some(info),
                                     can_retry,
                                     is_rollback_failure,
                                 };
-                                self.drawer_open = true;
                             }
                         }
                     }
@@ -621,6 +668,7 @@ impl Updater {
         }
         if download_disconnected && !download_finished {
             download_finished = true;
+            self.auto_install_on_ready = false;
             let info = match &self.status {
                 UpdateStatus::Downloading { info, .. } | UpdateStatus::Verifying { info } => {
                     Some(info.clone())
@@ -629,15 +677,11 @@ impl Updater {
             };
             if let Some(info) = info {
                 self.status = UpdateStatus::Error {
-                    message:
-                        "Update download stopped unexpectedly. Try again or use Download on GitHub."
-                            .to_string(),
-                    release_url: info.release_url.clone(),
+                    message: "Update download stopped unexpectedly. Click to retry.".to_string(),
                     retry_info: Some(info),
                     can_retry: true,
                     is_rollback_failure: false,
                 };
-                self.drawer_open = true;
             }
         }
         if download_finished {
@@ -669,10 +713,10 @@ fn worker_loop(ctx: egui::Context, rx: Receiver<UpdateCmd>, tx: Sender<UpdateEve
                 send_event(&ctx, &tx, UpdateEvent::Checking { manual });
                 match fetch_latest_release(&agent, CURRENT_VERSION) {
                     Ok(CheckResult::UpToDate) => {
-                        send_event(&ctx, &tx, UpdateEvent::UpToDate { manual });
+                        send_event(&ctx, &tx, UpdateEvent::UpToDate);
                     }
                     Ok(CheckResult::Available(info)) => {
-                        send_event(&ctx, &tx, UpdateEvent::Available { info, manual });
+                        send_event(&ctx, &tx, UpdateEvent::Available(info));
                     }
                     Err(_) => {
                         send_event(&ctx, &tx, UpdateEvent::CheckFailed { manual });
@@ -893,13 +937,6 @@ fn open_validated_url_in_os_browser(s: &str) {
     }
 }
 
-/// Open a validated GitHub Release URL in the system default browser without
-/// spawning a shell.
-pub fn open_release_url(url: &str) {
-    let safe = sanitize_release_page_url(url, None);
-    open_validated_url_in_os_browser(&safe);
-}
-
 /// Validate and open an official `pathofexile.com/trade2` search URL in the
 /// system default browser on explicit user click without spawning a shell.
 pub fn open_trade2_url(url: &str) -> Result<(), String> {
@@ -1079,6 +1116,71 @@ pub fn parse_release_json(bytes: &[u8], current_version: &str) -> Result<CheckRe
     }))
 }
 
+/// Win32 `SHChangeNotify` event: file/executable association or icon resource changed.
+#[cfg(windows)]
+pub const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+/// Win32 `SHChangeNotify` flag: `dwItem1`/`dwItem2` are item-ID lists (null for global refresh).
+#[cfg(windows)]
+pub const SHCNF_IDLIST: u32 = 0x0000;
+
+/// Best-effort Windows Explorer icon-cache refresh so taskbar/desktop shortcuts pick up updated
+/// PE icon resources after an in-place `.exe` swap. Non-fatal; no-op on non-Windows.
+pub fn notify_windows_icon_cache_refresh() {
+    #[cfg(windows)]
+    {
+        #[link(name = "shell32")]
+        // SAFETY: `SHChangeNotify` is a standard Win32 API exported by `shell32.dll` using the
+        // `system` ABI with parameter types matching the Windows SDK signature.
+        unsafe extern "system" {
+            fn SHChangeNotify(
+                w_event_id: i32,
+                u_flags: u32,
+                dw_item1: *const std::ffi::c_void,
+                dw_item2: *const std::ffi::c_void,
+            );
+        }
+        // SAFETY: `SHChangeNotify` with `SHCNE_ASSOCCHANGED` and `SHCNF_IDLIST` accepts null
+        // item pointers per Microsoft Docs and performs a thread-safe, non-fatal shell
+        // notification without borrowing any Rust memory.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
+    }
+}
+
+/// Production `Launcher` wrapping `self_update::RealLauncher` with the Windows `SHChangeNotify`
+/// icon-cache refresh hook (kept outside `self_update.rs` to preserve its
+/// `#![forbid(unsafe_code)]` 4-way parity invariant).
+pub struct DesktopLauncher;
+
+impl crate::self_update::Launcher for DesktopLauncher {
+    fn spawn_windows(
+        &self,
+        exe_path: &Path,
+        args: &[String],
+        cwd: Option<&Path>,
+    ) -> Result<(), SelfUpdateError> {
+        crate::self_update::RealLauncher.spawn_windows(exe_path, args, cwd)
+    }
+
+    fn open_macos_bundle(
+        &self,
+        full_bundle_path: &Path,
+        args: &[String],
+    ) -> Result<(), SelfUpdateError> {
+        crate::self_update::RealLauncher.open_macos_bundle(full_bundle_path, args)
+    }
+
+    fn notify_shell_icon_cache_refresh(&self) {
+        notify_windows_icon_cache_refresh();
+    }
+}
+
 fn fetch_latest_release(
     agent: &ureq::Agent,
     current_version: &str,
@@ -1087,4 +1189,22 @@ fn fetch_latest_release(
     let resp = get_with_validated_redirects(agent, RELEASES_API_URL, true, deadline)?;
     let bytes = read_bounded_bytes(resp.into_body().into_reader(), MAX_METADATA_BYTES, deadline)?;
     parse_release_json(&bytes, current_version).map_err(|_| FetchError::Network)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_shell_icon_cache_refresh_constants_and_desktop_launcher_do_not_panic() {
+        use crate::self_update::Launcher;
+
+        #[cfg(windows)]
+        {
+            assert_eq!(SHCNE_ASSOCCHANGED, 0x0800_0000);
+            assert_eq!(SHCNF_IDLIST, 0x0000);
+        }
+        notify_windows_icon_cache_refresh();
+        DesktopLauncher.notify_shell_icon_cache_refresh();
+    }
 }

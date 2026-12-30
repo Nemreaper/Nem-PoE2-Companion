@@ -664,6 +664,7 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
     let mut apply_paths_req = false;
     let mut auto_detect_req = false;
     let mut check_updates_req = false;
+    let mut trigger_update_req = false;
     let mut next_trade_settings: Option<nem_poe2_core::Trade2Settings> = None;
 
     // Transparent outside-click catcher so clicking anywhere outside the popover dismisses it.
@@ -1022,65 +1023,124 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
                                 Stroke::new(1.0, BORDER_V04),
                             );
                             ui.horizontal(|ui| {
-                                let (status_text, status_col) = match &app.updater.status {
-                                    UpdateStatus::Idle | UpdateStatus::UpToDate => {
-                                        (format!("✓ Up to date (v{CURRENT_VERSION})"), GREEN_TXT)
-                                    }
-                                    UpdateStatus::Checking { .. } => {
-                                        (updater::STATUS_CHECKING.to_string(), BRONZE)
-                                    }
-                                    UpdateStatus::Available(info) => (
-                                        format!("v{} available — open Update pill", info.version),
-                                        BRAND,
-                                    ),
-                                    UpdateStatus::Downloading { info, progress } => (
-                                        format!(
-                                            "Downloading v{} ({})",
-                                            info.version,
-                                            progress.format_label()
+                                let (status_text, status_col, status_hover) =
+                                    match &app.updater.status {
+                                        UpdateStatus::Idle | UpdateStatus::UpToDate => (
+                                            format!("✓ Up to date (v{CURRENT_VERSION})"),
+                                            GREEN_TXT,
+                                            None,
                                         ),
-                                        BRONZE,
-                                    ),
-                                    UpdateStatus::Verifying { .. } => {
-                                        (updater::STATUS_VERIFYING.to_string(), BRONZE)
-                                    }
-                                    UpdateStatus::ReadyToInstall { info, .. } => {
-                                        (format!("v{} verified & ready", info.version), GREEN_TXT)
-                                    }
-                                    UpdateStatus::Installing { .. } => {
-                                        (updater::STATUS_INSTALLING.to_string(), BRAND)
-                                    }
-                                    UpdateStatus::Error { .. } => {
-                                        ("Update check failed — retry".to_string(), RED)
-                                    }
-                                };
-                                ui.label(RichText::new(status_text).size(12.0).color(status_col));
+                                        UpdateStatus::Checking { .. } => {
+                                            (updater::STATUS_CHECKING.to_string(), BRONZE, None)
+                                        }
+                                        UpdateStatus::Available(info) => {
+                                            (format!("v{} available", info.version), BRAND, None)
+                                        }
+                                        UpdateStatus::Downloading { info, progress } => (
+                                            format!(
+                                                "Downloading v{} ({})",
+                                                info.version,
+                                                progress.format_label()
+                                            ),
+                                            BRONZE,
+                                            None,
+                                        ),
+                                        UpdateStatus::Verifying { .. } => {
+                                            (updater::STATUS_VERIFYING.to_string(), BRONZE, None)
+                                        }
+                                        UpdateStatus::ReadyToInstall { info, .. } => (
+                                            format!("v{} verified & ready", info.version),
+                                            GREEN_TXT,
+                                            None,
+                                        ),
+                                        UpdateStatus::Installing { .. } => {
+                                            (updater::STATUS_INSTALLING.to_string(), BRAND, None)
+                                        }
+                                        UpdateStatus::Error {
+                                            message,
+                                            is_rollback_failure,
+                                            ..
+                                        } => (
+                                            if *is_rollback_failure {
+                                                "Manual restore required".to_string()
+                                            } else {
+                                                "Update failed — hover for details".to_string()
+                                            },
+                                            RED,
+                                            Some(message.clone()),
+                                        ),
+                                    };
+                                let lbl = ui.label(
+                                    RichText::new(status_text).size(12.0).color(status_col),
+                                );
+                                if let Some(hover) = &status_hover {
+                                    lbl.on_hover_text(hover);
+                                }
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let can_check = !app.updater.is_busy();
+                                        let (btn_label, btn_enabled, is_direct_update) =
+                                            match &app.updater.status {
+                                                UpdateStatus::Available(info) => (
+                                                    format!("Update v{}", info.version),
+                                                    !busy_install,
+                                                    true,
+                                                ),
+                                                UpdateStatus::ReadyToInstall { info, .. } => (
+                                                    format!("Install v{}", info.version),
+                                                    !busy_install,
+                                                    true,
+                                                ),
+                                                UpdateStatus::Error {
+                                                    can_retry: true, ..
+                                                } => (
+                                                    "Retry Update".to_string(),
+                                                    !busy_install,
+                                                    true,
+                                                ),
+                                                UpdateStatus::Error {
+                                                    can_retry: false, ..
+                                                } => (
+                                                    "Check Updates".to_string(),
+                                                    !busy_install,
+                                                    false,
+                                                ),
+                                                _ => (
+                                                    "Check Updates".to_string(),
+                                                    !app.updater.is_busy(),
+                                                    false,
+                                                ),
+                                            };
                                         let chk_btn = egui::Button::new(
-                                            RichText::new("Check Updates")
-                                                .font(semi(12.0))
-                                                .color(if can_check {
+                                            RichText::new(btn_label).font(semi(12.0)).color(
+                                                if btn_enabled {
                                                     BRAND_TEXT_LIGHT
                                                 } else {
                                                     INK_DIM
-                                                }),
+                                                },
+                                            ),
                                         )
-                                        .fill(if can_check { BRAND_SOFT } else { BG_ELEVATED })
+                                        .fill(if btn_enabled { BRAND_SOFT } else { BG_ELEVATED })
                                         .stroke(Stroke::new(
                                             1.0,
-                                            if can_check { BRAND } else { BORDER },
+                                            if btn_enabled { BRAND } else { BORDER },
                                         ))
                                         .corner_radius(CornerRadius::same(6))
                                         .min_size(vec2(108.0, 28.0));
-                                        if ui
-                                            .add_enabled(can_check, chk_btn)
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            check_updates_req = true;
+                                        let mut resp = ui
+                                            .add_enabled(btn_enabled, chk_btn)
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if let Some(hover) = &status_hover {
+                                            resp = resp
+                                                .on_hover_text(hover)
+                                                .on_disabled_hover_text(hover);
+                                        }
+                                        if resp.clicked() {
+                                            if is_direct_update {
+                                                trigger_update_req = true;
+                                            } else {
+                                                check_updates_req = true;
+                                            }
                                         }
                                     },
                                 );
@@ -1112,7 +1172,9 @@ pub fn render_settings_popover(app: &mut CompanionApp, ctx: &egui::Context) {
     } else if apply_paths_req {
         app.apply_paths_from_settings();
     }
-    if check_updates_req {
+    if trigger_update_req {
+        app.trigger_in_place_update(ctx);
+    } else if check_updates_req {
         app.updater.start_check(true);
     }
     if close_req {

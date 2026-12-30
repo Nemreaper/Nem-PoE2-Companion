@@ -23,7 +23,6 @@ use nem_poe2_core::{
 };
 
 use crate::app::{AppTab, CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
-use crate::self_update::InstallCapability;
 use crate::self_update_config::CURRENT_VERSION;
 use crate::theme::{
     self, ATTR_DEX, ATTR_INT, ATTR_STR, BG_BASE, BG_CHIP, BG_ELEVATED, BG_INPUT, BG_OBSIDIAN,
@@ -34,7 +33,6 @@ use crate::theme::{
     RED_SOFT, body, display, mono, monob, semi,
 };
 use crate::tree_canvas;
-use crate::updater::{self, UpdateStatus};
 use crate::window_mode::WindowMode;
 
 /// Canonical Nem Desktop Suite top-bar height (`52px`).
@@ -53,8 +51,27 @@ pub fn render_full_shell(app: &mut CompanionApp, ui: &mut Ui) {
             // Canonical 52px Top Bar (zero 5-color rainbow bar).
             render_v05_merged_topbar(app, ui, &ctx);
 
-            // Inline Option A1 Update Drawer (anchored below topbar ONLY when open).
-            render_update_drawer(app, ui, &ctx);
+            // Persistent manual-restore warning banner when automatic rollback failed.
+            if let Some(rollback_msg) = app.updater.rollback_failure_message().map(str::to_owned) {
+                Frame::new()
+                    .fill(RED_SOFT)
+                    .stroke(Stroke::new(1.0, RED))
+                    .inner_margin(Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                RichText::new(
+                                    "MANUAL RESTORE REQUIRED — AUTOMATIC ROLLBACK BLOCKED",
+                                )
+                                .font(monob(12.0))
+                                .color(GOLD_TXT),
+                            );
+                            ui.label(RichText::new(rollback_msg).font(body(12.0)).color(INK));
+                        });
+                    });
+            }
 
             // Optional startup notice banner.
             if let Some(notice) = app.startup_notice.clone() {
@@ -231,6 +248,7 @@ fn render_v05_merged_topbar(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Con
     let mut open_import_req = false;
     let mut toggle_minibar_req = false;
     let mut toggle_settings_req = false;
+    let mut trigger_update_req = false;
     let mut open_modal_req: Option<LoadoutActionModal> = None;
     let mut duplicate_req = false;
     let mut export_json_req = false;
@@ -516,20 +534,26 @@ fn render_v05_merged_topbar(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Con
                     toggle_minibar_req = true;
                 }
 
-                if let Some(pill) = app.updater.pill_text() {
-                    let is_err = matches!(app.updater.status, UpdateStatus::Error { .. });
-                    let (fg, bg, border) = if is_err {
+                if let Some(btn) = app.updater.stationary_button() {
+                    let (fg, bg, border) = if btn.is_error {
                         (RED, RED_SOFT, RED)
                     } else {
                         (BRAND, BRAND_SOFT, BRAND)
                     };
-                    if theme::accent_button(ui, &pill, fg, bg, border, true).clicked() {
-                        app.updater.drawer_open = !app.updater.drawer_open;
+                    let resp = theme::accent_button(ui, &btn.label, fg, bg, border, btn.enabled)
+                        .on_hover_text(&btn.tooltip)
+                        .on_disabled_hover_text(&btn.tooltip);
+                    if resp.clicked() {
+                        trigger_update_req = true;
                     }
                 }
             });
         });
     });
+
+    if trigger_update_req {
+        app.trigger_in_place_update(ctx);
+    }
 
     if let Some(id) = select_build_req {
         app.select_build_and_sync(id);
@@ -639,275 +663,6 @@ fn render_hero_tab_button(
 
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
-}
-
-// ============================================================================
-// OPTION A1 UPDATE DRAWER (UNCHANGED LOCKED CONTRACT, NEM-OBSIDIAN TOKENS)
-// ============================================================================
-
-fn render_update_drawer(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Context) {
-    if !app.updater.drawer_open {
-        return;
-    }
-    let status = app.updater.status.clone();
-    if matches!(
-        status,
-        UpdateStatus::Idle | UpdateStatus::Checking { .. } | UpdateStatus::UpToDate
-    ) {
-        return;
-    }
-
-    let (fill, border) = match &status {
-        UpdateStatus::Error { .. } => (RED_SOFT, RED),
-        _ => (BG_PLATE, BORDER_STRONG),
-    };
-
-    let capability = app.updater.capability();
-    let mut start_download_info = None;
-    let mut cancel_download = false;
-    let mut install_now = false;
-    let mut defer_install = false;
-    let mut retry_check = false;
-    let mut open_url = None;
-    let mut dismiss = false;
-
-    Frame::new()
-        .fill(BG_BASE)
-        .inner_margin(Margin::symmetric(16, 6))
-        .show(ui, |ui| {
-            Frame::new()
-                .fill(fill)
-                .stroke(Stroke::new(1.0, border))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    match &status {
-                        UpdateStatus::Available(info) => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(updater::label_version_available(&info.version))
-                                        .font(semi(13.0))
-                                        .color(INK),
-                                );
-                                theme::tag_badge(
-                                    ui,
-                                    &format!("v{CURRENT_VERSION} -> v{}", info.version),
-                                    BRAND,
-                                    BG_ELEVATED,
-                                    BORDER,
-                                );
-                                if !info.summary.is_empty() {
-                                    ui.label(
-                                        RichText::new(&info.summary)
-                                            .font(body(12.0))
-                                            .color(INK_SECONDARY),
-                                    );
-                                }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("X").clicked() {
-                                            dismiss = true;
-                                        }
-                                        if matches!(capability, InstallCapability::Supported) {
-                                            if theme::primary_button(
-                                                ui,
-                                                updater::BTN_DOWNLOAD_UPDATE,
-                                                true,
-                                            )
-                                            .clicked()
-                                            {
-                                                start_download_info = Some(info.clone());
-                                            }
-                                            if ui.button(updater::BTN_DOWNLOAD_ON_GITHUB).clicked()
-                                            {
-                                                open_url = Some(info.release_url.clone());
-                                            }
-                                        } else if theme::primary_button(
-                                            ui,
-                                            updater::BTN_DOWNLOAD_ON_GITHUB,
-                                            true,
-                                        )
-                                        .clicked()
-                                        {
-                                            open_url = Some(info.release_url.clone());
-                                        }
-                                        if ui.button(updater::LINK_RELEASE_NOTES).clicked() {
-                                            open_url = Some(info.release_url.clone());
-                                        }
-                                    },
-                                );
-                            });
-                            if let InstallCapability::ReadOnly(reason)
-                            | InstallCapability::Unsupported(reason) = &capability
-                            {
-                                ui.label(RichText::new(reason).font(body(12.0)).color(GOLD_TXT));
-                            }
-                        }
-                        UpdateStatus::Downloading { info, progress } => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("Downloading v{}...", info.version))
-                                        .font(semi(13.0))
-                                        .color(INK),
-                                );
-                                ui.label(
-                                    RichText::new(progress.format_label())
-                                        .font(mono(12.0))
-                                        .color(INK_MUTED),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.button(updater::BTN_CANCEL).clicked() {
-                                            cancel_download = true;
-                                        }
-                                    },
-                                );
-                            });
-                            let bar = egui::ProgressBar::new(progress.fraction().unwrap_or(0.0))
-                                .animate(progress.fraction().is_none())
-                                .desired_height(8.0);
-                            ui.add(bar);
-                        }
-                        UpdateStatus::Verifying { info } => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(updater::STATUS_VERIFYING)
-                                        .font(semi(13.0))
-                                        .color(INK),
-                                );
-                                ui.label(
-                                    RichText::new(format!("v{}", info.version))
-                                        .font(mono(13.0))
-                                        .color(BRAND),
-                                );
-                            });
-                        }
-                        UpdateStatus::ReadyToInstall { info, .. } => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Version v{} downloaded and SHA-256 verified. Close & restart to install?",
-                                        info.version
-                                    ))
-                                    .font(semi(13.0))
-                                    .color(INK),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let can_install = !app.updater.install_in_progress();
-                                        if theme::primary_button(
-                                            ui,
-                                            updater::BTN_CLOSE_AND_INSTALL_NOW,
-                                            can_install,
-                                        )
-                                        .clicked()
-                                        {
-                                            install_now = true;
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                can_install,
-                                                egui::Button::new(updater::BTN_LATER),
-                                            )
-                                            .clicked()
-                                        {
-                                            defer_install = true;
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                        UpdateStatus::Installing { info } => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(updater::STATUS_INSTALLING)
-                                        .font(semi(13.0))
-                                        .color(BRAND),
-                                );
-                                ui.label(
-                                    RichText::new(format!("v{}", info.version))
-                                        .font(mono(13.0))
-                                        .color(INK_SECONDARY),
-                                );
-                            });
-                        }
-                        UpdateStatus::Error {
-                            message,
-                            release_url,
-                            retry_info,
-                            can_retry,
-                            is_rollback_failure,
-                        } => {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    if *is_rollback_failure {
-                                        ui.label(
-                                            RichText::new(
-                                                "MANUAL RESTORE REQUIRED — AUTOMATIC ROLLBACK BLOCKED",
-                                            )
-                                            .font(monob(12.0))
-                                            .color(GOLD_TXT),
-                                        );
-                                    }
-                                    ui.label(RichText::new(message).font(semi(13.0)).color(INK));
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("X").clicked() {
-                                            dismiss = true;
-                                        }
-                                        let gh_label = if retry_info.is_some() || !can_retry {
-                                            updater::BTN_DOWNLOAD_ON_GITHUB
-                                        } else {
-                                            updater::BTN_OPEN_GITHUB_RELEASE
-                                        };
-                                        if ui.button(gh_label).clicked() {
-                                            open_url = Some(release_url.clone());
-                                        }
-                                        if *can_retry && ui.button(updater::BTN_RETRY).clicked() {
-                                            if let Some(info) = retry_info
-                                                && matches!(
-                                                    capability,
-                                                    InstallCapability::Supported
-                                                )
-                                            {
-                                                start_download_info = Some(info.clone());
-                                            } else {
-                                                retry_check = true;
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                        UpdateStatus::Idle
-                        | UpdateStatus::Checking { .. }
-                        | UpdateStatus::UpToDate => {}
-                    }
-                });
-        });
-
-    if install_now {
-        let _ = app.apply_update_now(ctx);
-    } else if defer_install {
-        app.updater.defer_install();
-    } else if cancel_download {
-        app.updater.cancel_download();
-    } else if let Some(info) = start_download_info {
-        let cfg = app.self_update_config();
-        app.updater.start_download(info, cfg);
-    } else if retry_check {
-        app.updater.start_check(true);
-    } else if let Some(url) = open_url {
-        updater::open_release_url(&url);
-    } else if dismiss {
-        app.updater.dismiss_drawer();
-    }
 }
 
 // ============================================================================

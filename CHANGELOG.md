@@ -2,6 +2,12 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.3] - 2026-12-30
+
+### Stationary 1-Click In-Place Updater & Automatic Windows Icon-Cache Refresh
+- **Stationary 1-Click In-Place Updater:** Replaced the update drawer and GitHub download links with a single stationary Update/Install button that paints a visible `Installing...` state, allows re-checking on non-retryable errors without restart, and surfaces a persistent inline banner with `.old` backup instructions if a rollback fails.
+- **Automatic Windows Icon-Cache Refresh:** Fires Win32 `SHChangeNotify` immediately after an in-place Windows `.exe` swap so Desktop, Start Menu, and Taskbar icons refresh automatically to the C2 Forged Skill Gem icon.
+
 ## [0.5.2] - 2026-12-30
 
 ### Paper Doll Truncation, PoB2 Undo Preservation, Trade2 Alignment & Passive Tree Callouts
