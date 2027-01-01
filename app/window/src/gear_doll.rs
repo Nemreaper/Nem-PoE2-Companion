@@ -20,10 +20,12 @@ use eframe::egui::{
     Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2,
 };
 use nem_poe2_core::{
-    EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation, GearEvaluationSummary,
-    GearSlotPriority, ItemRarity, LevelBracket, NeverSinkStrictness, ResistanceKind,
-    SlotUpgradeGrade, Trade2Status, WeaponSet, aggregate_equipped_totals_for_weapon_set,
-    is_generic_elemental_resistance_priority, normalize_stat_phrase, resolve_trade2_stat_id,
+    ArmorDefenseArchetype, EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation,
+    GearEvaluationSummary, GearSlotPriority, ItemRarity, LevelBracket, NeverSinkStrictness,
+    ResistanceKind, SlotUpgradeGrade, Trade2Status, WeaponSet,
+    aggregate_equipped_totals_for_weapon_set, default_armor_defense_archetype_for_build,
+    effective_armor_defense_archetype, is_generic_elemental_resistance_priority,
+    normalize_stat_phrase, resolve_trade2_stat_id,
 };
 
 use crate::app::{CompanionApp, now_unix_ms};
@@ -236,6 +238,7 @@ pub fn render_gear_and_trade_tab(
     let mut open_edit_ladder_req = false;
     let mut toggle_instant_buyout_req = false;
     let mut toggle_stat_use_req: Option<(EquippedSlot, usize, usize)> = None;
+    let mut set_armor_defense_req: Option<Option<ArmorDefenseArchetype>> = None;
 
     let flex_target = app.active_resistance_flex_target();
     let has_pob2_gear = app
@@ -460,6 +463,7 @@ pub fn render_gear_and_trade_tab(
                         &mut open_edit_ladder_req,
                         &mut toggle_instant_buyout_req,
                         &mut toggle_stat_use_req,
+                        &mut set_armor_defense_req,
                     );
                 },
             );
@@ -512,6 +516,7 @@ pub fn render_gear_and_trade_tab(
                     &mut open_edit_ladder_req,
                     &mut toggle_instant_buyout_req,
                     &mut toggle_stat_use_req,
+                    &mut set_armor_defense_req,
                 );
             });
     }
@@ -600,6 +605,9 @@ pub fn render_gear_and_trade_tab(
     }
     if toggle_instant_buyout_req {
         app.toggle_trade2_instant_buyout_only();
+    }
+    if let Some(arch) = set_armor_defense_req {
+        app.set_active_build_armor_defense_archetype(arch);
     }
 }
 
@@ -1201,6 +1209,7 @@ fn render_selected_slot_inspector(
     open_edit_ladder_req: &mut bool,
     toggle_instant_buyout_req: &mut bool,
     toggle_stat_use_req: &mut Option<(EquippedSlot, usize, usize)>,
+    set_armor_defense_req: &mut Option<Option<ArmorDefenseArchetype>>,
 ) {
     let slot = app.selected_paper_doll_slot;
     let equipped = equipped_map.get(&slot);
@@ -1664,6 +1673,9 @@ fn render_selected_slot_inspector(
                                 if let Some(cat) = plan.category_option {
                                     query_param_chip(ui, Some("Cat:"), cat);
                                 }
+                                if let Some(defense) = plan.armor_defense {
+                                    query_param_chip(ui, Some("Defense:"), defense.short_label());
+                                }
                                 if let Some(base) = priority.and_then(|gp| gp.recommended_base.as_deref()) {
                                     let clean_base = base
                                         .split('(')
@@ -1688,6 +1700,82 @@ fn render_selected_slot_inspector(
                                     );
                                 }
                             });
+
+                            // 3b. Compact Per-Build Armor Defense Archetype selector (`v0.5.6`).
+                            if let Some(pack) = app.session.active_build() {
+                                let class_default =
+                                    default_armor_defense_archetype_for_build(pack);
+                                let effective = effective_armor_defense_archetype(pack);
+                                let is_overridden = pack.armor_defense_archetype.is_some();
+                                let combo_w = (body_w - 150.0).clamp(150.0, 250.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                                    ui.label(
+                                        RichText::new("Build Armor:")
+                                            .font(semi(12.0))
+                                            .color(INK_MUTED),
+                                    );
+                                    let selected_label = if effective == class_default {
+                                        format!("{} (Default)", effective.display_label())
+                                    } else {
+                                        effective.display_label().to_string()
+                                    };
+                                    let mut chosen = effective;
+                                    egui::ComboBox::from_id_salt("v056_build_armor_archetype_combo")
+                                        .selected_text(
+                                            RichText::new(selected_label).font(body(12.0)).color(INK),
+                                        )
+                                        .width(combo_w)
+                                        .show_ui(ui, |ui| {
+                                            for &arch in &ArmorDefenseArchetype::ALL {
+                                                let lbl = if arch == class_default {
+                                                    format!("{} (Default)", arch.display_label())
+                                                } else {
+                                                    arch.display_label().to_string()
+                                                };
+                                                ui.selectable_value(&mut chosen, arch, lbl);
+                                            }
+                                        });
+                                    if chosen != effective {
+                                        *set_armor_defense_req = Some(Some(chosen));
+                                    }
+                                    if is_overridden {
+                                        let reset_btn = egui::Button::new(
+                                            RichText::new("Reset")
+                                                .font(semi(12.0))
+                                                .color(INK_BODY),
+                                        )
+                                        .fill(BG_ELEVATED)
+                                        .stroke(Stroke::new(1.0, BORDER_STRONG))
+                                        .corner_radius(CornerRadius::same(4))
+                                        .min_size(vec2(0.0, 22.0));
+                                        if ui
+                                            .add(reset_btn)
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!(
+                                                "Restore class default ({})",
+                                                class_default.display_label()
+                                            ))
+                                            .clicked()
+                                        {
+                                            *set_armor_defense_req = Some(None);
+                                        }
+                                    } else {
+                                        Frame::new()
+                                            .fill(BG_ELEVATED)
+                                            .stroke(Stroke::new(1.0, BORDER))
+                                            .corner_radius(CornerRadius::same(4))
+                                            .inner_margin(Margin::symmetric(6, 2))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new("Auto")
+                                                        .font(semi(12.0))
+                                                        .color(INK_MUTED),
+                                                );
+                                            });
+                                    }
+                                });
+                            }
 
                             // Optional Gold Unique CTA when active bracket lists a leveling unique.
                             if let Some(uniq) = priority.and_then(|gp| gp.leveling_unique.as_ref()) {

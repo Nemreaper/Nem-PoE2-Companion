@@ -381,6 +381,7 @@ fn render_v05_merged_topbar(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Con
                             name: "New Custom Build".to_string(),
                             class_name: "Ranger".to_string(),
                             ascendancy: String::new(),
+                            armor_defense_archetype: None,
                         });
                         ui.close();
                     }

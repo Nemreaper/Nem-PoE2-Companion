@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::character_stats::ResistanceKind;
 use crate::gear_paste::{EquippedItem, EquippedSlot};
-use crate::model::{GearSlot, GearSlotPriority, LevelBracket, PlayerStatus};
+use crate::model::{ArmorDefenseArchetype, GearSlot, GearSlotPriority, LevelBracket, PlayerStatus};
 
 /// Default active PoE 2 `1.0` Trade2 league (verified 2026-12-27).
 pub const DEFAULT_TRADE2_LEAGUE: &str = "Conquerors of Wraeclast";
@@ -216,6 +216,14 @@ pub struct MappedTrade2Stat {
     pub stat_id: &'static str,
 }
 
+/// Optional per-query parameters for official Trade2 URL generation (`v0.5.6`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Trade2QueryOptions {
+    pub flex_target: Option<ResistanceKind>,
+    pub attr_caps: Option<Trade2AttrCaps>,
+    pub armor_defense: Option<ArmorDefenseArchetype>,
+}
+
 /// Complete deterministic output of a 1-click Trade2 URL build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trade2SearchPlan {
@@ -227,6 +235,7 @@ pub struct Trade2SearchPlan {
     pub req_dex_max: Option<u32>,
     pub req_int_max: Option<u32>,
     pub gold_fee_max: Option<u32>,
+    pub armor_defense: Option<ArmorDefenseArchetype>,
     pub mapped_stats: Vec<MappedTrade2Stat>,
     pub unmapped_stats: Vec<String>,
 }
@@ -1178,9 +1187,116 @@ struct Trade2Filters<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     type_filters: Option<TypeFiltersBlock<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    equipment_filters: Option<EquipmentFiltersBlock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     req_filters: Option<ReqFiltersBlock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     trade_filters: Option<TradeFiltersBlock<'a>>,
+}
+
+#[derive(Serialize)]
+struct EquipmentFiltersBlock {
+    filters: EquipmentFiltersInner,
+}
+
+#[derive(Serialize)]
+struct EquipmentFiltersInner {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ar: Option<EquipmentMinMaxFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ev: Option<EquipmentMinMaxFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    es: Option<EquipmentMinMaxFilter>,
+}
+
+#[derive(Serialize)]
+struct EquipmentMinMaxFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max: Option<u32>,
+}
+
+fn is_core_armour_trade2_category(category_option: Option<&str>) -> bool {
+    matches!(
+        category_option,
+        Some("armour.helmet" | "armour.chest" | "armour.gloves" | "armour.boots")
+    )
+}
+
+fn build_equipment_filters(
+    category_option: Option<&str>,
+    armor_defense: Option<ArmorDefenseArchetype>,
+) -> (Option<EquipmentFiltersBlock>, Option<ArmorDefenseArchetype>) {
+    if !is_core_armour_trade2_category(category_option) {
+        return (None, None);
+    }
+    let Some(archetype) = armor_defense else {
+        return (None, None);
+    };
+    let min_one = Some(EquipmentMinMaxFilter {
+        min: Some(1),
+        max: None,
+    });
+    let max_zero = Some(EquipmentMinMaxFilter {
+        min: None,
+        max: Some(0),
+    });
+    let inner = match archetype {
+        ArmorDefenseArchetype::Armour => EquipmentFiltersInner {
+            ar: min_one,
+            ev: max_zero,
+            es: Some(EquipmentMinMaxFilter {
+                min: None,
+                max: Some(0),
+            }),
+        },
+        ArmorDefenseArchetype::Evasion => EquipmentFiltersInner {
+            ar: max_zero,
+            ev: min_one,
+            es: Some(EquipmentMinMaxFilter {
+                min: None,
+                max: Some(0),
+            }),
+        },
+        ArmorDefenseArchetype::EnergyShield => EquipmentFiltersInner {
+            ar: max_zero,
+            ev: Some(EquipmentMinMaxFilter {
+                min: None,
+                max: Some(0),
+            }),
+            es: min_one,
+        },
+        ArmorDefenseArchetype::EvasionEnergyShield => EquipmentFiltersInner {
+            ar: max_zero,
+            ev: min_one,
+            es: Some(EquipmentMinMaxFilter {
+                min: Some(1),
+                max: None,
+            }),
+        },
+        ArmorDefenseArchetype::ArmourEvasion => EquipmentFiltersInner {
+            ar: min_one,
+            ev: Some(EquipmentMinMaxFilter {
+                min: Some(1),
+                max: None,
+            }),
+            es: max_zero,
+        },
+        ArmorDefenseArchetype::ArmourEnergyShield => EquipmentFiltersInner {
+            ar: min_one,
+            ev: max_zero,
+            es: Some(EquipmentMinMaxFilter {
+                min: Some(1),
+                max: None,
+            }),
+        },
+        ArmorDefenseArchetype::Any => return (None, None),
+    };
+    (
+        Some(EquipmentFiltersBlock { filters: inner }),
+        Some(archetype),
+    )
 }
 
 #[derive(Serialize)]
@@ -1330,9 +1446,10 @@ fn build_trade2_plan_internal(
     ranked_stats: &[String],
     req_level_max: Option<u8>,
     settings: &Trade2Settings,
-    flex_target: Option<ResistanceKind>,
-    attr_caps: Option<Trade2AttrCaps>,
+    options: Trade2QueryOptions,
 ) -> Trade2SearchPlan {
+    let flex_target = options.flex_target;
+    let attr_caps = options.attr_caps;
     let mut mapped_stats = Vec::new();
     let mut unmapped_stats = Vec::new();
     let mut seen_ids: HashSet<&'static str> = HashSet::new();
@@ -1382,6 +1499,8 @@ fn build_trade2_plan_internal(
             category: OptionObj { option },
         },
     });
+    let (equipment_filters, applied_armor_defense) =
+        build_equipment_filters(category_option, options.armor_defense);
     let effective_caps = attr_caps.unwrap_or_default();
     let req_str_max = effective_caps.max_str;
     let req_dex_max = effective_caps.max_dex;
@@ -1405,9 +1524,14 @@ fn build_trade2_plan_internal(
     let gold_fee_max = settings.max_gold_fee.filter(|&n| n > 0);
     let trade_filters = build_trade_filters(settings);
 
-    let filters = if type_filters.is_some() || req_filters.is_some() || trade_filters.is_some() {
+    let filters = if type_filters.is_some()
+        || equipment_filters.is_some()
+        || req_filters.is_some()
+        || trade_filters.is_some()
+    {
         Some(Trade2Filters {
             type_filters,
+            equipment_filters,
             req_filters,
             trade_filters,
         })
@@ -1440,9 +1564,32 @@ fn build_trade2_plan_internal(
         req_dex_max,
         req_int_max,
         gold_fee_max,
+        armor_defense: applied_armor_defense,
         mapped_stats,
         unmapped_stats,
     }
+}
+
+/// Builds a deterministic official Trade2 search URL for one gear slot
+/// priority card with full [`Trade2QueryOptions`] (Resistance Auto-Flex,
+/// Str/Dex/Int caps, and per-build Armor Defense Archetype) (`v0.5.6`).
+pub fn build_trade2_slot_search_with_query_options(
+    priority: &GearSlotPriority,
+    bracket: &LevelBracket,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+    options: Trade2QueryOptions,
+) -> Trade2SearchPlan {
+    let category_option =
+        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
+    let req_level_max = resolve_req_level_max_opt(Some(bracket), status, settings);
+    build_trade2_plan_internal(
+        category_option,
+        &priority.ranked_stats,
+        req_level_max,
+        settings,
+        options,
+    )
 }
 
 /// Builds a deterministic official Trade2 search URL for one gear slot
@@ -1455,16 +1602,16 @@ pub fn build_trade2_slot_search_with_options(
     flex_target: Option<ResistanceKind>,
     attr_caps: Option<Trade2AttrCaps>,
 ) -> Trade2SearchPlan {
-    let category_option =
-        resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
-    let req_level_max = resolve_req_level_max_opt(Some(bracket), status, settings);
-    build_trade2_plan_internal(
-        category_option,
-        &priority.ranked_stats,
-        req_level_max,
+    build_trade2_slot_search_with_query_options(
+        priority,
+        bracket,
+        status,
         settings,
-        flex_target,
-        attr_caps,
+        Trade2QueryOptions {
+            flex_target,
+            attr_caps,
+            armor_defense: None,
+        },
     )
 }
 
@@ -1519,15 +1666,15 @@ pub fn trade2_slot_uses_priority_stats(
 }
 
 /// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
-/// [`EquippedSlot`]s with optional Resistance Auto-Flex and Str/Dex/Int caps (`R10`).
-pub fn build_trade2_equipped_slot_search_with_options(
+/// [`EquippedSlot`]s with full [`Trade2QueryOptions`] (Resistance Auto-Flex,
+/// Str/Dex/Int caps, and per-build Armor Defense Archetype) (`v0.5.6`).
+pub fn build_trade2_equipped_slot_search_with_query_options(
     slot: EquippedSlot,
     bracket: Option<&LevelBracket>,
     equipped_item: Option<&EquippedItem>,
     status: &PlayerStatus,
     settings: &Trade2Settings,
-    flex_target: Option<ResistanceKind>,
-    attr_caps: Option<Trade2AttrCaps>,
+    options: Trade2QueryOptions,
 ) -> Trade2SearchPlan {
     let priority = slot
         .to_gear_slot()
@@ -1550,8 +1697,32 @@ pub fn build_trade2_equipped_slot_search_with_options(
         ranked_stats,
         req_level_max,
         settings,
-        flex_target,
-        attr_caps,
+        options,
+    )
+}
+
+/// Builds a deterministic official Trade2 search URL for ANY of the 17 logical
+/// [`EquippedSlot`]s with optional Resistance Auto-Flex and Str/Dex/Int caps (`R10`).
+pub fn build_trade2_equipped_slot_search_with_options(
+    slot: EquippedSlot,
+    bracket: Option<&LevelBracket>,
+    equipped_item: Option<&EquippedItem>,
+    status: &PlayerStatus,
+    settings: &Trade2Settings,
+    flex_target: Option<ResistanceKind>,
+    attr_caps: Option<Trade2AttrCaps>,
+) -> Trade2SearchPlan {
+    build_trade2_equipped_slot_search_with_query_options(
+        slot,
+        bracket,
+        equipped_item,
+        status,
+        settings,
+        Trade2QueryOptions {
+            flex_target,
+            attr_caps,
+            armor_defense: None,
+        },
     )
 }
 
@@ -1608,6 +1779,7 @@ pub fn build_trade2_unique_search(
     let trade_filters = build_trade_filters(settings);
     let filters = trade_filters.map(|tf| Trade2Filters {
         type_filters: None,
+        equipment_filters: None,
         req_filters: None,
         trade_filters: Some(tf),
     });
@@ -1637,6 +1809,7 @@ pub fn build_trade2_unique_search(
         req_dex_max: None,
         req_int_max: None,
         gold_fee_max,
+        armor_defense: None,
         mapped_stats: Vec::new(),
         unmapped_stats: Vec::new(),
     }

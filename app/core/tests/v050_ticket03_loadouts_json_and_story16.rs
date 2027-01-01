@@ -16,7 +16,8 @@ use nem_poe2_core::{
 #[test]
 fn create_blank_loadout_and_bind_character_enforce_custom_json_and_reserved_ids() {
     let mut session = CompanionSession::new();
-    let (id, fx) = session.create_blank_loadout("Ice Shot Deadeye", "Ranger", Some("Deadeye"));
+    let (id, fx) =
+        session.create_blank_loadout("Ice Shot Deadeye", "Ranger", Some("Deadeye"), None);
     assert!(fx.contains(&SessionEffect::PersistSnapshot));
     // Must NEVER hijack canonical starter ID `ice_shot_deadeye`!
     assert_ne!(id, "ice_shot_deadeye");

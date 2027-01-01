@@ -81,10 +81,12 @@ pub use maxroll::{
     validate_maxroll_fetch_url,
 };
 pub use model::{
-    AttributeChoice, BUILD_LOADOUT_FORMAT, BUILD_LOADOUT_SCHEMA_VERSION, BuildLoadoutEnvelope,
-    BuildLoadoutJsonError, BuildPack, BuildSource, FilterReloadStatus, GearSlot, GearSlotPriority,
-    LevelBracket, MAX_BUILD_LOADOUT_JSON_BYTES, PRIMARY_SKILL_UTILITY_EXCLUSIONS, PassiveJewel,
-    PassiveMilestone, PassiveTreeStep, PlayerStatus, SkillLink, SpiritGemEntry,
+    ArmorDefenseArchetype, AttributeChoice, BUILD_LOADOUT_FORMAT, BUILD_LOADOUT_SCHEMA_VERSION,
+    BuildLoadoutEnvelope, BuildLoadoutJsonError, BuildPack, BuildSource, FilterReloadStatus,
+    GearSlot, GearSlotPriority, LevelBracket, MAX_BUILD_LOADOUT_JSON_BYTES,
+    PRIMARY_SKILL_UTILITY_EXCLUSIONS, PassiveJewel, PassiveMilestone, PassiveTreeStep,
+    PlayerStatus, SkillLink, SpiritGemEntry, default_armor_defense_archetype_for_build,
+    default_armor_defense_archetype_for_class, effective_armor_defense_archetype,
     export_build_loadout_json, is_excluded_primary_utility_skill, parse_build_loadout_json,
     primary_skill_of_links, primary_skill_of_stage,
 };
@@ -120,11 +122,13 @@ pub use storage::{
 };
 pub use trade_search::{
     DEFAULT_TRADE2_LEAGUE, MAX_TRADE2_STATS_PER_QUERY, MappedTrade2Stat, TRADE2_SEARCH_URL_PREFIX,
-    Trade2AttrCaps, Trade2Currency, Trade2SearchPlan, Trade2Settings, Trade2Status,
-    VERIFIED_TRADE2_LEAGUES, VERIFIED_TRADE2_STAT_TABLE, build_trade2_equipped_slot_search,
-    build_trade2_equipped_slot_search_with_flex, build_trade2_equipped_slot_search_with_options,
-    build_trade2_slot_search, build_trade2_slot_search_with_flex,
-    build_trade2_slot_search_with_options, build_trade2_unique_search,
+    Trade2AttrCaps, Trade2Currency, Trade2QueryOptions, Trade2SearchPlan, Trade2Settings,
+    Trade2Status, VERIFIED_TRADE2_LEAGUES, VERIFIED_TRADE2_STAT_TABLE,
+    build_trade2_equipped_slot_search, build_trade2_equipped_slot_search_with_flex,
+    build_trade2_equipped_slot_search_with_options,
+    build_trade2_equipped_slot_search_with_query_options, build_trade2_slot_search,
+    build_trade2_slot_search_with_flex, build_trade2_slot_search_with_options,
+    build_trade2_slot_search_with_query_options, build_trade2_unique_search,
     humanize_stat_priority_label, is_generic_elemental_resistance_priority, normalize_stat_phrase,
     resolve_trade2_category, resolve_trade2_category_for_equipped_slot,
     resolve_trade2_category_from_item_class, resolve_trade2_stat_id, rfc3986_percent_encode,

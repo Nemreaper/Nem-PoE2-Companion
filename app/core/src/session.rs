@@ -27,8 +27,9 @@ use crate::importers::{
 };
 use crate::log_parser::LogEvent;
 use crate::model::{
-    AttributeChoice, BuildPack, BuildSource, FilterReloadStatus, GearSlot, GearSlotPriority,
-    LevelBracket, PassiveTreeStep, PlayerStatus, parse_build_loadout_json,
+    ArmorDefenseArchetype, AttributeChoice, BuildPack, BuildSource, FilterReloadStatus, GearSlot,
+    GearSlotPriority, LevelBracket, PassiveTreeStep, PlayerStatus,
+    default_armor_defense_archetype_for_build, parse_build_loadout_json,
 };
 use crate::neversink::{DeployedFilterInfo, NeverSinkStrictness};
 use crate::storage::STATE_SCHEMA_VERSION;
@@ -311,6 +312,14 @@ pub enum SessionEvent {
         name: String,
         class_name: String,
         ascendancy: Option<String>,
+        armor_defense_archetype: Option<ArmorDefenseArchetype>,
+    },
+    /// Set (`Some(arch)`) or clear (`None`) the per-build Armor Defense Archetype override
+    /// for Trade2 core armour queries (`v0.5.6`). Canonicalizes values matching the build's
+    /// class smart default back to `None` and persists without flipping `user_modified`.
+    SetBuildArmorDefenseArchetype {
+        build_id: String,
+        archetype: Option<ArmorDefenseArchetype>,
     },
     /// Duplicate an existing Build Loadout plan-only (`" (Copy)"`, clean character state) (`v0.5.0`).
     DuplicateBuildPack { build_id: String },
@@ -1027,6 +1036,7 @@ impl CompanionSession {
             let saved_character_name = existing.character_name.clone();
             let saved_name = existing.name.clone();
             let saved_user_renamed = existing.user_renamed;
+            let saved_armor_defense_archetype = existing.armor_defense_archetype;
             let saved_allocated_passive_ids: HashSet<u32> = existing
                 .brackets
                 .iter()
@@ -1037,6 +1047,7 @@ impl CompanionSession {
 
             let mut upgraded = fresh.clone();
             upgraded.character_name = saved_character_name;
+            upgraded.armor_defense_archetype = saved_armor_defense_archetype;
             if saved_user_renamed {
                 upgraded.name = saved_name;
                 upgraded.user_renamed = true;
@@ -1768,6 +1779,7 @@ impl CompanionSession {
         name: &str,
         class_name: &str,
         ascendancy: Option<&str>,
+        armor_defense_archetype: Option<ArmorDefenseArchetype>,
     ) -> (String, Vec<SessionEffect>) {
         let clean_name =
             sanitize_display_name(name, 48).unwrap_or_else(|| "Custom Build".to_string());
@@ -1803,7 +1815,11 @@ impl CompanionSession {
             default_active_stage_idx: Some(0),
             guide_notes: BTreeMap::new(),
             loot_filter_links: Vec::new(),
+            armor_defense_archetype: None,
         };
+        let class_default = default_armor_defense_archetype_for_build(&pack);
+        pack.armor_defense_archetype =
+            armor_defense_archetype.filter(|&arch| arch != class_default);
         disambiguate_imported_pack_id(&self.builds, &mut pack);
         let id = pack.id.clone();
 
@@ -2628,9 +2644,31 @@ impl CompanionSession {
                 name,
                 class_name,
                 ascendancy,
+                armor_defense_archetype,
             } => {
-                let (_, fx) = self.create_blank_loadout(&name, &class_name, ascendancy.as_deref());
+                let (_, fx) = self.create_blank_loadout(
+                    &name,
+                    &class_name,
+                    ascendancy.as_deref(),
+                    armor_defense_archetype,
+                );
                 fx
+            }
+            SessionEvent::SetBuildArmorDefenseArchetype {
+                build_id,
+                archetype,
+            } => {
+                let Some(pack) = self.builds.iter_mut().find(|b| b.id == build_id) else {
+                    return Vec::new();
+                };
+                let class_default = default_armor_defense_archetype_for_build(pack);
+                let canonical = archetype.filter(|&arch| arch != class_default);
+                if pack.armor_defense_archetype != canonical {
+                    pack.armor_defense_archetype = canonical;
+                    vec![SessionEffect::PersistSnapshot]
+                } else {
+                    Vec::new()
+                }
             }
             SessionEvent::DuplicateBuildPack { build_id } => self
                 .duplicate_build_pack(&build_id)
@@ -4331,6 +4369,9 @@ fn merge_colliding_build_packs(existing: &mut BuildPack, incoming: BuildPack) {
 
     if primary.character_name.is_none() {
         primary.character_name = secondary.character_name;
+    }
+    if primary.armor_defense_archetype.is_none() {
+        primary.armor_defense_archetype = secondary.armor_defense_archetype;
     }
     if !primary.user_renamed && secondary.user_renamed {
         primary.name = secondary.name;

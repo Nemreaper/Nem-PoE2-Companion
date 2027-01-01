@@ -749,6 +749,7 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
         default_active_stage_idx: None,
         guide_notes: Default::default(),
         loot_filter_links: vec![],
+        armor_defense_archetype: None,
     };
     session.apply(SessionEvent::RegisterBuildPack {
         pack: renamed,

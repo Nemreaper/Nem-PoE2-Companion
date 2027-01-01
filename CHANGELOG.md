@@ -2,6 +2,14 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.6] - 2027-01-01
+
+### Per-Build Armor Defense Archetype Filter for PoE 2 Trade2
+- **Per-Build Armor Defense Archetype & Class Smart Defaults:** Added a 7-option per-build `ArmorDefenseArchetype` selector (`Armour (STR)`, `Evasion (DEX)`, `Energy Shield (INT)`, `Evasion + Energy Shield (DEX/INT)`, `Armour + Evasion (STR/DEX)`, `Armour + Energy Shield (STR/INT)`, and `Any (No Defense Filter)`) with single-source class-themed smart defaults derived from PoE 2 `1.0` `class_base_attributes` across all 12 classes and 27 ascendancies.
+- **Verified PoE 2 Trade2 `equipment_filters` Scoping:** Emits live-verified `query.filters.equipment_filters.filters` (`min: 1` on wanted defenses, `max: 0` on excluded defenses; omitted for `Any`) strictly for core armour slots (`Helmet`, `Body Armour`, `Gloves`, `Boots`), keeping Offhands (`Shield`, `Tower Shield`, `Targe`, `Crest Shield`, `Buckler`, `Focus`, `Quiver`, offhand weapon), Weapons, Jewelry, Flasks, Charms, and Unique searches strictly slot-specific.
+- **Tab 3, New Blank Build Modal & Tab 1 Parity:** Added a `Defense: <short_label>` chip inside Tab 3's Query-Parameter Chip Bar, a compact single-line `Build Armor:` ComboBox with `Auto` badge / 1-click `Reset` directly below the chip bar, an `Armor Defense:` selector in the **New Blank Build Loadout** modal that tracks the chosen class default until overridden, and full Tab 1 `Search Trade2` parity.
+- **Lossless `STATE_SCHEMA_VERSION = 1` Persistence:** Stored per-build overrides on `BuildPack` with zero schema version bump, canonicalizing class-default selections back to `None`, preserving overrides across bundled preset refreshes, colliding build merges, duplication, and Build Loadout JSON export/import, and loading pre-v0.5.6 `state.json` files losslessly.
+
 ## [0.5.5] - 2027-01-01
 
 ### Character-Switch Profile Isolation & Maxroll Importer Parity (`F1`–`F16`)

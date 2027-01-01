@@ -256,6 +256,7 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
         default_active_stage_idx: None,
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
+        armor_defense_archetype: None,
     };
 
     let mut live = BTreeSet::new();

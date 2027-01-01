@@ -271,6 +271,101 @@ pub struct LevelBracket {
     pub stage_sections: BTreeMap<String, String>,
 }
 
+/// Per-build PoE 2 armor defense archetype used to scope Trade2 queries on core
+/// armour slots (`Helmet`, `Body Armour`, `Gloves`, `Boots`) (`v0.5.6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArmorDefenseArchetype {
+    Armour,
+    Evasion,
+    EnergyShield,
+    EvasionEnergyShield,
+    ArmourEvasion,
+    ArmourEnergyShield,
+    Any,
+}
+
+impl ArmorDefenseArchetype {
+    /// All 7 archetypes in canonical UI order: 3 Pure, 3 Hybrid, then Unrestricted.
+    pub const ALL: [ArmorDefenseArchetype; 7] = [
+        ArmorDefenseArchetype::Armour,
+        ArmorDefenseArchetype::Evasion,
+        ArmorDefenseArchetype::EnergyShield,
+        ArmorDefenseArchetype::EvasionEnergyShield,
+        ArmorDefenseArchetype::ArmourEvasion,
+        ArmorDefenseArchetype::ArmourEnergyShield,
+        ArmorDefenseArchetype::Any,
+    ];
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            ArmorDefenseArchetype::Armour => "Armour (STR)",
+            ArmorDefenseArchetype::Evasion => "Evasion (DEX)",
+            ArmorDefenseArchetype::EnergyShield => "Energy Shield (INT)",
+            ArmorDefenseArchetype::EvasionEnergyShield => "Evasion + Energy Shield (DEX/INT)",
+            ArmorDefenseArchetype::ArmourEvasion => "Armour + Evasion (STR/DEX)",
+            ArmorDefenseArchetype::ArmourEnergyShield => "Armour + Energy Shield (STR/INT)",
+            ArmorDefenseArchetype::Any => "Any (No Defense Filter)",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            ArmorDefenseArchetype::Armour => "AR",
+            ArmorDefenseArchetype::Evasion => "EV",
+            ArmorDefenseArchetype::EnergyShield => "ES",
+            ArmorDefenseArchetype::EvasionEnergyShield => "EV + ES",
+            ArmorDefenseArchetype::ArmourEvasion => "AR + EV",
+            ArmorDefenseArchetype::ArmourEnergyShield => "AR + ES",
+            ArmorDefenseArchetype::Any => "Any",
+        }
+    }
+}
+
+/// Derives the class-themed smart default [`ArmorDefenseArchetype`] directly from
+/// [`crate::character_stats::class_base_attributes`] so all 12 PoE 2 `1.0` classes
+/// and 27 ascendancies share one single source of truth.
+pub fn default_armor_defense_archetype_for_class(
+    class_or_ascendancy: &str,
+) -> ArmorDefenseArchetype {
+    match crate::character_stats::class_base_attributes(class_or_ascendancy) {
+        (15, 7, 7) => ArmorDefenseArchetype::Armour,
+        (7, 15, 7) => ArmorDefenseArchetype::Evasion,
+        (7, 7, 15) => ArmorDefenseArchetype::EnergyShield,
+        (11, 11, 7) => ArmorDefenseArchetype::ArmourEvasion,
+        (11, 7, 11) => ArmorDefenseArchetype::ArmourEnergyShield,
+        (7, 11, 11) => ArmorDefenseArchetype::EvasionEnergyShield,
+        _ => ArmorDefenseArchetype::Any,
+    }
+}
+
+/// Resolves the class-themed smart default [`ArmorDefenseArchetype`] for `pack`:
+/// checks `pack.ascendancy` first (if it maps to a non-`Any` archetype), then scans
+/// `pack.accepted_class_names` in order for the first non-`Any` match, otherwise `Any`.
+pub fn default_armor_defense_archetype_for_build(pack: &BuildPack) -> ArmorDefenseArchetype {
+    if let Some(asc) = pack.ascendancy.as_deref() {
+        let arch = default_armor_defense_archetype_for_class(asc);
+        if arch != ArmorDefenseArchetype::Any {
+            return arch;
+        }
+    }
+    for cls in &pack.accepted_class_names {
+        let arch = default_armor_defense_archetype_for_class(cls);
+        if arch != ArmorDefenseArchetype::Any {
+            return arch;
+        }
+    }
+    ArmorDefenseArchetype::Any
+}
+
+/// Returns the active [`ArmorDefenseArchetype`] for `pack`, honoring any explicit
+/// per-build override (including `Some(ArmorDefenseArchetype::Any)`) and otherwise
+/// falling back to [`default_armor_defense_archetype_for_build`].
+pub fn effective_armor_defense_archetype(pack: &BuildPack) -> ArmorDefenseArchetype {
+    pack.armor_defense_archetype
+        .unwrap_or_else(|| default_armor_defense_archetype_for_build(pack))
+}
+
 /// Provenance of a [`BuildPack`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildSource {
@@ -329,6 +424,11 @@ pub struct BuildPack {
     /// Optional loot filter links imported from Maxroll (`name: url`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loot_filter_links: Vec<String>,
+    /// Optional per-build Armor Defense Archetype override for Trade2 core armour
+    /// queries (`v0.5.6`). `None` uses the class smart default; `Some(Any)`
+    /// explicitly suppresses the class default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armor_defense_archetype: Option<ArmorDefenseArchetype>,
 }
 
 /// Errors returned while validating or decoding a plan-only Build Loadout JSON share file.

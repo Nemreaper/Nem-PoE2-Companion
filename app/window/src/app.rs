@@ -10,19 +10,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 use nem_poe2_core::{
-    AppPaths, BuildImportInput, CompanionSession, DeployedFilterInfo, DiscoveredBuildFile,
-    EquippedItem, EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority, LevelBracket,
-    MAX_GGG_BUILD_BYTES, MAX_TRADE2_STATS_PER_QUERY, NeverSinkDeployReceipt, NeverSinkStrictness,
-    RegexMatchMode, ResistanceKind, STATE_FILENAME, SessionEffect, SessionEvent,
-    SlotRegexSelection, Trade2AttrCaps, Trade2SearchPlan, Trade2Settings, Trade2Status,
-    TreeHitIndex, WeaponSet, build_slot_regex, build_trade2_equipped_slot_search_with_options,
-    build_trade2_slot_search_with_options, build_trade2_unique_search,
-    canonicalize_legacy_build_id, detect_default_client_log_path, export_build_loadout_json,
-    export_ggg_build, import_build, is_generic_elemental_resistance_priority, load_embedded_tree,
-    load_session_for_startup, parse_maxroll_poe2_url, parse_poe2_clipboard_items,
-    preserve_corrupt_state_file, resolve_trade2_stat_id, sanitize_display_name,
-    save_session_atomic_with_warning, scan_build_planner_dir, trade2_slot_uses_priority_stats,
-    warm_embedded_tree_async, write_ggg_build_export,
+    AppPaths, ArmorDefenseArchetype, BuildImportInput, CompanionSession, DeployedFilterInfo,
+    DiscoveredBuildFile, EquippedItem, EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority,
+    LevelBracket, MAX_GGG_BUILD_BYTES, MAX_TRADE2_STATS_PER_QUERY, NeverSinkDeployReceipt,
+    NeverSinkStrictness, RegexMatchMode, ResistanceKind, STATE_FILENAME, SessionEffect,
+    SessionEvent, SlotRegexSelection, Trade2AttrCaps, Trade2QueryOptions, Trade2SearchPlan,
+    Trade2Settings, Trade2Status, TreeHitIndex, WeaponSet, build_slot_regex,
+    build_trade2_equipped_slot_search_with_query_options,
+    build_trade2_slot_search_with_query_options, build_trade2_unique_search,
+    canonicalize_legacy_build_id, detect_default_client_log_path,
+    effective_armor_defense_archetype, export_build_loadout_json, export_ggg_build, import_build,
+    is_generic_elemental_resistance_priority, load_embedded_tree, load_session_for_startup,
+    parse_maxroll_poe2_url, parse_poe2_clipboard_items, preserve_corrupt_state_file,
+    resolve_trade2_stat_id, sanitize_display_name, save_session_atomic_with_warning,
+    scan_build_planner_dir, trade2_slot_uses_priority_stats, warm_embedded_tree_async,
+    write_ggg_build_export,
 };
 use serde::{Deserialize, Serialize};
 
@@ -182,6 +184,7 @@ pub enum LoadoutActionModal {
         name: String,
         class_name: String,
         ascendancy: String,
+        armor_defense_archetype: Option<ArmorDefenseArchetype>,
     },
     BindCharacter {
         build_id: String,
@@ -1165,10 +1168,14 @@ impl CompanionApp {
         name: String,
         class_name: String,
         ascendancy: Option<String>,
+        armor_defense_archetype: Option<ArmorDefenseArchetype>,
     ) {
-        let (new_id, fx) =
-            self.session
-                .create_blank_loadout(&name, &class_name, ascendancy.as_deref());
+        let (new_id, fx) = self.session.create_blank_loadout(
+            &name,
+            &class_name,
+            ascendancy.as_deref(),
+            armor_defense_archetype,
+        );
         self.apply_session_effects(fx);
         self.select_build_and_sync(new_id);
         let disp = self
@@ -1177,6 +1184,27 @@ impl CompanionApp {
             .map(|b| b.name.clone())
             .unwrap_or(name);
         self.set_toast(format!("Created blank build '{disp}'."), false);
+    }
+
+    /// Returns the active build's resolved [`ArmorDefenseArchetype`] (explicit
+    /// per-build override or class-themed smart default) (`v0.5.6`).
+    pub fn active_armor_defense_archetype(&self) -> Option<ArmorDefenseArchetype> {
+        self.session
+            .active_build()
+            .map(effective_armor_defense_archetype)
+    }
+
+    /// Sets (`Some(arch)`) or resets (`None`) the active build's per-build
+    /// Armor Defense Archetype override (`v0.5.6`).
+    pub fn set_active_build_armor_defense_archetype(
+        &mut self,
+        archetype: Option<ArmorDefenseArchetype>,
+    ) {
+        let build_id = self.session.active_build_id.clone();
+        self.dispatch_session_event(SessionEvent::SetBuildArmorDefenseArchetype {
+            build_id,
+            archetype,
+        });
     }
 
     /// Duplicates the active build plan-only (`" (Copy)"`) with clean character state.
@@ -1929,14 +1957,17 @@ impl CompanionApp {
             .session
             .active_equipped_gear()
             .and_then(|map| map.get(&slot));
-        build_trade2_equipped_slot_search_with_options(
+        build_trade2_equipped_slot_search_with_query_options(
             slot,
             effective_bracket,
             equipped_item,
             &self.session.local_status,
             &self.session.trade2_settings,
-            self.active_resistance_flex_target(),
-            self.active_trade2_attr_caps(),
+            Trade2QueryOptions {
+                flex_target: self.active_resistance_flex_target(),
+                attr_caps: self.active_trade2_attr_caps(),
+                armor_defense: self.active_armor_defense_archetype(),
+            },
         )
     }
 
@@ -2012,13 +2043,16 @@ impl CompanionApp {
             );
             return;
         };
-        let plan = build_trade2_slot_search_with_options(
+        let plan = build_trade2_slot_search_with_query_options(
             &gp,
             &bracket,
             &self.session.local_status,
             &self.session.trade2_settings,
-            self.active_resistance_flex_target(),
-            self.active_trade2_attr_caps(),
+            Trade2QueryOptions {
+                flex_target: self.active_resistance_flex_target(),
+                attr_caps: self.active_trade2_attr_caps(),
+                armor_defense: self.active_armor_defense_archetype(),
+            },
         );
         match (self.trade_url_launcher)(&plan.url) {
             Ok(()) => {

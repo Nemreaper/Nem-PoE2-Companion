@@ -11,9 +11,11 @@ use eframe::egui::{
 use std::collections::BTreeMap;
 
 use nem_poe2_core::{
-    BONUS_CATALOG, BonusCatalogRow, CAMPAIGN_QUEST_CHOICES, CampaignQuestChoiceDef, GearSlot,
-    GearSlotPriority, ManualStatOffset, SessionEvent, SkillLink, Trade2Currency, Trade2Status,
-    VERIFIED_TRADE2_LEAGUES, evaluate_bracket_gem_floor, evaluate_single_gem_floor,
+    ArmorDefenseArchetype, BONUS_CATALOG, BonusCatalogRow, CAMPAIGN_QUEST_CHOICES,
+    CampaignQuestChoiceDef, GearSlot, GearSlotPriority, ManualStatOffset, SessionEvent, SkillLink,
+    Trade2Currency, Trade2Status, VERIFIED_TRADE2_LEAGUES,
+    default_armor_defense_archetype_for_class, evaluate_bracket_gem_floor,
+    evaluate_single_gem_floor,
 };
 
 use crate::app::{CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
@@ -1701,6 +1703,7 @@ pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) 
                     name,
                     class_name,
                     ascendancy,
+                    armor_defense_archetype,
                 } => {
                     ui.label(RichText::new("Loadout name:").size(12.0).color(INK_MUTED));
                     ui.add(
@@ -1720,6 +1723,43 @@ pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) 
                                 }
                             });
                     });
+                    let asc_default = if ascendancy.trim().is_empty() {
+                        ArmorDefenseArchetype::Any
+                    } else {
+                        default_armor_defense_archetype_for_class(ascendancy.trim())
+                    };
+                    let class_default = if asc_default != ArmorDefenseArchetype::Any {
+                        asc_default
+                    } else {
+                        default_armor_defense_archetype_for_class(class_name.as_str())
+                    };
+                    let effective_arch = armor_defense_archetype.unwrap_or(class_default);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Armor Defense:").size(12.0).color(INK_MUTED));
+                        let selected_lbl = if effective_arch == class_default {
+                            format!("{} (Default)", effective_arch.display_label())
+                        } else {
+                            effective_arch.display_label().to_string()
+                        };
+                        let mut chosen = effective_arch;
+                        egui::ComboBox::from_id_salt("v056_new_blank_armor_defense")
+                            .selected_text(selected_lbl)
+                            .width(240.0)
+                            .show_ui(ui, |ui| {
+                                for &arch in &ArmorDefenseArchetype::ALL {
+                                    let lbl = if arch == class_default {
+                                        format!("{} (Default)", arch.display_label())
+                                    } else {
+                                        arch.display_label().to_string()
+                                    };
+                                    ui.selectable_value(&mut chosen, arch, lbl);
+                                }
+                            });
+                        if chosen != effective_arch {
+                            *armor_defense_archetype =
+                                (chosen != class_default).then_some(chosen);
+                        }
+                    });
                     ui.label(
                         RichText::new("Ascendancy (optional):")
                             .size(12.0)
@@ -1738,7 +1778,12 @@ pub fn render_loadout_action_modal(app: &mut CompanionApp, ctx: &egui::Context) 
                             } else {
                                 Some(ascendancy.trim().to_string())
                             };
-                            app.create_blank_build(name.clone(), class_name.clone(), asc);
+                            app.create_blank_build(
+                                name.clone(),
+                                class_name.clone(),
+                                asc,
+                                *armor_defense_archetype,
+                            );
                             clear_modal = true;
                         }
                         if ui.button("Cancel").clicked() {

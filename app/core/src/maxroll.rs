@@ -1827,6 +1827,7 @@ fn parse_maxroll_planner_value_internal(
         default_active_stage_idx: active_profile_idx,
         guide_notes,
         loot_filter_links,
+        armor_defense_archetype: None,
     })
 }
 

@@ -284,6 +284,7 @@ fn import_ggg_build_json(raw: &str) -> Result<BuildPack, ImportError> {
         default_active_stage_idx: None,
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
+        armor_defense_archetype: None,
     })
 }
 
@@ -3846,6 +3847,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             default_active_stage_idx: Some(default_active_stage_idx),
             guide_notes: BTreeMap::new(),
             loot_filter_links: Vec::new(),
+            armor_defense_archetype: None,
         });
     }
 
@@ -3959,6 +3961,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
         default_active_stage_idx: None,
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
+        armor_defense_archetype: None,
     })
 }
 
