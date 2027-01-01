@@ -330,6 +330,9 @@ pub struct EquippedItem {
     pub implicit_mods: Vec<String>,
     #[serde(default)]
     pub mods: Vec<String>,
+    /// Socketed Runes, Soul Cores, or Talismans preserved from imported builds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub socketed_items: Vec<String>,
     #[serde(default)]
     pub is_unidentified: bool,
     #[serde(default)]
@@ -401,6 +404,7 @@ impl ParsedClipboardItem {
             defenses: self.defenses,
             implicit_mods: self.implicit_mods,
             mods: self.mods,
+            socketed_items: Vec::new(),
             is_unidentified: self.is_unidentified,
             pasted_at_ms,
         }

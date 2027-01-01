@@ -808,6 +808,7 @@ impl CompanionApp {
         self.confirm_delete_build_id = None;
         self.renaming_build_id = None;
         self.rename_build_input.clear();
+        self.clear_transient_per_build_ui_state();
         self.selected_bracket_idx = self
             .session
             .saved_bracket_index_for_active_build()
@@ -819,10 +820,6 @@ impl CompanionApp {
         self.clamp_selected_indices();
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.tree_needs_fit = true;
-        self.tree_focus_node = None;
-        self.tree_selected_node = None;
-        self.tree_context_menu_node = None;
-        self.tree_sync_count_input.clear();
         self.sync_edit_buffers_from_selected_bracket();
         self.refresh_slot_regex_builder_for_current_bracket(true);
         self.set_toast(format!("Deleted build '{deleted_name}'."), false);
@@ -990,16 +987,44 @@ impl CompanionApp {
         });
     }
 
-    /// Selects a build pack and immediately restores its persisted character level,
-    /// zone/Act, bracket, tree step, weapon set, and UI state (`v0.3.3`).
-    pub fn select_build_and_sync(&mut self, build_id: String) {
-        if self.session.active_build_id != build_id {
-            self.persist_active_build_selection();
-        }
-        self.dispatch_session_event(SessionEvent::SelectBuild { build_id });
+    /// Clears all transient UI overlays, drafts, filters, and input state that
+    /// belong strictly to the previous build so switching or deleting builds
+    /// leaves zero cross-build UI leakage.
+    fn clear_transient_per_build_ui_state(&mut self) {
         self.confirm_clear_all_gear_open = false;
         self.renaming_build_id = None;
         self.confirm_delete_build_id = None;
+        self.build_switch_suggestion = None;
+        self.offset_popover_open = false;
+        self.edit_stage_drawer_open = false;
+        self.edit_stage_draft = None;
+        self.edit_stage_split_level_input.clear();
+        self.pob2_gear_confirm_open = false;
+        self.pob2_gear_clear_others = false;
+        self.gear_paste_drawer_open = false;
+        self.gear_paste_drawer_text.clear();
+        self.gear_paste_target_slot = None;
+        self.last_gear_paste_feedback = None;
+        self.tab1_slot_filter = None;
+        self.batch_paste.disable();
+        self.tree_search.clear();
+        self.tree_focus_node = None;
+        self.tree_selected_node = None;
+        self.tree_context_menu_node = None;
+        self.pending_tree_focus_node = None;
+        self.tree_sync_count_input.clear();
+        self.tree_active_preset = 0;
+    }
+
+    /// Selects a build pack and immediately restores its persisted character level,
+    /// zone/Act, bracket, tree step, weapon set, and UI state (`v0.3.3`).
+    pub fn select_build_and_sync(&mut self, build_id: String) {
+        let switched = self.session.active_build_id != build_id;
+        if switched {
+            self.persist_active_build_selection();
+        }
+        self.dispatch_session_event(SessionEvent::SelectBuild { build_id });
+        self.clear_transient_per_build_ui_state();
 
         let restored_bracket = self
             .session
@@ -1009,10 +1034,6 @@ impl CompanionApp {
         self.apply_bracket_and_step_ui(restored_bracket, restored_step);
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.refresh_slot_regex_builder_for_current_bracket(true);
-        self.tree_focus_node = None;
-        self.tree_selected_node = None;
-        self.tree_context_menu_node = None;
-        self.tree_sync_count_input.clear();
     }
 
     fn apply_bracket_and_step_ui(&mut self, bracket_idx: usize, explicit_step: Option<usize>) {
@@ -2664,9 +2685,27 @@ impl CompanionApp {
                         self.select_bracket_and_sync_step(stage_idx);
                     }
                     let cache_note = if receipt.from_cache { " (cached)" } else { "" };
-                    let msg = format!("Imported Maxroll build '{name}'{cache_note}.");
-                    self.import_modal_feedback = Some((msg.clone(), false));
-                    self.set_toast(msg, false);
+                    if receipt.warnings.is_empty() {
+                        let msg = format!("Imported Maxroll build '{name}'{cache_note}.");
+                        self.import_modal_feedback = Some((msg.clone(), false));
+                        self.set_toast(msg, false);
+                    } else {
+                        let warn_count = receipt.warnings.len();
+                        let joined = receipt.warnings.join(" | ");
+                        let toast_msg = format!(
+                            "Imported Maxroll build '{name}'{cache_note} with {warn_count} warning(s): {}",
+                            receipt.warnings[0]
+                        );
+                        let modal_msg = format!(
+                            "Imported Maxroll build '{name}'{cache_note} ({warn_count} warning(s)):\n• {}",
+                            receipt.warnings.join("\n• ")
+                        );
+                        self.startup_notice = Some(format!(
+                            "Maxroll import warnings ({warn_count}) for '{name}': {joined}"
+                        ));
+                        self.import_modal_feedback = Some((modal_msg, false));
+                        self.set_toast(toast_msg, false);
+                    }
                 }
                 Err(err) => {
                     let msg = format!("Maxroll import failed: {err}");
@@ -3124,6 +3163,9 @@ fn format_log_summary(ev: &nem_poe2_core::LogEvent) -> String {
             filter_name,
             if *is_online { "online" } else { "local" }
         ),
+        nem_poe2_core::LogEvent::LoginScreenConnected => {
+            "LoginScreenConnected (character select)".to_string()
+        }
     }
 }
 

@@ -1158,6 +1158,7 @@ fn v031_f3_f5_f6_full_v030_every_bracket_customized_upgrade_preserves_all_edits_
             spirit_gem_entries: Vec::new(),
             passive_node_ids: Vec::new(),
             pob2_reference_gear: Default::default(),
+            stage_sections: Default::default(),
         };
 
     let mut v030 = CompanionSession::new();
@@ -1787,6 +1788,7 @@ fn v031_n2_n3_single_note_preserved_verbatim_whole_note_dedup_and_regex_overflow
             spirit_gem_entries: Vec::new(),
             passive_node_ids: Vec::new(),
             pob2_reference_gear: Default::default(),
+            stage_sections: Default::default(),
         };
 
     let mut v030 = CompanionSession::new();

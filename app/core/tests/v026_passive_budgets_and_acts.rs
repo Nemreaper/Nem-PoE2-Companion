@@ -45,6 +45,7 @@ fn v026_exact_gapless_act_boundaries_and_dj_huntress_b5_act_hint() {
         spirit_gem_entries: Vec::new(),
         passive_node_ids: Vec::new(),
         pob2_reference_gear: Default::default(),
+        stage_sections: Default::default(),
     };
 
     // Exact gapless PoE 2 1.0 monster-level Act boundaries:

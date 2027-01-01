@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::gear_paste::{EquippedItem, EquippedSlot};
+use crate::gear_paste::{EquippedItem, EquippedSlot, ItemRarity};
 
 /// Schema version for plan-only Build Loadout JSON share envelopes (`v0.5.0`).
 pub const BUILD_LOADOUT_SCHEMA_VERSION: u32 = 1;
@@ -180,6 +180,18 @@ pub struct SpiritGemEntry {
     pub note: Option<String>,
 }
 
+/// Passive-tree jewel item socketed into a jewel socket `skill_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassiveJewel {
+    pub name: String,
+    pub base_type: String,
+    pub rarity: ItemRarity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implicit_mods: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<String>,
+}
+
 /// One cumulative passive tree snapshot step inside a [`BuildPack`] (`V2-F6`).
 ///
 /// `nodes` stores the **full cumulative snapshot** of allocated PoE 2 `1.0`
@@ -196,6 +208,8 @@ pub struct PassiveTreeStep {
     pub nodes: Vec<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub weapon_set_nodes: BTreeMap<u8, Vec<u32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub socketed_jewels: BTreeMap<u32, PassiveJewel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -209,6 +223,9 @@ pub struct SkillLink {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_tag: Option<String>,
+    /// Optional PoE 2 weapon set assignment (`1` or `2`, imported from Maxroll `weaponSet`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_set: Option<u8>,
 }
 
 /// Ordered passive-tree goal inside a level bracket.
@@ -248,6 +265,10 @@ pub struct LevelBracket {
     /// `<ItemSet>` (`v0.5.0`), stored strictly separate from live equipped gear.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pob2_reference_gear: BTreeMap<EquippedSlot, EquippedItem>,
+    /// Optional structured guide coaching sections imported from Maxroll
+    /// (`skills`, `equipment`, `passives`, `ascendancy`, `skillPriority`, `rotations`, `gemOrder`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stage_sections: BTreeMap<String, String>,
 }
 
 /// Provenance of a [`BuildPack`].
@@ -301,6 +322,13 @@ pub struct BuildPack {
     /// multi-`<SkillSet>` PoB2 imports from `activeSkillSet`, `v0.5.0`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_active_stage_idx: Option<usize>,
+    /// Optional guide-level structured prose imported from Maxroll
+    /// (`intro`, `summary`, `faqs`, `changelog`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub guide_notes: BTreeMap<String, String>,
+    /// Optional loot filter links imported from Maxroll (`name: url`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loot_filter_links: Vec<String>,
 }
 
 /// Errors returned while validating or decoding a plan-only Build Loadout JSON share file.

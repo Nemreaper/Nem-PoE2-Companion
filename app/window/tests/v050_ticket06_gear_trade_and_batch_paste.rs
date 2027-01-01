@@ -218,6 +218,7 @@ fn batch_paste_controller_baseline_dedupe_ring_routing_caps_idle_and_tab_leave()
         total_dps: None,
         implicit_mods: vec![],
         mods: vec![],
+        socketed_items: vec![],
         defenses: Default::default(),
         is_unidentified: false,
         pasted_at_ms: 1,

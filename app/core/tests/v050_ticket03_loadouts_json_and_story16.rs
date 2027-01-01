@@ -89,6 +89,7 @@ fn duplicate_build_pack_is_plan_only_preserving_pob2_gear_with_clean_character_s
         requires_level: Some(28),
         implicit_mods: vec!["+10 to Dexterity".into()],
         mods: vec!["+50 to maximum Life".into()],
+        socketed_items: Vec::new(),
         physical_dps: None,
         total_dps: None,
         defenses: Default::default(),

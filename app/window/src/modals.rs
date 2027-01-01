@@ -14,7 +14,6 @@ use nem_poe2_core::{
     BONUS_CATALOG, BonusCatalogRow, CAMPAIGN_QUEST_CHOICES, CampaignQuestChoiceDef, GearSlot,
     GearSlotPriority, ManualStatOffset, SessionEvent, SkillLink, Trade2Currency, Trade2Status,
     VERIFIED_TRADE2_LEAGUES, evaluate_bracket_gem_floor, evaluate_single_gem_floor,
-    resolve_display_act,
 };
 
 use crate::app::{CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
@@ -76,12 +75,11 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
             }
         });
 
-    let current_act = app
+    let selected_bracket = app
         .session
         .active_build()
-        .and_then(|b| b.brackets.get(app.selected_bracket_idx))
-        .map(|bk| resolve_display_act(&app.session.local_status, bk).0)
-        .unwrap_or(1);
+        .and_then(|b| b.brackets.get(app.selected_bracket_idx));
+    let current_act = app.session.active_display_act(selected_bracket);
 
     let total_count = BONUS_CATALOG.len();
     let done_count = app.session.active_build_claimed_bonus_count();
@@ -2172,6 +2170,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                                         support_gems: Vec::new(),
                                                         note: None,
                                                         change_tag: None,
+                                                        weapon_set: None,
                                                     });
                                                 }
                                             },

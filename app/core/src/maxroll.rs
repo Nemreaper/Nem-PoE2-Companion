@@ -8,20 +8,26 @@
 //!   to `maxroll.gg`, `planners.maxroll.gg`, and `assets-ng.maxroll.gg` (manual redirect
 //!   hop allowlist, no userinfo, no custom ports, no IP literals).
 //! - **Bounded streaming & caching hygiene:**
-//!   - `<= 2 MiB` streaming cap on planner JSON & build-guide SSR HTML.
+//!   - `<= 2 MiB` streaming cap on planner JSON, uniques DB, & build-guide SSR HTML.
 //!   - Profile responses cached on disk under `<data_dir>/maxroll-cache/` respecting
 //!     `s-maxage=300` (minimum 300-second TTL).
 //!   - Static `data.min.json` cached permanently by content hash (`max-age=31536000`) via
-//!     [`load_or_fetch_maxroll_static_data_with`] without forcing a `26.2 MB` download on
-//!     regular build imports.
-//! - **Honors all `v0.5.0` domain invariants:**
-//!   - `passives.variants[].history[]` -> exact click-by-click `skill_id` order.
+//!     [`load_or_fetch_maxroll_static_data_with`] on demand when a build contains opaque
+//!     internal item/socket IDs, with graceful offline fallback and import warnings.
+//! - **Honors all `v0.5.0`–`v0.5.5` domain invariants:**
+//!   - `passives.variants[].history[]` -> click-by-click `skill_id` order with post-respec
+//!     prefix connectivity repair (`F6`) and Act-aligned ascendancy slicing (`F4`/`F5`).
 //!   - `attributes{}` (`0=Str`, `1=Dex`, `2=Int`) -> strictly `ADR-0006` non-counted
-//!     tooltip hints (`recommended_attribute_hints`), NEVER auto-counted into stat totals.
-//!   - `skills.steps[]` -> leveling stages + gem links resolved via `gems_1_0.json.gz`.
-//!   - `equipment.variants[]` -> `#1`–`#6` slot priorities & opt-in reference gear items
-//!     with separate `implicit_mods`.
-//!   - Act 2–4 `questMods` -> mapped into the Verified 6-Row Campaign Quest Choices.
+//!     tooltip hints (`recommended_attribute_hints`) filtered to allocated attribute nodes (`F7`).
+//!   - `passives.variants[].jewels` -> preserved per-step socketed jewels (`F8`).
+//!   - `skills.steps[]` -> leveling stages + gem links resolved via `gems_1_0.json.gz`,
+//!     unified spirit gem classification (`F1`), and preserved `weaponSet` (`F2`).
+//!   - `equipment.variants[]` -> primary-first `#1`–`#6` slot priorities without `Weapon2`/`Ring2`
+//!     collisions (`F10`/`F11`), opt-in reference gear with separate `implicit_mods` and
+//!     `socketed_items` (`F13`), human base/unique names (`F9`), and Trade2-ready stats (`F14`).
+//!   - Guide prose, tailored per-stage notes, and Eclipse Blade parity fields (`F3`/`F15`).
+//!   - Act 3–4 `questMods` -> mapped into the Verified 6-Row Campaign Quest Choices.
+//!   - Non-silent fallback telemetry via `MaxrollImportReceipt::warnings` (`F16`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -35,19 +41,24 @@ use serde_json::Value;
 use thiserror::Error;
 use url::Url;
 
-use crate::bonuses::{infer_act_from_bracket, quest_choice_option};
+use crate::bonuses::{infer_act_from_bracket, parse_act_from_hint, quest_choice_option};
 use crate::gear_paste::{EquippedItem, EquippedSlot, ItemDefenseStats, ItemRarity};
 use crate::gem_catalog::load_embedded_gem_catalog;
 use crate::importers::{
-    canonical_ascendancy_name, derive_pob2_item_class, realistic_campaign_ascendancy_budget,
-    realistic_campaign_main_passive_budget,
+    canonical_ascendancy_name, derive_pob2_item_class, is_known_spirit_gem,
+    realistic_campaign_ascendancy_budget, realistic_campaign_main_passive_budget,
 };
 use crate::model::{
     AttributeChoice, BuildPack, BuildSource, GearSlot, GearSlotPriority, LevelBracket,
-    PassiveTreeStep, SkillLink, SpiritGemEntry,
+    PassiveJewel, PassiveMilestone, PassiveTreeStep, SkillLink, SpiritGemEntry,
+};
+use crate::regex_builder::{
+    POE2_REGEX_MAX_CHARS, base_hint_to_tokens, sanitize_literal_token, stat_phrase_to_token,
+    validate_poe2_regex,
 };
 use crate::storage::atomic_write_with_backup;
-use crate::tree_graph::load_embedded_tree;
+use crate::trade_search::resolve_trade2_stat_id;
+use crate::tree_graph::{NodeKind, PassiveTreeGraph, load_embedded_tree};
 
 /// Subdirectory inside `AppPaths::data_dir` storing Maxroll profile & static-data caches.
 pub const MAXROLL_CACHE_DIRNAME: &str = "maxroll-cache";
@@ -60,6 +71,12 @@ pub const MAXROLL_MAX_PROFILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Hard upper bound (`32 MiB`) enforced when fetching optional hash-pinned `data.min.json`.
 pub const MAXROLL_MAX_STATIC_DATA_BYTES: usize = 32 * 1024 * 1024;
+
+/// Default hash-pinned Maxroll PoE 2 `1.0` `data.min.json` asset hash (cached permanently).
+pub const MAXROLL_DEFAULT_STATIC_DATA_HASH: &str = "1caa52f3";
+
+/// Default Maxroll PoE 2 `1.0` unique-items database profile ID (`planners.maxroll.gg/profiles/load/poe2/iac3702w`).
+pub const MAXROLL_DEFAULT_UNIQUES_PROFILE_ID: &str = "iac3702w";
 
 /// User-Agent sent on user-initiated Maxroll HTTPS requests.
 pub const MAXROLL_USER_AGENT: &str = concat!(
@@ -123,6 +140,15 @@ pub struct MaxrollImportReceipt {
     pub source_url: String,
     pub from_cache: bool,
     pub cache_ttl_secs: u64,
+    /// Deduplicated, human-readable fallback/truncation warnings emitted during import (`F16`).
+    pub warnings: Vec<String>,
+}
+
+/// Result returned by offline Maxroll parse helpers that also report fallback warnings (`F16`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaxrollParsedBuild {
+    pub pack: BuildPack,
+    pub warnings: Vec<String>,
 }
 
 /// Result returned by [`load_or_fetch_maxroll_static_data_with`].
@@ -132,6 +158,330 @@ pub struct MaxrollStaticDataReceipt {
     pub cache_path: PathBuf,
     pub bytes: Vec<u8>,
     pub from_cache: bool,
+}
+
+/// In-memory lookup index built from Maxroll `data.min.json` and/or unique database payloads (`F9`).
+#[derive(Debug, Clone, Default)]
+pub struct MaxrollStaticCatalog {
+    /// Full `Metadata/Items/...` path (lowercased) -> human base item / socket / jewel name.
+    base_names: HashMap<String, String>,
+    /// Leaf segment (e.g. `fourspear10`) -> human base item / socket / jewel name.
+    base_leaf_names: HashMap<String, String>,
+    /// Full `Metadata/Items/...` path (lowercased) -> canonical PoE 2 item class name.
+    base_item_classes: HashMap<String, String>,
+    /// Leaf segment (lowercased) -> canonical PoE 2 item class name.
+    base_leaf_item_classes: HashMap<String, String>,
+    /// Unique internal ID (lowercased, e.g. `fouruniquebelt24`) -> human unique name (`Mageblood`).
+    unique_names: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct StaticJsonRootCheck {}
+
+#[derive(Deserialize, Default)]
+struct StaticDataMinPayload {
+    #[serde(default)]
+    items: HashMap<String, StaticDataItemEntry>,
+    #[serde(default)]
+    item_classes: HashMap<String, StaticDataItemClassEntry>,
+    #[serde(default)]
+    uniques: HashMap<String, StaticDataUniqueEntry>,
+}
+
+#[derive(Deserialize, Default)]
+struct StaticDataItemEntry {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    item_class: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct StaticDataItemClassEntry {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct StaticDataUniqueEntry {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(rename = "oldIds", default)]
+    old_ids: Vec<String>,
+}
+
+impl MaxrollStaticCatalog {
+    /// Loads `items`, `item_classes`, and optional `uniques` tables from Maxroll `data.min.json` bytes.
+    pub fn load_data_min_bytes(&mut self, bytes: &[u8]) -> Result<(), MaxrollError> {
+        let payload: StaticDataMinPayload = serde_json::from_slice(bytes).map_err(|e| {
+            MaxrollError::InvalidJson(format!("invalid data.min.json payload: {e}"))
+        })?;
+
+        let class_names: HashMap<String, String> = payload
+            .item_classes
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let n = v.name?.trim().to_string();
+                if n.is_empty() {
+                    None
+                } else {
+                    Some((k.to_ascii_lowercase(), n))
+                }
+            })
+            .collect();
+
+        for (path, entry) in payload.items {
+            let path_low = path.trim().to_ascii_lowercase();
+            let leaf_low = path
+                .trim()
+                .rsplit('/')
+                .next()
+                .unwrap_or(path.trim())
+                .to_ascii_lowercase();
+            if let Some(raw_name) = entry.name {
+                let name = raw_name.trim().to_string();
+                if !name.is_empty() {
+                    self.base_names.insert(path_low.clone(), name.clone());
+                    self.base_leaf_names.entry(leaf_low.clone()).or_insert(name);
+                }
+            }
+            if let Some(raw_ic) = entry.item_class {
+                let resolved_ic = class_names
+                    .get(&raw_ic.trim().to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or_else(|| canonicalize_static_item_class(&raw_ic));
+                if !resolved_ic.is_empty() {
+                    self.base_item_classes.insert(path_low, resolved_ic.clone());
+                    self.base_leaf_item_classes
+                        .entry(leaf_low)
+                        .or_insert(resolved_ic);
+                }
+            }
+        }
+
+        for (uid, entry) in payload.uniques {
+            if let Some(name) = entry.name.map(|s| s.trim().to_string())
+                && !name.is_empty()
+            {
+                self.unique_names
+                    .insert(uid.trim().to_ascii_lowercase(), name.clone());
+                for old in entry.old_ids {
+                    self.unique_names
+                        .insert(old.trim().to_ascii_lowercase(), name.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads unique item ID -> human name mappings from a Maxroll uniques profile (`iac3702w`)
+    /// or direct JSON map (`{"FourUniqueBelt24": {"name": "Mageblood"}}`).
+    pub fn load_uniques_bytes(&mut self, bytes: &[u8]) -> Result<(), MaxrollError> {
+        let root: Value = serde_json::from_slice(bytes)
+            .map_err(|e| MaxrollError::InvalidJson(format!("invalid uniques JSON: {e}")))?;
+        let data_val = match root.get("data") {
+            Some(Value::String(s)) => serde_json::from_str::<Value>(s).map_err(|e| {
+                MaxrollError::InvalidJson(format!("invalid double-encoded uniques data: {e}"))
+            })?,
+            Some(Value::Object(_)) => root.get("data").cloned().unwrap(),
+            _ => root,
+        };
+        let Some(map) = data_val.as_object() else {
+            return Ok(());
+        };
+        for (uid, val) in map {
+            if uid.starts_with("__") {
+                continue;
+            }
+            if let Some(name) = val.as_str() {
+                let clean = name.trim();
+                if !clean.is_empty() {
+                    self.unique_names
+                        .insert(uid.trim().to_ascii_lowercase(), clean.to_string());
+                }
+                continue;
+            }
+            if let Some(obj) = val.as_object()
+                && let Some(name) = obj.get("name").and_then(Value::as_str).map(str::trim)
+                && !name.is_empty()
+            {
+                self.unique_names
+                    .insert(uid.trim().to_ascii_lowercase(), name.to_string());
+                if let Some(old_ids) = obj.get("oldIds").and_then(Value::as_array) {
+                    for old in old_ids {
+                        if let Some(old_s) = old.as_str().map(str::trim)
+                            && !old_s.is_empty()
+                        {
+                            self.unique_names
+                                .insert(old_s.to_ascii_lowercase(), name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_bases(&self) -> bool {
+        !self.base_names.is_empty()
+    }
+
+    pub fn lookup_base_name(&self, raw_base: &str) -> Option<&str> {
+        let trimmed = raw_base.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if let Some(hit) = self.base_names.get(&low) {
+            return Some(hit.as_str());
+        }
+        let leaf = trimmed
+            .rsplit('/')
+            .next()
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase();
+        self.base_leaf_names.get(&leaf).map(String::as_str)
+    }
+
+    pub fn lookup_item_class(&self, raw_base: &str) -> Option<&str> {
+        let trimmed = raw_base.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if let Some(hit) = self.base_item_classes.get(&low) {
+            return Some(hit.as_str());
+        }
+        let leaf = trimmed
+            .rsplit('/')
+            .next()
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase();
+        self.base_leaf_item_classes.get(&leaf).map(String::as_str)
+    }
+
+    pub fn lookup_unique_name(&self, unique_id: &str) -> Option<&str> {
+        let low = unique_id.trim().to_ascii_lowercase();
+        if low.is_empty() {
+            return None;
+        }
+        self.unique_names.get(&low).map(String::as_str)
+    }
+}
+
+fn canonicalize_static_item_class(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "spear" | "spears" => "Spears".to_string(),
+        "bow" | "bows" => "Bows".to_string(),
+        "crossbow" | "crossbows" => "Crossbows".to_string(),
+        "quarterstaff" | "quarterstaves" | "warstaff" => "Quarterstaves".to_string(),
+        "staff" | "staves" => "Staves".to_string(),
+        "wand" | "wands" => "Wands".to_string(),
+        "sceptre" | "sceptres" => "Sceptres".to_string(),
+        "dagger" | "daggers" => "Daggers".to_string(),
+        "claw" | "claws" => "Claws".to_string(),
+        "flail" | "flails" => "Flails".to_string(),
+        "one hand sword" | "one hand swords" => "One Hand Swords".to_string(),
+        "two hand sword" | "two hand swords" => "Two Hand Swords".to_string(),
+        "one hand axe" | "one hand axes" => "One Hand Axes".to_string(),
+        "two hand axe" | "two hand axes" => "Two Hand Axes".to_string(),
+        "one hand mace" | "one hand maces" => "One Hand Maces".to_string(),
+        "two hand mace" | "two hand maces" => "Two Hand Maces".to_string(),
+        "quiver" | "quivers" => "Quivers".to_string(),
+        "shield" | "shields" => "Shields".to_string(),
+        "buckler" | "bucklers" => "Bucklers".to_string(),
+        "focus" | "foci" | "focuses" => "Foci".to_string(),
+        "helmet" | "helmets" => "Helmets".to_string(),
+        "body armour" | "body armours" => "Body Armours".to_string(),
+        "glove" | "gloves" => "Gloves".to_string(),
+        "boot" | "boots" => "Boots".to_string(),
+        "amulet" | "amulets" => "Amulets".to_string(),
+        "ring" | "rings" => "Rings".to_string(),
+        "belt" | "belts" => "Belts".to_string(),
+        "lifeflask" | "life flask" | "life flasks" => "Life Flasks".to_string(),
+        "manaflask" | "mana flask" | "mana flasks" => "Mana Flasks".to_string(),
+        "charm" | "charms" | "utilityflask" => "Charms".to_string(),
+        "jewel" | "jewels" => "Jewels".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Structured, deduplicated warning collector surfaced in [`MaxrollImportReceipt::warnings`] (`F16`).
+#[derive(Debug, Default)]
+struct MaxrollImportWarnings {
+    notices: Vec<String>,
+    unresolved_bases: BTreeSet<String>,
+    unresolved_uniques: BTreeSet<String>,
+    unresolved_sockets: BTreeSet<String>,
+    unresolved_gems: BTreeSet<String>,
+    unmapped_priority_stats: BTreeSet<String>,
+    truncated_stages: Vec<String>,
+    dropped_attribute_hints: usize,
+}
+
+impl MaxrollImportWarnings {
+    fn push_notice(&mut self, msg: String) {
+        if !msg.trim().is_empty() && !self.notices.contains(&msg) {
+            self.notices.push(msg);
+        }
+    }
+
+    fn format_examples(set: &BTreeSet<String>, limit: usize) -> String {
+        let mut items: Vec<&str> = set.iter().take(limit).map(String::as_str).collect();
+        if set.len() > limit {
+            items.push("...");
+        }
+        items.join(", ")
+    }
+
+    fn into_vec(self) -> Vec<String> {
+        let mut out = self.notices;
+        if !self.unresolved_bases.is_empty() {
+            out.push(format!(
+                "{} item base ID(s) fell back to internal names ({}).",
+                self.unresolved_bases.len(),
+                Self::format_examples(&self.unresolved_bases, 4)
+            ));
+        }
+        if !self.unresolved_uniques.is_empty() {
+            out.push(format!(
+                "{} unique item ID(s) fell back to internal IDs ({}).",
+                self.unresolved_uniques.len(),
+                Self::format_examples(&self.unresolved_uniques, 4)
+            ));
+        }
+        if !self.unresolved_sockets.is_empty() {
+            out.push(format!(
+                "{} socketed rune/soul core ID(s) used humanized fallback names ({}).",
+                self.unresolved_sockets.len(),
+                Self::format_examples(&self.unresolved_sockets, 4)
+            ));
+        }
+        if !self.unresolved_gems.is_empty() {
+            out.push(format!(
+                "{} gem ID(s) were not in the embedded catalog ({}).",
+                self.unresolved_gems.len(),
+                Self::format_examples(&self.unresolved_gems, 4)
+            ));
+        }
+        if !self.unmapped_priority_stats.is_empty() {
+            out.push(format!(
+                "{} priority stat ID(s) fell back to humanized labels ({}).",
+                self.unmapped_priority_stats.len(),
+                Self::format_examples(&self.unmapped_priority_stats, 4)
+            ));
+        }
+        for trunc in self.truncated_stages {
+            out.push(trunc);
+        }
+        if self.dropped_attribute_hints > 0 {
+            out.push(format!(
+                "Skipped {} stale or unallocated +5 Attribute hint(s).",
+                self.dropped_attribute_hints
+            ));
+        }
+        out
+    }
 }
 
 /// Errors returned during Maxroll URL validation, fetching, caching, or parsing.
@@ -441,7 +791,8 @@ pub fn import_maxroll_url(
 }
 
 /// Testable Maxroll URL importer with injected [`MaxrollTransport`] and clock
-/// (`now_secs`), honoring `s-maxage=300` profile caching on disk inside `data_dir`.
+/// (`now_secs`), honoring `s-maxage=300` profile caching on disk inside `data_dir`
+/// and wiring hash-pinned static item & unique lookups (`F9`) with warning telemetry (`F16`).
 pub fn import_maxroll_url_with<T: MaxrollTransport>(
     raw_url: &str,
     data_dir: &Path,
@@ -466,19 +817,22 @@ pub fn import_maxroll_url_with<T: MaxrollTransport>(
         if let Ok(bytes) = fs::read(&cached_file)
             && let Ok(text) = std::str::from_utf8(&bytes)
         {
-            let pack = match &kind {
-                MaxrollUrlKind::Planner { canonical_url, .. } => {
-                    parse_maxroll_planner_json(text, Some(canonical_url))?
-                }
-                MaxrollUrlKind::BuildGuide { canonical_url, .. } => {
-                    parse_maxroll_guide_html(text, Some(canonical_url))?
-                }
-            };
+            let (envelope, effective_url) = decode_kind_envelope(&kind, text)?;
+            let mut warnings = MaxrollImportWarnings::default();
+            let static_catalog =
+                resolve_static_catalog_for_envelope(&envelope, data_dir, transport, &mut warnings);
+            let pack = parse_maxroll_planner_value_internal(
+                &envelope,
+                effective_url.as_deref(),
+                static_catalog.as_ref(),
+                &mut warnings,
+            )?;
             return Ok(MaxrollImportReceipt {
                 pack,
                 source_url: kind.canonical_url().to_string(),
                 from_cache: true,
                 cache_ttl_secs: entry.ttl_secs,
+                warnings: warnings.into_vec(),
             });
         }
     }
@@ -489,14 +843,16 @@ pub fn import_maxroll_url_with<T: MaxrollTransport>(
     let body_text = std::str::from_utf8(&resp.body)
         .map_err(|e| MaxrollError::InvalidJson(format!("non-UTF-8 response: {e}")))?;
 
-    let pack = match &kind {
-        MaxrollUrlKind::Planner { canonical_url, .. } => {
-            parse_maxroll_planner_json(body_text, Some(canonical_url))?
-        }
-        MaxrollUrlKind::BuildGuide { canonical_url, .. } => {
-            parse_maxroll_guide_html(body_text, Some(canonical_url))?
-        }
-    };
+    let (envelope, effective_url) = decode_kind_envelope(&kind, body_text)?;
+    let mut warnings = MaxrollImportWarnings::default();
+    let static_catalog =
+        resolve_static_catalog_for_envelope(&envelope, data_dir, transport, &mut warnings);
+    let pack = parse_maxroll_planner_value_internal(
+        &envelope,
+        effective_url.as_deref(),
+        static_catalog.as_ref(),
+        &mut warnings,
+    )?;
 
     // Persist validated response atomically into cache.
     fs::create_dir_all(&cache_dir).map_err(|e| MaxrollError::Io(e.to_string()))?;
@@ -528,7 +884,203 @@ pub fn import_maxroll_url_with<T: MaxrollTransport>(
         source_url: kind.canonical_url().to_string(),
         from_cache: false,
         cache_ttl_secs: ttl_secs,
+        warnings: warnings.into_vec(),
     })
+}
+
+fn decode_kind_envelope(
+    kind: &MaxrollUrlKind,
+    text: &str,
+) -> Result<(Value, Option<String>), MaxrollError> {
+    match kind {
+        MaxrollUrlKind::Planner { canonical_url, .. } => {
+            let root: Value = serde_json::from_str(text.trim())
+                .map_err(|e| MaxrollError::InvalidJson(e.to_string()))?;
+            Ok((root, Some(canonical_url.clone())))
+        }
+        MaxrollUrlKind::BuildGuide { canonical_url, .. } => {
+            let (profile_val, block_link) = extract_maxroll_guide_remix_profile(text)?;
+            let url = Some(canonical_url.clone()).or(block_link);
+            Ok((profile_val, url))
+        }
+    }
+}
+
+fn decode_envelope_data_value(envelope: &Value) -> Result<Value, MaxrollError> {
+    let env_obj = envelope
+        .as_object()
+        .ok_or_else(|| MaxrollError::InvalidJson("planner root must be a JSON object".into()))?;
+    match env_obj.get("data") {
+        Some(Value::String(s)) => serde_json::from_str(s).map_err(|e| {
+            MaxrollError::InvalidJson(format!("double-encoded data JSON invalid: {e}"))
+        }),
+        Some(Value::Object(_)) => Ok(env_obj.get("data").cloned().unwrap()),
+        _ => Err(MaxrollError::InvalidJson(
+            "missing or invalid 'data' field in Maxroll planner".into(),
+        )),
+    }
+}
+
+fn looks_like_opaque_internal_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let leaf = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    if leaf.starts_with("Four")
+        || leaf.starts_with("Rune")
+        || leaf.starts_with("SoulCore")
+        || leaf.starts_with("Talisman")
+        || leaf.starts_with("Jewel")
+        || leaf.starts_with("Augment")
+    {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("/soulcores/") || lower.contains("/jewels/") {
+        return true;
+    }
+    // Internal paths ending with digits (e.g. `FourSpear10`, `Ring6`, `Belt1`)
+    trimmed.contains('/') && leaf.chars().any(|c| c.is_ascii_digit())
+}
+
+fn envelope_static_data_needs(envelope: &Value) -> (bool, Vec<String>) {
+    let Ok(data_val) = decode_envelope_data_value(envelope) else {
+        return (false, Vec::new());
+    };
+    let Some(items) = data_val.get("items").and_then(Value::as_object) else {
+        return (false, Vec::new());
+    };
+    let mut needs_bases = false;
+    let mut unresolved_unique_ids = Vec::new();
+    for item in items.values() {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        if let Some(base) = obj.get("base").and_then(Value::as_str)
+            && looks_like_opaque_internal_id(base)
+        {
+            needs_bases = true;
+        }
+        if obj
+            .get("sockets")
+            .and_then(Value::as_array)
+            .is_some_and(|arr| !arr.is_empty())
+        {
+            needs_bases = true;
+        }
+        if let Some(uid) = obj.get("unique").and_then(Value::as_str).map(str::trim)
+            && looks_like_opaque_internal_id(uid)
+        {
+            let has_human_name = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|n| !n.is_empty() && !looks_like_opaque_internal_id(n));
+            if !has_human_name {
+                unresolved_unique_ids.push(uid.to_string());
+            }
+        }
+    }
+    (needs_bases, unresolved_unique_ids)
+}
+
+fn try_load_cached_static_data(data_dir: &Path) -> Option<MaxrollStaticCatalog> {
+    let static_dir = data_dir.join(MAXROLL_CACHE_DIRNAME).join("static");
+    let mut catalog = MaxrollStaticCatalog::default();
+    let mut loaded_any = false;
+
+    let preferred = static_dir.join(format!("data-{MAXROLL_DEFAULT_STATIC_DATA_HASH}.min.json"));
+    let data_path = if preferred.is_file() {
+        Some(preferred)
+    } else {
+        fs::read_dir(&static_dir).ok().and_then(|rd| {
+            rd.filter_map(Result::ok).map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("data-") && n.ends_with(".min.json"))
+            })
+        })
+    };
+
+    if let Some(path) = data_path
+        && let Ok(bytes) = fs::read(path)
+        && catalog.load_data_min_bytes(&bytes).is_ok()
+    {
+        loaded_any = true;
+    }
+
+    let uniques_path =
+        static_dir.join(format!("uniques-{MAXROLL_DEFAULT_UNIQUES_PROFILE_ID}.json"));
+    if uniques_path.is_file()
+        && let Ok(bytes) = fs::read(uniques_path)
+        && catalog.load_uniques_bytes(&bytes).is_ok()
+    {
+        loaded_any = true;
+    }
+
+    loaded_any.then_some(catalog)
+}
+
+fn resolve_static_catalog_for_envelope<T: MaxrollTransport>(
+    envelope: &Value,
+    data_dir: &Path,
+    transport: &T,
+    warnings: &mut MaxrollImportWarnings,
+) -> Option<MaxrollStaticCatalog> {
+    let mut catalog = try_load_cached_static_data(data_dir).unwrap_or_default();
+    let (needs_bases, needed_uniques) = envelope_static_data_needs(envelope);
+
+    if needs_bases && !catalog.has_bases() {
+        match load_or_fetch_maxroll_static_data_with(
+            transport,
+            data_dir,
+            MAXROLL_DEFAULT_STATIC_DATA_HASH,
+        ) {
+            Ok(receipt) => {
+                if let Err(err) = catalog.load_data_min_bytes(&receipt.bytes) {
+                    warnings.push_notice(format!(
+                        "Maxroll static item catalog parse failed ({err}); falling back to internal item names."
+                    ));
+                }
+            }
+            Err(err) => {
+                warnings.push_notice(format!(
+                    "Maxroll static item catalog unavailable ({err}); falling back to internal item names."
+                ));
+            }
+        }
+    }
+
+    let missing_unique = needed_uniques
+        .iter()
+        .any(|uid| catalog.lookup_unique_name(uid).is_none());
+    if missing_unique {
+        match load_or_fetch_maxroll_uniques_with(
+            transport,
+            data_dir,
+            MAXROLL_DEFAULT_UNIQUES_PROFILE_ID,
+        ) {
+            Ok(bytes) => {
+                if let Err(err) = catalog.load_uniques_bytes(&bytes) {
+                    warnings.push_notice(format!(
+                        "Maxroll unique item database parse failed ({err}); some unique names fell back to internal IDs."
+                    ));
+                }
+            }
+            Err(err) => {
+                warnings.push_notice(format!(
+                    "Maxroll unique item database unavailable ({err}); some unique names fell back to internal IDs."
+                ));
+            }
+        }
+    }
+
+    if catalog.has_bases() || !catalog.unique_names.is_empty() {
+        Some(catalog)
+    } else {
+        None
+    }
 }
 
 /// Loads static Maxroll `data.min.json` permanently from `<data_dir>/maxroll-cache/static/`
@@ -546,7 +1098,7 @@ pub fn load_or_fetch_maxroll_static_data_with<T: MaxrollTransport>(
     let cache_path = static_dir.join(format!("data-{clean_hash}.min.json"));
     if cache_path.is_file() {
         let bytes = fs::read(&cache_path).map_err(|e| MaxrollError::Io(e.to_string()))?;
-        let _: Value = serde_json::from_slice(&bytes)
+        let _: StaticJsonRootCheck = serde_json::from_slice(&bytes)
             .map_err(|e| MaxrollError::InvalidJson(format!("cached data.min.json corrupt: {e}")))?;
         return Ok(MaxrollStaticDataReceipt {
             asset_hash: clean_hash.to_string(),
@@ -558,7 +1110,7 @@ pub fn load_or_fetch_maxroll_static_data_with<T: MaxrollTransport>(
 
     let url = format!("https://assets-ng.maxroll.gg/poe2planner/game/data.min.json?{clean_hash}");
     let resp = transport.get_bytes(&url, MAXROLL_MAX_STATIC_DATA_BYTES)?;
-    let _: Value = serde_json::from_slice(&resp.body)
+    let _: StaticJsonRootCheck = serde_json::from_slice(&resp.body)
         .map_err(|e| MaxrollError::InvalidJson(format!("invalid data.min.json payload: {e}")))?;
 
     fs::create_dir_all(&static_dir).map_err(|e| MaxrollError::Io(e.to_string()))?;
@@ -571,6 +1123,37 @@ pub fn load_or_fetch_maxroll_static_data_with<T: MaxrollTransport>(
         bytes: resp.body,
         from_cache: false,
     })
+}
+
+/// Loads and caches Maxroll's PoE 2 unique-items database profile (`iac3702w`) under
+/// `<data_dir>/maxroll-cache/static/uniques-<id>.json`, fetching ONLY on cache miss.
+pub fn load_or_fetch_maxroll_uniques_with<T: MaxrollTransport>(
+    transport: &T,
+    data_dir: &Path,
+    profile_id: &str,
+) -> Result<Vec<u8>, MaxrollError> {
+    let clean_id = profile_id.trim();
+    if clean_id.len() < 4 || !is_safe_slug(clean_id, 64) {
+        return Err(MaxrollError::InvalidAssetHash(profile_id.to_string()));
+    }
+    let static_dir = data_dir.join(MAXROLL_CACHE_DIRNAME).join("static");
+    let cache_path = static_dir.join(format!("uniques-{clean_id}.json"));
+    if cache_path.is_file() {
+        let bytes = fs::read(&cache_path).map_err(|e| MaxrollError::Io(e.to_string()))?;
+        let _: StaticJsonRootCheck = serde_json::from_slice(&bytes)
+            .map_err(|e| MaxrollError::InvalidJson(format!("cached uniques JSON corrupt: {e}")))?;
+        return Ok(bytes);
+    }
+
+    let url = format!("https://planners.maxroll.gg/profiles/load/poe2/{clean_id}");
+    let resp = transport.get_bytes(&url, MAXROLL_MAX_PROFILE_BYTES)?;
+    let _: StaticJsonRootCheck = serde_json::from_slice(&resp.body)
+        .map_err(|e| MaxrollError::InvalidJson(format!("invalid uniques JSON payload: {e}")))?;
+
+    fs::create_dir_all(&static_dir).map_err(|e| MaxrollError::Io(e.to_string()))?;
+    atomic_write_with_backup(&cache_path, &resp.body)
+        .map_err(|e| MaxrollError::Io(e.to_string()))?;
+    Ok(resp.body)
 }
 
 /// Extracts the inline `plannerProfile` JSON object (and optional `attributes.link`)
@@ -691,9 +1274,19 @@ pub fn parse_maxroll_guide_html(
     raw_html: &str,
     source_url: Option<&str>,
 ) -> Result<BuildPack, MaxrollError> {
+    parse_maxroll_guide_html_with_warnings(raw_html, source_url, None).map(|r| r.pack)
+}
+
+/// Parses a Maxroll PoE 2 Build Guide SSR HTML page with optional static catalog
+/// and returns both the [`BuildPack`] and deduplicated fallback warnings (`F16`).
+pub fn parse_maxroll_guide_html_with_warnings(
+    raw_html: &str,
+    source_url: Option<&str>,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+) -> Result<MaxrollParsedBuild, MaxrollError> {
     let (profile_val, block_link) = extract_maxroll_guide_remix_profile(raw_html)?;
     let effective_url = source_url.or(block_link.as_deref());
-    parse_maxroll_planner_value(&profile_val, effective_url)
+    parse_maxroll_planner_value_with_warnings(&profile_val, effective_url, static_catalog)
 }
 
 /// Parses a Maxroll PoE 2 Planner JSON response (`planners.maxroll.gg/profiles/load/poe2/{id}`),
@@ -702,15 +1295,50 @@ pub fn parse_maxroll_planner_json(
     raw_json: &str,
     source_url: Option<&str>,
 ) -> Result<BuildPack, MaxrollError> {
+    parse_maxroll_planner_json_with_warnings(raw_json, source_url, None).map(|r| r.pack)
+}
+
+/// Parses a Maxroll PoE 2 Planner JSON response with optional static catalog and
+/// returns both the [`BuildPack`] and deduplicated fallback warnings (`F16`).
+pub fn parse_maxroll_planner_json_with_warnings(
+    raw_json: &str,
+    source_url: Option<&str>,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+) -> Result<MaxrollParsedBuild, MaxrollError> {
     let root: Value = serde_json::from_str(raw_json.trim())
         .map_err(|e| MaxrollError::InvalidJson(e.to_string()))?;
-    parse_maxroll_planner_value(&root, source_url)
+    parse_maxroll_planner_value_with_warnings(&root, source_url, static_catalog)
 }
 
 /// Parses a decoded Maxroll planner profile [`Value`] into a v0.5.0 [`BuildPack`].
 pub fn parse_maxroll_planner_value(
     envelope: &Value,
     source_url: Option<&str>,
+) -> Result<BuildPack, MaxrollError> {
+    parse_maxroll_planner_value_with_warnings(envelope, source_url, None).map(|r| r.pack)
+}
+
+/// Parses a decoded Maxroll planner profile [`Value`] with optional static catalog
+/// and returns both the [`BuildPack`] and deduplicated fallback warnings (`F16`).
+pub fn parse_maxroll_planner_value_with_warnings(
+    envelope: &Value,
+    source_url: Option<&str>,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+) -> Result<MaxrollParsedBuild, MaxrollError> {
+    let mut warnings = MaxrollImportWarnings::default();
+    let pack =
+        parse_maxroll_planner_value_internal(envelope, source_url, static_catalog, &mut warnings)?;
+    Ok(MaxrollParsedBuild {
+        pack,
+        warnings: warnings.into_vec(),
+    })
+}
+
+fn parse_maxroll_planner_value_internal(
+    envelope: &Value,
+    source_url: Option<&str>,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    warnings: &mut MaxrollImportWarnings,
 ) -> Result<BuildPack, MaxrollError> {
     let env_obj = envelope
         .as_object()
@@ -731,18 +1359,7 @@ pub fn parse_maxroll_planner_value(
         .and_then(Value::as_str)
         .unwrap_or("Ranger");
 
-    // Handle BOTH double-encoded string `data` (API endpoint) AND already-parsed object `data` (Remix SSR).
-    let data_val: Value = match env_obj.get("data") {
-        Some(Value::String(s)) => serde_json::from_str(s).map_err(|e| {
-            MaxrollError::InvalidJson(format!("double-encoded data JSON invalid: {e}"))
-        })?,
-        Some(Value::Object(_)) => env_obj.get("data").cloned().unwrap(),
-        _ => {
-            return Err(MaxrollError::InvalidJson(
-                "missing or invalid 'data' field in Maxroll planner".into(),
-            ));
-        }
-    };
+    let data_val = decode_envelope_data_value(envelope)?;
 
     let profiles = data_val
         .get("profiles")
@@ -758,25 +1375,49 @@ pub fn parse_maxroll_planner_value(
         .cloned()
         .unwrap_or_default();
 
-    let (_base_class, ascendancy, accepted_class_names) = map_maxroll_class(raw_class);
+    let (base_class, ascendancy, accepted_class_names) = map_maxroll_class(raw_class);
     let tree_graph = load_embedded_tree().ok();
     let gem_catalog = load_embedded_gem_catalog();
+
+    // Extract top-level guide prose (`globalNotes`, `noteLists`, `lootfilterLinks`) (`F3`).
+    let (guide_notes, loot_filter_links) = extract_top_level_guide_prose(&data_val);
 
     let mut recommended_attribute_hints: BTreeMap<u32, AttributeChoice> = BTreeMap::new();
     let mut recommended_quest_choices: BTreeMap<String, String> = BTreeMap::new();
 
     struct RawStage {
         name: String,
+        step_only_name: String,
         min_level: u8,
         skill_links: Vec<SkillLink>,
         spirit_gems: Vec<String>,
         spirit_gem_entries: Vec<SpiritGemEntry>,
         passive_node_ids: Vec<u32>,
         weapon_set_nodes: BTreeMap<u8, Vec<u32>>,
+        socketed_jewels: BTreeMap<u32, PassiveJewel>,
         gear_priorities: Vec<GearSlotPriority>,
         reference_gear: BTreeMap<EquippedSlot, EquippedItem>,
         notes: String,
+        stage_sections: BTreeMap<String, String>,
+        is_terminal_profile_step: bool,
     }
+
+    // Pre-compute each profile's min_level so step slicing knows next profile's min_level cleanly.
+    let profile_min_levels: Vec<u8> = profiles
+        .iter()
+        .enumerate()
+        .map(|(p_idx, profile)| {
+            let profile_name = profile
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Stage");
+            extract_min_level(profile).unwrap_or_else(|| {
+                infer_min_level_from_label(profile_name).unwrap_or(if p_idx == 0 { 1 } else { 66 })
+            })
+        })
+        .collect();
 
     let mut raw_stages: Vec<RawStage> = Vec::new();
     let mut profile_first_stage_idx: Vec<Option<usize>> = Vec::with_capacity(profiles.len());
@@ -790,21 +1431,25 @@ pub fn parse_maxroll_planner_value(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Stage");
-        let profile_min_lv = extract_min_level(profile).unwrap_or_else(|| {
-            infer_min_level_from_label(profile_name).unwrap_or(if p_idx == 0 { 1 } else { 66 })
-        });
+        let profile_min_lv = profile_min_levels[p_idx];
+        let next_profile_min_lv = profile_min_levels.get(p_idx + 1).copied();
 
-        // 1. Collect Act 2-4 questMods -> Verified 6-Row Campaign Quest Choices (`02-Domain-Model.md`).
+        // 1. Collect Act 3-4 questMods -> Verified 6-Row Campaign Quest Choices (`02-Domain-Model.md`).
         if let Some(qmods) = profile.get("questMods") {
             extract_maxroll_quest_mods(qmods, &mut recommended_quest_choices);
         }
 
-        // 2. Collect passive variants (exact click-by-click `history[]` + `ADR-0006` `attributes{}`).
+        // 2. Collect passive variants (exact click-by-click `history[]` + post-respec repair + jewels + hints).
         let passive_variants = collect_passive_variants(
             profile,
             profile_min_lv,
+            &base_class,
+            ascendancy.as_deref(),
             tree_graph,
+            &items_dict,
+            static_catalog,
             &mut recommended_attribute_hints,
+            warnings,
         );
         if let Some(last_v) = passive_variants.last()
             && !last_v.1.ordered_ids.is_empty()
@@ -812,14 +1457,18 @@ pub fn parse_maxroll_planner_value(
             last_passives = last_v.1.clone();
         }
 
-        // 3. Collect equipment variants -> slot priorities & reference gear items.
-        let equip_variants = collect_equipment_variants(profile, profile_min_lv, &items_dict);
+        // 3. Collect equipment variants -> primary-first slot priorities & reference gear items.
+        let equip_variants = collect_equipment_variants(
+            profile,
+            profile_min_lv,
+            &items_dict,
+            static_catalog,
+            tree_graph,
+            warnings,
+        );
 
-        // 4. Profile-level Lexical coaching notes (`widgetNotes.skills`).
-        let profile_notes = profile
-            .pointer("/widgetNotes/skills")
-            .map(extract_lexical_plain_text)
-            .unwrap_or_default();
+        // 4. Profile-level Lexical coaching notes (`widgetNotes.*`) + `skillRotations` (`F3`).
+        let profile_sections = extract_profile_sections(profile, gem_catalog);
 
         // 5. Skill steps (`skills.steps[]`) -> progression stages for this profile.
         let skill_steps = profile
@@ -836,20 +1485,53 @@ pub fn parse_maxroll_planner_value(
                 select_variant_for_level(&equip_variants, profile_min_lv)
                     .cloned()
                     .unwrap_or_default();
+            let notes = synthesize_stage_note(
+                profile_name,
+                profile_name,
+                0,
+                1,
+                &profile_sections,
+                &guide_notes,
+                &[],
+                &[],
+                &[],
+            );
             raw_stages.push(RawStage {
                 name: profile_name.to_string(),
+                step_only_name: profile_name.to_string(),
                 min_level: profile_min_lv.clamp(1, 100),
                 skill_links: Vec::new(),
                 spirit_gems: Vec::new(),
                 spirit_gem_entries: Vec::new(),
                 passive_node_ids: snap.ordered_ids,
                 weapon_set_nodes: snap.weapon_set_nodes,
+                socketed_jewels: snap.socketed_jewels,
                 gear_priorities,
                 reference_gear,
-                notes: profile_notes,
+                notes,
+                stage_sections: profile_sections,
+                is_terminal_profile_step: true,
             });
         } else {
             let step_count = skill_steps.len();
+            let step_min_levels: Vec<u8> = skill_steps
+                .iter()
+                .map(|step| {
+                    let step_name = step
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(profile_name);
+                    extract_min_level(step)
+                        .or_else(|| infer_min_level_from_label(step_name))
+                        .unwrap_or(profile_min_lv)
+                        .clamp(1, 100)
+                })
+                .collect();
+
+            let mut prev_step_gems: HashSet<String> = HashSet::new();
+
             for (s_idx, step) in skill_steps.iter().enumerate() {
                 let step_name = step
                     .get("name")
@@ -857,19 +1539,41 @@ pub fn parse_maxroll_planner_value(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .unwrap_or(profile_name);
-                let step_min_lv = extract_min_level(step)
-                    .or_else(|| infer_min_level_from_label(step_name))
-                    .unwrap_or(profile_min_lv)
-                    .clamp(1, 100);
+                let step_min_lv = step_min_levels[s_idx];
+                let step_max_lv = if let Some(&next_lv) = step_min_levels.get(s_idx + 1) {
+                    next_lv.saturating_sub(1).max(step_min_lv)
+                } else if let Some(next_p_lv) = next_profile_min_lv {
+                    next_p_lv.saturating_sub(1).max(step_min_lv)
+                } else {
+                    100
+                };
 
                 let (skill_links, spirit_gems, spirit_gem_entries) =
-                    extract_step_gems(step, gem_catalog);
+                    extract_step_gems(step, gem_catalog, warnings);
+
+                // Track newly added gems for concise per-stage coaching notes (`F3`).
+                let mut newly_added_gems: Vec<String> = Vec::new();
+                for l in &skill_links {
+                    let key = l.primary_gem.to_ascii_lowercase();
+                    if prev_step_gems.insert(key) {
+                        newly_added_gems.push(l.primary_gem.clone());
+                    }
+                }
+                for sp in &spirit_gems {
+                    let key = sp.to_ascii_lowercase();
+                    if prev_step_gems.insert(key) {
+                        newly_added_gems.push(sp.clone());
+                    }
+                }
 
                 let snap = select_passives_for_step(
                     &passive_variants,
                     step_min_lv,
+                    step_max_lv,
+                    step_name,
                     s_idx,
                     step_count,
+                    tree_graph,
                     &last_passives,
                 );
                 let (gear_priorities, reference_gear) =
@@ -883,21 +1587,38 @@ pub fn parse_maxroll_planner_value(
                     format!("{profile_name} · {step_name}")
                 };
 
+                let mut stage_sections = profile_sections.clone();
+                if let Some(gem_order_text) = extract_step_gem_order(step, gem_catalog) {
+                    stage_sections.insert("gemOrder".to_string(), gem_order_text);
+                }
+
+                let notes = synthesize_stage_note(
+                    profile_name,
+                    step_name,
+                    s_idx,
+                    step_count,
+                    &stage_sections,
+                    &guide_notes,
+                    &skill_links,
+                    &spirit_gems,
+                    &newly_added_gems,
+                );
+
                 raw_stages.push(RawStage {
                     name: stage_label,
+                    step_only_name: step_name.to_string(),
                     min_level: step_min_lv,
                     skill_links,
                     spirit_gems,
                     spirit_gem_entries,
                     passive_node_ids: snap.ordered_ids,
                     weapon_set_nodes: snap.weapon_set_nodes,
+                    socketed_jewels: snap.socketed_jewels,
                     gear_priorities,
                     reference_gear,
-                    notes: if s_idx == 0 {
-                        profile_notes.clone()
-                    } else {
-                        String::new()
-                    },
+                    notes,
+                    stage_sections,
+                    is_terminal_profile_step: s_idx + 1 == step_count,
                 });
             }
         }
@@ -920,11 +1641,18 @@ pub fn parse_maxroll_planner_value(
 
     let mut brackets = Vec::with_capacity(raw_stages.len());
     let mut stage_weapon_sets = Vec::with_capacity(raw_stages.len());
+    let mut stage_jewels = Vec::with_capacity(raw_stages.len());
+    let mut stage_terminal_flags = Vec::with_capacity(raw_stages.len());
     let mut tree_steps = Vec::with_capacity(raw_stages.len());
 
     for (idx, stage) in raw_stages.into_iter().enumerate() {
         let min_lv = stage.min_level.clamp(1, 100);
         let max_lv = 100;
+
+        let weapon_bases = derive_weapon_bases(&stage.gear_priorities, &stage.reference_gear);
+        let gear_stats = derive_stage_gear_stats(&stage.gear_priorities);
+        let vendor_regex =
+            build_stage_vendor_regex(&weapon_bases, &gear_stats, &stage.gear_priorities);
 
         let mut bk = LevelBracket {
             id: format!("mr_s{}", idx + 1),
@@ -936,12 +1664,13 @@ pub fn parse_maxroll_planner_value(
             spirit_gem_entries: stage.spirit_gem_entries,
             passive_priority: Vec::new(),
             passive_node_ids: stage.passive_node_ids,
-            gear_stats: Vec::new(),
-            weapon_bases: Vec::new(),
+            gear_stats,
+            weapon_bases,
             gear_priorities: stage.gear_priorities,
             pob2_reference_gear: stage.reference_gear,
-            vendor_regex: String::new(),
+            vendor_regex,
             notes: stage.notes,
+            stage_sections: stage.stage_sections,
         };
         if bk.act_hint.trim().is_empty() {
             let act = infer_act_from_bracket(&bk);
@@ -951,15 +1680,19 @@ pub fn parse_maxroll_planner_value(
                 format!("Act {act}")
             };
         }
+        let _ = &stage.step_only_name;
         brackets.push(bk);
         stage_weapon_sets.push(stage.weapon_set_nodes);
+        stage_jewels.push(stage.socketed_jewels);
+        stage_terminal_flags.push(stage.is_terminal_profile_step);
     }
 
     // Tighten max_level bounds cleanly from next stage's min_level, then cap campaign
-    // stages strictly to `realistic_campaign_*_budget` while preserving click order (N1).
+    // stages strictly to `realistic_campaign_*_budget` while preserving click order (`N1`, `F5`).
+    let mut prev_nodes_set: HashSet<u32> = HashSet::new();
     for i in 0..brackets.len() {
-        let max_lv = if i + 1 < brackets.len() {
-            let next_min = brackets[i + 1].min_level;
+        let next_min_opt = brackets.get(i + 1).map(|b| b.min_level);
+        let max_lv = if let Some(next_min) = next_min_opt {
             if next_min > brackets[i].min_level {
                 next_min - 1
             } else {
@@ -970,14 +1703,47 @@ pub fn parse_maxroll_planner_value(
         };
         brackets[i].max_level = max_lv.max(brackets[i].min_level);
         if brackets[i].max_level < 66 {
+            // F5: If this is the terminal step of a Campaign profile transitioning into
+            // Maps/Endgame (next stage >= Lv 60) or end-of-campaign (max_level >= 54),
+            // allow the full PoE 2 end-of-campaign budget (Lv 65: 88 main + 6 asc) so
+            // Maps.minLevel=60 doesn't chop legitimate final Campaign nodes (e.g. Act 5+ 87 nodes).
+            let effective_cap_lv = if stage_terminal_flags[i]
+                && (brackets[i].max_level >= 54 || next_min_opt.is_some_and(|n| n >= 60))
+            {
+                brackets[i].max_level.max(65)
+            } else {
+                brackets[i].max_level
+            };
+            let before_len = brackets[i].passive_node_ids.len();
             brackets[i].passive_node_ids = cap_campaign_passives_in_order(
                 &brackets[i].passive_node_ids,
-                brackets[i].max_level,
+                effective_cap_lv,
                 tree_graph,
             );
+            if brackets[i].passive_node_ids.len() < before_len {
+                let dropped = before_len - brackets[i].passive_node_ids.len();
+                warnings.truncated_stages.push(format!(
+                    "Capped {} passive node(s) on '{}' (Lv {}-{}) to fit campaign point budget.",
+                    dropped, brackets[i].act_hint, brackets[i].min_level, brackets[i].max_level
+                ));
+            }
         }
+
+        // F15: Derive named Notable / Keystone / Ascendancy milestones for `passive_priority`.
+        brackets[i].passive_priority = derive_passive_milestones(
+            &brackets[i].id,
+            &brackets[i].passive_node_ids,
+            &prev_nodes_set,
+            &base_class,
+            ascendancy.as_deref(),
+            tree_graph,
+        );
+        prev_nodes_set = brackets[i].passive_node_ids.iter().copied().collect();
+
         let filtered_ws =
             filter_weapon_set_nodes(&stage_weapon_sets[i], &brackets[i].passive_node_ids);
+        let filtered_jewels =
+            filter_socketed_jewels(&stage_jewels[i], &brackets[i].passive_node_ids);
         tree_steps.push(PassiveTreeStep {
             id: brackets[i].id.clone(),
             label: format!(
@@ -988,9 +1754,27 @@ pub fn parse_maxroll_planner_value(
             max_level: Some(brackets[i].max_level),
             nodes: brackets[i].passive_node_ids.clone(),
             weapon_set_nodes: filtered_ws,
+            socketed_jewels: filtered_jewels,
             note: None,
         });
     }
+
+    // F7: Filter `recommended_attribute_hints` strictly to allocated `is_attribute` nodes!
+    let all_allocated_nodes: HashSet<u32> = brackets
+        .iter()
+        .flat_map(|b| b.passive_node_ids.iter().copied())
+        .collect();
+    let hints_before = recommended_attribute_hints.len();
+    recommended_attribute_hints.retain(|&sid, _| {
+        if !all_allocated_nodes.contains(&sid) {
+            return false;
+        }
+        tree_graph
+            .map(|g| g.node_by_skill_id(sid).is_some_and(|n| n.is_attribute))
+            .unwrap_or(true)
+    });
+    warnings.dropped_attribute_hints +=
+        hints_before.saturating_sub(recommended_attribute_hints.len());
 
     let safe_id_suffix: String = raw_id
         .chars()
@@ -1041,6 +1825,8 @@ pub fn parse_maxroll_planner_value(
         recommended_quest_choices,
         recommended_attribute_hints,
         default_active_stage_idx: active_profile_idx,
+        guide_notes,
+        loot_filter_links,
     })
 }
 
@@ -1183,10 +1969,640 @@ fn infer_min_level_from_label(label: &str) -> Option<u8> {
     None
 }
 
+// ============================================================================
+// F3 & F15 — Guide Prose, Per-Stage Notes & Eclipse Blade Parity Builders
+// ============================================================================
+
+fn normalize_prose_text(raw: &str) -> String {
+    let replaced = raw.replace('\u{00a0}', " ");
+    let mut lines: Vec<String> = Vec::new();
+    for line in replaced.lines() {
+        let collapsed: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !collapsed.is_empty() {
+            lines.push(collapsed);
+        }
+    }
+    lines.join("\n")
+}
+
+fn truncate_prose_concise(raw: &str, max_chars: usize) -> String {
+    let cleaned = raw
+        .replace('\n', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.chars().count() <= max_chars {
+        return cleaned;
+    }
+    let truncated: String = cleaned.chars().take(max_chars.saturating_sub(1)).collect();
+    if let Some(pos) = truncated.rfind(['.', '!', ';', ' '])
+        && pos > max_chars / 2
+    {
+        let cut = truncated[..pos].trim_end();
+        return if cut.ends_with('.') || cut.ends_with('!') {
+            cut.to_string()
+        } else {
+            format!("{cut}…")
+        };
+    }
+    format!("{}…", truncated.trim_end())
+}
+
+fn extract_top_level_guide_prose(data_val: &Value) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut guide_notes = BTreeMap::new();
+    if let Some(gn) = data_val.get("globalNotes").and_then(Value::as_object) {
+        for key in ["intro", "summary"] {
+            if let Some(val) = gn.get(key) {
+                let text = normalize_prose_text(&extract_lexical_plain_text(val));
+                if !text.is_empty() {
+                    guide_notes.insert(key.to_string(), text);
+                }
+            }
+        }
+    }
+
+    if let Some(nl) = data_val.get("noteLists").and_then(Value::as_object) {
+        for key in ["faqs", "changelog"] {
+            if let Some(arr) = nl.get(key).and_then(Value::as_array) {
+                let mut entries = Vec::new();
+                for item in arr {
+                    let title = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    let body = item
+                        .get("text")
+                        .map(extract_lexical_plain_text)
+                        .map(|s| normalize_prose_text(&s))
+                        .unwrap_or_default();
+                    if !title.is_empty() && !body.is_empty() {
+                        entries.push(format!("{title}: {body}"));
+                    } else if !body.is_empty() {
+                        entries.push(body);
+                    } else if !title.is_empty() {
+                        entries.push(title.to_string());
+                    }
+                }
+                if !entries.is_empty() {
+                    guide_notes.insert(key.to_string(), entries.join("\n\n"));
+                }
+            }
+        }
+    }
+
+    let mut loot_links = Vec::new();
+    if let Some(links) = data_val.get("lootfilterLinks").and_then(Value::as_array) {
+        for entry in links {
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Loot Filter");
+            let link = entry
+                .get("link")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(raw_link) = link {
+                let full_url =
+                    if raw_link.starts_with("http://") || raw_link.starts_with("https://") {
+                        raw_link.to_string()
+                    } else {
+                        format!(
+                            "https://maxroll.gg/poe2/{}",
+                            raw_link.trim_start_matches('/')
+                        )
+                    };
+                loot_links.push(format!("{name}: {full_url}"));
+            }
+        }
+    }
+
+    (guide_notes, loot_links)
+}
+
+fn extract_profile_sections(
+    profile: &Value,
+    gem_catalog: &crate::gem_catalog::GemCatalog,
+) -> BTreeMap<String, String> {
+    let mut sections = BTreeMap::new();
+    if let Some(wn) = profile.get("widgetNotes").and_then(Value::as_object) {
+        for key in [
+            "skills",
+            "equipment",
+            "passives",
+            "ascendancy",
+            "skillPriority",
+        ] {
+            if let Some(val) = wn.get(key) {
+                let text = normalize_prose_text(&extract_lexical_plain_text(val));
+                if !text.is_empty() {
+                    sections.insert(key.to_string(), text);
+                }
+            }
+        }
+    }
+
+    if let Some(rotations) = profile.get("skillRotations").and_then(Value::as_array) {
+        let mut rot_lines = Vec::new();
+        for rot in rotations {
+            let rot_name = rot
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Rotation");
+            let mut steps = Vec::new();
+            if let Some(groups) = rot.get("groups").and_then(Value::as_array) {
+                for g in groups {
+                    let mut group_gems = Vec::new();
+                    if let Some(gems) = g.get("gems").and_then(Value::as_array) {
+                        for gm in gems {
+                            let raw_id = gm
+                                .get("id")
+                                .or_else(|| gm.get("name"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .unwrap_or_default();
+                            if raw_id.is_empty()
+                                || raw_id
+                                    .eq_ignore_ascii_case("Metadata/Items/Gems/SkillGemDodgeRoll")
+                            {
+                                continue;
+                            }
+                            let display = gem_catalog
+                                .lookup(raw_id)
+                                .map(|e| e.name.clone())
+                                .unwrap_or_else(|| humanize_maxroll_gem_id(raw_id));
+                            if !group_gems.contains(&display) {
+                                group_gems.push(display);
+                            }
+                        }
+                    }
+                    let extra = g
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    if !group_gems.is_empty() && !extra.is_empty() {
+                        steps.push(format!("{} ({extra})", group_gems.join(" + ")));
+                    } else if !group_gems.is_empty() {
+                        steps.push(group_gems.join(" + "));
+                    } else if !extra.is_empty() {
+                        steps.push(extra.to_string());
+                    }
+                }
+            }
+            if !steps.is_empty() {
+                rot_lines.push(format!("{rot_name}: {}", steps.join(" -> ")));
+            }
+        }
+        if !rot_lines.is_empty() {
+            sections.insert("rotations".to_string(), rot_lines.join("\n"));
+        }
+    }
+
+    sections
+}
+
+fn extract_step_gem_order(
+    step: &Value,
+    gem_catalog: &crate::gem_catalog::GemCatalog,
+) -> Option<String> {
+    let arr = step.get("gemOrder").and_then(Value::as_array)?;
+    let mut names = Vec::new();
+    for entry in arr {
+        let raw_id = entry
+            .as_str()
+            .or_else(|| entry.get("id").and_then(Value::as_str))
+            .map(str::trim)
+            .unwrap_or_default();
+        if raw_id.is_empty() {
+            continue;
+        }
+        let display = gem_catalog
+            .lookup(raw_id)
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| humanize_maxroll_gem_id(raw_id));
+        if !names.contains(&display) {
+            names.push(display);
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn synthesize_stage_note(
+    profile_name: &str,
+    step_name: &str,
+    s_idx: usize,
+    step_count: usize,
+    sections: &BTreeMap<String, String>,
+    guide_notes: &BTreeMap<String, String>,
+    skill_links: &[SkillLink],
+    spirit_gems: &[String],
+    newly_added_gems: &[String],
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let act_num = parse_act_from_hint(step_name);
+
+    // 1. Act-aligned Ascendancy line if `widgetNotes.ascendancy` mentions this Act.
+    if let Some(asc_text) = sections.get("ascendancy") {
+        let act_token = act_num.map(|a| format!("act {a}"));
+        let prof_low = profile_name.to_ascii_lowercase();
+        let matched_lines: Vec<&str> = asc_text
+            .lines()
+            .filter(|line| {
+                let l = line.to_ascii_lowercase();
+                if let Some(tok) = &act_token {
+                    l.contains(tok.as_str())
+                } else if prof_low.contains("endgame") || prof_low.contains("aspirational") {
+                    l.contains("endgame")
+                } else {
+                    false
+                }
+            })
+            .collect();
+        if !matched_lines.is_empty() {
+            parts.push(format!("Ascendancy: {}", matched_lines.join(" / ")));
+        }
+    }
+
+    // 2. Stage-relevant coaching highlight from `widgetNotes.*` or `skillRotations`.
+    if step_count <= 1 || s_idx == 0 {
+        if let Some(skills_note) = sections.get("skills") {
+            let first_line = skills_note.lines().next().unwrap_or(skills_note.as_str());
+            parts.push(truncate_prose_concise(first_line, 180));
+        } else if let Some(equip_note) = sections.get("equipment") {
+            let first_line = equip_note.lines().next().unwrap_or(equip_note.as_str());
+            parts.push(truncate_prose_concise(first_line, 180));
+        } else if let Some(passives_note) = sections.get("passives") {
+            let first_line = passives_note
+                .lines()
+                .next()
+                .unwrap_or(passives_note.as_str());
+            parts.push(truncate_prose_concise(first_line, 180));
+        }
+        // For single-step endgame profiles (`Maps`, `Endgame`, `Aspirational`), add equipment highlight if room.
+        if step_count <= 1
+            && parts.join(" ").chars().count() < 150
+            && let Some(equip_note) = sections.get("equipment")
+        {
+            let first_line = equip_note.lines().next().unwrap_or(equip_note.as_str());
+            if !parts.iter().any(|p| p.contains(first_line)) {
+                parts.push(truncate_prose_concise(first_line, 120));
+            }
+        }
+    } else {
+        // Multi-step profile (e.g. Campaign Act 2, Act 3, Act 4, Act 5+): give each stage tailored context!
+        if !newly_added_gems.is_empty() {
+            let preview: Vec<&str> = newly_added_gems
+                .iter()
+                .take(4)
+                .map(String::as_str)
+                .collect();
+            parts.push(format!("Unlocks: {}.", preview.join(", ")));
+        }
+
+        // Pull a stage-relevant line from `skills`, `equipment`, `passives`, `skillPriority`, or `rotations`.
+        let extra_candidates: &[(&str, &str)] = match s_idx % 4 {
+            1 => &[
+                ("equipment", "Gear"),
+                ("rotations", "Rotation"),
+                ("skills", "Skills"),
+            ],
+            2 => &[
+                ("passives", "Passives"),
+                ("skillPriority", "Gems"),
+                ("rotations", "Rotation"),
+            ],
+            3 => &[
+                ("rotations", "Rotation"),
+                ("equipment", "Gear"),
+                ("skills", "Skills"),
+            ],
+            _ => &[
+                ("skills", "Skills"),
+                ("passives", "Passives"),
+                ("equipment", "Gear"),
+            ],
+        };
+        for &(sec_key, prefix) in extra_candidates {
+            if let Some(sec_val) = sections.get(sec_key) {
+                let chosen_line = sec_val
+                    .lines()
+                    .find(|l| {
+                        let low = l.to_ascii_lowercase();
+                        newly_added_gems
+                            .iter()
+                            .any(|g| low.contains(&g.to_ascii_lowercase()))
+                    })
+                    .or_else(|| sec_val.lines().next())
+                    .unwrap_or(sec_val.as_str());
+                let snippet = truncate_prose_concise(chosen_line, 130);
+                if !snippet.is_empty() {
+                    parts.push(format!("{prefix}: {snippet}"));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3. Fallback when profile had no widgetNotes: use rotations, global summary, or active skills.
+    if parts.is_empty() {
+        if let Some(rot) = sections.get("rotations") {
+            parts.push(truncate_prose_concise(rot, 180));
+        } else if let Some(summary) = guide_notes
+            .get("summary")
+            .or_else(|| guide_notes.get("intro"))
+        {
+            parts.push(truncate_prose_concise(summary, 180));
+        } else if !skill_links.is_empty() || !spirit_gems.is_empty() {
+            let core: Vec<&str> = skill_links
+                .iter()
+                .take(3)
+                .map(|l| l.primary_gem.as_str())
+                .collect();
+            if !core.is_empty() {
+                parts.push(format!("Core skills: {}.", core.join(", ")));
+            }
+        }
+    }
+
+    truncate_prose_concise(&parts.join(" "), 260)
+}
+
+fn derive_passive_milestones(
+    bracket_id: &str,
+    passive_node_ids: &[u32],
+    prev_nodes: &HashSet<u32>,
+    base_class: &str,
+    ascendancy: Option<&str>,
+    tree_graph: Option<&PassiveTreeGraph>,
+) -> Vec<PassiveMilestone> {
+    let Some(graph) = tree_graph else {
+        return Vec::new();
+    };
+    if passive_node_ids.is_empty() {
+        return Vec::new();
+    }
+
+    let collect_notables = |only_new: bool| -> Vec<(u32, String, bool)> {
+        let mut out = Vec::new();
+        for &sid in passive_node_ids {
+            if only_new && prev_nodes.contains(&sid) {
+                continue;
+            }
+            let Some(idx) = graph.index_by_skill_id(sid) else {
+                continue;
+            };
+            let node = &graph.nodes[idx];
+            let is_milestone = matches!(node.kind, NodeKind::Keystone | NodeKind::Notable)
+                || (node.ascendancy.is_some()
+                    && !node.name.is_empty()
+                    && node.kind != NodeKind::Small);
+            if !is_milestone {
+                continue;
+            }
+            let (eff_name, _) = graph.effective_node(idx, base_class, ascendancy);
+            if eff_name.trim().is_empty() {
+                continue;
+            }
+            let is_priority = matches!(node.kind, NodeKind::Keystone) || node.ascendancy.is_some();
+            out.push((sid, eff_name.to_string(), is_priority));
+        }
+        out
+    };
+
+    let mut candidates = collect_notables(true);
+    if candidates.is_empty() {
+        candidates = collect_notables(false);
+    }
+
+    // Keep ascendancy notables & keystones first, then regular notables in click order (up to 6).
+    let mut selected: Vec<(u32, String)> = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    for &(sid, ref name, is_prio) in &candidates {
+        if is_prio && seen_names.insert(name.to_ascii_lowercase()) {
+            selected.push((sid, name.clone()));
+            if selected.len() >= 6 {
+                break;
+            }
+        }
+    }
+    if selected.len() < 6 {
+        for &(sid, ref name, is_prio) in &candidates {
+            if !is_prio && seen_names.insert(name.to_ascii_lowercase()) {
+                selected.push((sid, name.clone()));
+                if selected.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+
+    if selected.is_empty() {
+        return vec![PassiveMilestone {
+            id: format!("{bracket_id}_p1"),
+            label: format!("Passive Path ({} nodes)", passive_node_ids.len()),
+            passive_ids: passive_node_ids.to_vec(),
+            allocated: false,
+        }];
+    }
+
+    selected
+        .into_iter()
+        .enumerate()
+        .map(|(i, (sid, label))| PassiveMilestone {
+            id: format!("{bracket_id}_p{}", i + 1),
+            label,
+            passive_ids: vec![sid],
+            allocated: false,
+        })
+        .collect()
+}
+
+fn derive_weapon_bases(
+    gear_priorities: &[GearSlotPriority],
+    reference_gear: &BTreeMap<EquippedSlot, EquippedItem>,
+) -> Vec<String> {
+    let mut bases = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let clean = raw.trim();
+        if !clean.is_empty()
+            && !bases
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(clean))
+        {
+            bases.push(clean.to_string());
+        }
+    };
+
+    for slot in [GearSlot::Weapon, GearSlot::Offhand] {
+        if let Some(gp) = gear_priorities.iter().find(|p| p.slot == slot) {
+            if let Some(base) = gp.recommended_base.as_deref() {
+                push_unique(base);
+            }
+            if let Some(uniq) = gp.leveling_unique.as_deref() {
+                push_unique(uniq);
+            }
+        }
+    }
+    for eq_slot in [
+        EquippedSlot::Weapon,
+        EquippedSlot::Offhand,
+        EquippedSlot::Weapon2,
+        EquippedSlot::Offhand2,
+    ] {
+        if let Some(item) = reference_gear.get(&eq_slot) {
+            if !item.base_type.is_empty() {
+                push_unique(&item.base_type);
+            }
+            if item.rarity == ItemRarity::Unique && !item.item_name.is_empty() {
+                push_unique(&item.item_name);
+            }
+        }
+    }
+    bases.truncate(4);
+    bases
+}
+
+fn derive_stage_gear_stats(gear_priorities: &[GearSlotPriority]) -> Vec<String> {
+    let mut stats = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    // Pass 1: Top Trade2-mappable stats across primary slots (Weapon, Boots, BodyArmour, Rings, Amulet, Gloves, Helmet, Belt).
+    let slot_order = [
+        GearSlot::Weapon,
+        GearSlot::Boots,
+        GearSlot::BodyArmour,
+        GearSlot::Rings,
+        GearSlot::Amulet,
+        GearSlot::Gloves,
+        GearSlot::Helmet,
+        GearSlot::Offhand,
+        GearSlot::Belt,
+    ];
+    for slot in slot_order {
+        let Some(gp) = gear_priorities.iter().find(|p| p.slot == slot) else {
+            continue;
+        };
+        for st in &gp.ranked_stats {
+            if resolve_trade2_stat_id(st).is_some() {
+                let key = st.to_ascii_lowercase();
+                if seen.insert(key) {
+                    stats.push(st.clone());
+                    break;
+                }
+            }
+        }
+        if stats.len() >= 6 {
+            return stats;
+        }
+    }
+
+    // Pass 2: Fill from remaining ranked stats if < 4.
+    if stats.len() < 4 {
+        for gp in gear_priorities {
+            for st in &gp.ranked_stats {
+                let key = st.to_ascii_lowercase();
+                if seen.insert(key) {
+                    stats.push(st.clone());
+                    if stats.len() >= 6 {
+                        return stats;
+                    }
+                }
+            }
+        }
+    }
+    stats
+}
+
+fn build_stage_vendor_regex(
+    weapon_bases: &[String],
+    gear_stats: &[String],
+    gear_priorities: &[GearSlotPriority],
+) -> String {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    fn push_tok(tokens: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
+        let tok = sanitize_literal_token(raw);
+        if !tok.is_empty() && seen.insert(tok.clone()) {
+            tokens.push(tok);
+        }
+    }
+
+    // 1. Primary weapon base / class keyword.
+    if let Some(first_wb) = weapon_bases.first() {
+        for tok in base_hint_to_tokens(first_wb) {
+            push_tok(&mut tokens, &mut seen, &tok);
+            if tokens.len() >= 2 {
+                break;
+            }
+        }
+    }
+
+    // 2. Concise stat tokens from `gear_stats` (or `gear_priorities` fallback).
+    for st in gear_stats {
+        if let Some(tok) = stat_phrase_to_token(st) {
+            push_tok(&mut tokens, &mut seen, &tok);
+            if tokens.len() >= 6 {
+                break;
+            }
+        }
+    }
+    if tokens.len() < 4 {
+        for gp in gear_priorities {
+            for st in &gp.ranked_stats {
+                if let Some(tok) = stat_phrase_to_token(st) {
+                    push_tok(&mut tokens, &mut seen, &tok);
+                    if tokens.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+            if tokens.len() >= 6 {
+                break;
+            }
+        }
+    }
+
+    // Assemble `|`-joined PoE 2 vendor regex strictly <= 250 chars with balanced quotes.
+    let mut regex = String::new();
+    for tok in tokens {
+        let piece = if tok.contains(' ') {
+            format!("\"{tok}\"")
+        } else {
+            tok
+        };
+        let candidate = if regex.is_empty() {
+            piece
+        } else {
+            format!("{regex}|{piece}")
+        };
+        let check = validate_poe2_regex(&candidate);
+        if !check.exceeds_limit
+            && !check.has_unbalanced_quotes
+            && candidate.chars().count() <= POE2_REGEX_MAX_CHARS
+        {
+            regex = candidate;
+        }
+    }
+    regex
+}
+
+// ============================================================================
+// F4, F5, F6, F7, F8 — Passive History Replay, Connectivity Repair, Jewels
+// ============================================================================
+
 #[derive(Debug, Clone, Default)]
 struct MaxrollPassiveSnapshot {
     ordered_ids: Vec<u32>,
     weapon_set_nodes: BTreeMap<u8, Vec<u32>>,
+    socketed_jewels: BTreeMap<u32, PassiveJewel>,
 }
 
 fn parse_history_node_entry(val: &Value) -> Option<(u32, Option<u8>)> {
@@ -1211,7 +2627,7 @@ fn apply_history_add(
     weapon_set_nodes: &mut BTreeMap<u8, Vec<u32>>,
     sid: u32,
     ws: Option<u8>,
-    tree_graph: Option<&crate::tree_graph::PassiveTreeGraph>,
+    tree_graph: Option<&PassiveTreeGraph>,
 ) {
     if let Some(g) = tree_graph
         && g.index_by_skill_id(sid).is_none()
@@ -1272,10 +2688,13 @@ fn apply_history_remove(
 
 fn replay_passive_history(
     history: &[Value],
-    tree_graph: Option<&crate::tree_graph::PassiveTreeGraph>,
+    base_class: &str,
+    ascendancy: Option<&str>,
+    tree_graph: Option<&PassiveTreeGraph>,
 ) -> MaxrollPassiveSnapshot {
     let mut ordered_ids: Vec<u32> = Vec::new();
     let mut weapon_set_nodes: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
+    let mut had_remove = false;
 
     for item in history {
         if let Some((sid, ws)) = parse_history_node_entry(item) {
@@ -1286,6 +2705,9 @@ fn replay_passive_history(
             // Apply `remove` BEFORE `add` so atomic respec objects (`{"remove":[..],"add":[..]}`)
             // keep re-added nodes cleanly in final order.
             if let Some(removes) = obj.get("remove").and_then(Value::as_array) {
+                if !removes.is_empty() {
+                    had_remove = true;
+                }
                 for r in removes {
                     if let Some((sid, ws)) = parse_history_node_entry(r) {
                         apply_history_remove(&mut ordered_ids, &mut weapon_set_nodes, sid, ws);
@@ -1308,10 +2730,129 @@ fn replay_passive_history(
         }
     }
 
+    // F6: After applying `remove` respecs, repair prefix click-order connectivity while
+    // preserving the exact allocated node set and as much of the author's order as possible.
+    if had_remove
+        && !ordered_ids.is_empty()
+        && let Some(graph) = tree_graph
+    {
+        ordered_ids =
+            repair_post_respec_prefix_connectivity(&ordered_ids, base_class, ascendancy, graph);
+    }
+
     MaxrollPassiveSnapshot {
         ordered_ids,
         weapon_set_nodes,
+        socketed_jewels: BTreeMap::new(),
     }
+}
+
+/// Topologically repairs prefix click-order connectivity after in-place `remove` respecs
+/// without adding or removing any nodes, keeping the author's order as closely as possible (`F6`).
+fn repair_post_respec_prefix_connectivity(
+    ordered_ids: &[u32],
+    base_class: &str,
+    ascendancy: Option<&str>,
+    graph: &PassiveTreeGraph,
+) -> Vec<u32> {
+    if graph
+        .validate_connected_path(base_class, ascendancy, ordered_ids)
+        .is_ok()
+    {
+        return ordered_ids.to_vec();
+    }
+
+    let Some(class_start_idx) = graph
+        .class_start_id(base_class)
+        .and_then(|id| graph.index_by_skill_id(id))
+    else {
+        return ordered_ids.to_vec();
+    };
+    let asc_start_idx = ascendancy
+        .and_then(|a| graph.ascendancy_start_id(a))
+        .and_then(|id| graph.index_by_skill_id(id));
+
+    let mut seen_main: HashSet<usize> = HashSet::with_capacity(ordered_ids.len() + 1);
+    seen_main.insert(class_start_idx);
+    let mut seen_asc: HashSet<usize> = HashSet::new();
+    if let Some(asc_idx) = asc_start_idx {
+        seen_asc.insert(asc_idx);
+    }
+
+    let is_connectable =
+        |sid: u32, seen_m: &HashSet<usize>, seen_a: &HashSet<usize>| -> Option<(usize, bool)> {
+            let idx = graph.index_by_skill_id(sid)?;
+            let node = &graph.nodes[idx];
+            match &node.ascendancy {
+                None => {
+                    if idx == class_start_idx
+                        || graph.adjacency[idx]
+                            .iter()
+                            .any(|&nb| graph.nodes[nb].ascendancy.is_none() && seen_m.contains(&nb))
+                    {
+                        Some((idx, false))
+                    } else {
+                        None
+                    }
+                }
+                Some(node_asc) => {
+                    let expected_idx = asc_start_idx?;
+                    if idx == expected_idx
+                        || graph.adjacency[idx].iter().any(|&nb| {
+                            graph.nodes[nb].ascendancy.as_deref() == Some(node_asc.as_str())
+                                && seen_a.contains(&nb)
+                        })
+                    {
+                        Some((idx, true))
+                    } else {
+                        None
+                    }
+                }
+            }
+        };
+
+    let mut repaired: Vec<u32> = Vec::with_capacity(ordered_ids.len());
+    let mut deferred: Vec<u32> = Vec::new();
+
+    for &sid in ordered_ids {
+        if let Some((idx, is_asc)) = is_connectable(sid, &seen_main, &seen_asc) {
+            repaired.push(sid);
+            if is_asc {
+                seen_asc.insert(idx);
+            } else {
+                seen_main.insert(idx);
+            }
+            // Immediately attach any deferred nodes (in author order) unlocked by this bridge!
+            loop {
+                let mut attached_any = false;
+                let mut i = 0;
+                while i < deferred.len() {
+                    let d_sid = deferred[i];
+                    if let Some((d_idx, d_is_asc)) = is_connectable(d_sid, &seen_main, &seen_asc) {
+                        deferred.remove(i);
+                        repaired.push(d_sid);
+                        if d_is_asc {
+                            seen_asc.insert(d_idx);
+                        } else {
+                            seen_main.insert(d_idx);
+                        }
+                        attached_any = true;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if !attached_any {
+                    break;
+                }
+            }
+        } else {
+            deferred.push(sid);
+        }
+    }
+
+    // Preserve any truly unreachable nodes in their original order so the node set never changes.
+    repaired.extend(deferred);
+    repaired
 }
 
 fn filter_weapon_set_nodes(
@@ -1336,10 +2877,25 @@ fn filter_weapon_set_nodes(
     out
 }
 
+fn filter_socketed_jewels(
+    jewels: &BTreeMap<u32, PassiveJewel>,
+    kept_nodes: &[u32],
+) -> BTreeMap<u32, PassiveJewel> {
+    if jewels.is_empty() {
+        return BTreeMap::new();
+    }
+    let allowed: HashSet<u32> = kept_nodes.iter().copied().collect();
+    jewels
+        .iter()
+        .filter(|&(sid, _)| allowed.contains(sid))
+        .map(|(&sid, j)| (sid, j.clone()))
+        .collect()
+}
+
 fn cap_campaign_passives_in_order(
     passive_node_ids: &[u32],
     max_level: u8,
-    tree_graph: Option<&crate::tree_graph::PassiveTreeGraph>,
+    tree_graph: Option<&PassiveTreeGraph>,
 ) -> Vec<u32> {
     if max_level >= 66 {
         return passive_node_ids.to_vec();
@@ -1371,11 +2927,17 @@ fn cap_campaign_passives_in_order(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_passive_variants(
     profile: &Value,
     default_min_lv: u8,
-    tree_graph: Option<&crate::tree_graph::PassiveTreeGraph>,
+    base_class: &str,
+    ascendancy: Option<&str>,
+    tree_graph: Option<&PassiveTreeGraph>,
+    items_dict: &serde_json::Map<String, Value>,
+    static_catalog: Option<&MaxrollStaticCatalog>,
     recommended_attribute_hints: &mut BTreeMap<u32, AttributeChoice>,
+    warnings: &mut MaxrollImportWarnings,
 ) -> Vec<(u8, MaxrollPassiveSnapshot)> {
     let Some(variants) = profile
         .pointer("/passives/variants")
@@ -1386,13 +2948,34 @@ fn collect_passive_variants(
     let mut out = Vec::new();
     for var in variants {
         let min_lv = extract_min_level(var).unwrap_or(default_min_lv);
-        let snap = var
+        let mut snap = var
             .get("history")
             .and_then(Value::as_array)
-            .map(|hist| replay_passive_history(hist, tree_graph))
+            .map(|hist| replay_passive_history(hist, base_class, ascendancy, tree_graph))
             .unwrap_or_default();
 
+        // F8: Read `passives.variants[].jewels` (`{ "<socket_skill_id>": <item_id> }`).
+        if let Some(jewels_obj) = var.get("jewels").and_then(Value::as_object) {
+            for (socket_key, item_id_val) in jewels_obj {
+                let Ok(socket_id) = socket_key.trim().parse::<u32>() else {
+                    continue;
+                };
+                let lookup_key = match item_id_val {
+                    Value::Number(n) => n.to_string(),
+                    Value::String(s) => s.clone(),
+                    _ => continue,
+                };
+                if let Some(raw_item) = items_dict.get(&lookup_key)
+                    && let Some(jewel) =
+                        parse_maxroll_jewel(raw_item, static_catalog, tree_graph, warnings)
+                {
+                    snap.socketed_jewels.insert(socket_id, jewel);
+                }
+            }
+        }
+
         // Extract `attributes{}` (`0 = Str`, `1 = Dex`, `2 = Int`) STRICTLY as ADR-0006 hover hints!
+        // Final filtering to allocated `is_attribute` nodes occurs after all steps are finalized (`F7`).
         if let Some(attrs) = var.get("attributes").and_then(Value::as_object) {
             for (k, v) in attrs {
                 if let (Ok(sid), Some(code)) = (k.trim().parse::<u32>(), v.as_u64()) {
@@ -1414,6 +2997,50 @@ fn collect_passive_variants(
     out
 }
 
+fn parse_maxroll_jewel(
+    raw: &Value,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    tree_graph: Option<&PassiveTreeGraph>,
+    warnings: &mut MaxrollImportWarnings,
+) -> Option<PassiveJewel> {
+    let obj = raw.as_object()?;
+    let base_raw = obj.get("base").and_then(Value::as_str).unwrap_or_default();
+    let base_type = resolve_maxroll_base_name(base_raw, static_catalog, warnings);
+    let rarity = parse_maxroll_rarity(obj);
+    let name =
+        resolve_maxroll_item_name(obj, rarity, &base_type, "Jewel", static_catalog, warnings);
+
+    let mut implicit_mods = Vec::new();
+    let mut mods = Vec::new();
+    if let Some(stats_obj) = obj.get("stats").and_then(Value::as_object) {
+        if let Some(imp) = stats_obj.get("implicit") {
+            collect_maxroll_stat_lines(imp, tree_graph, &mut implicit_mods);
+        }
+        for key in ["explicit", "crafted", "fractured", "enchant", "rune"] {
+            if let Some(bucket) = stats_obj.get(key) {
+                collect_maxroll_stat_lines(bucket, tree_graph, &mut mods);
+            }
+        }
+    }
+    if mods.is_empty()
+        && let Some(raw_mods) = obj.get("mods").and_then(Value::as_array)
+    {
+        for m in raw_mods {
+            if let Some(s) = m.as_str() {
+                mods.push(map_maxroll_stat_id(s));
+            }
+        }
+    }
+
+    Some(PassiveJewel {
+        name,
+        base_type,
+        rarity,
+        implicit_mods,
+        mods,
+    })
+}
+
 fn select_variant_for_level<T>(variants: &[(u8, T)], level: u8) -> Option<&T> {
     if variants.is_empty() {
         return None;
@@ -1427,11 +3054,15 @@ fn select_variant_for_level<T>(variants: &[(u8, T)], level: u8) -> Option<&T> {
     Some(best)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn select_passives_for_step(
     variants: &[(u8, MaxrollPassiveSnapshot)],
     step_min_lv: u8,
+    step_max_lv: u8,
+    step_name: &str,
     step_idx: usize,
     step_count: usize,
+    tree_graph: Option<&PassiveTreeGraph>,
     fallback: &MaxrollPassiveSnapshot,
 ) -> MaxrollPassiveSnapshot {
     let Some(base) = select_variant_for_level(variants, step_min_lv) else {
@@ -1440,9 +3071,62 @@ fn select_passives_for_step(
     if base.ordered_ids.is_empty() {
         return base.clone();
     }
-    // If multiple skill steps share ONE passive variant history[], slice proportionally
-    // along exact click-by-click `history[]` order so early steps don't dump the full end-of-act tree.
+    // F4: When multiple skill steps share ONE passive variant history[], slice main-tree
+    // and ascendancy subtrees independently so Act ascendancy milestones (Act 2 = 2 asc,
+    // Act 3 = 4 asc e.g. `In for the Kill`, Act 4/5+ = 6 asc) are never cut off by uniform
+    // fractional slicing across the combined array.
     if variants.len() == 1 && step_count > 1 && step_idx + 1 < step_count {
+        if let Some(graph) = tree_graph {
+            let is_asc = |sid: u32| -> bool {
+                graph
+                    .index_by_skill_id(sid)
+                    .and_then(|idx| graph.nodes[idx].ascendancy.as_ref())
+                    .is_some()
+            };
+            let total_main = base.ordered_ids.iter().filter(|&&id| !is_asc(id)).count();
+            let total_asc = base.ordered_ids.len().saturating_sub(total_main);
+
+            let frac = (step_idx + 1) as f32 / step_count as f32;
+            let main_take = if total_main == 0 {
+                0
+            } else {
+                ((total_main as f32) * frac).ceil() as usize
+            }
+            .min(total_main);
+
+            let act_asc_budget = match parse_act_from_hint(step_name) {
+                Some(1) => 0,
+                Some(2) => 2,
+                Some(3) => 4,
+                Some(4..=6) => 6,
+                _ => realistic_campaign_ascendancy_budget(step_max_lv),
+            };
+            let asc_budget = act_asc_budget.min(realistic_campaign_ascendancy_budget(step_max_lv));
+            let asc_take = asc_budget.min(total_asc);
+
+            let mut taken_main = 0usize;
+            let mut taken_asc = 0usize;
+            let mut sliced = Vec::with_capacity(main_take + asc_take);
+            for &sid in &base.ordered_ids {
+                if is_asc(sid) {
+                    if taken_asc < asc_take {
+                        sliced.push(sid);
+                        taken_asc += 1;
+                    }
+                } else if taken_main < main_take {
+                    sliced.push(sid);
+                    taken_main += 1;
+                }
+            }
+            let filtered_ws = filter_weapon_set_nodes(&base.weapon_set_nodes, &sliced);
+            let filtered_jewels = filter_socketed_jewels(&base.socketed_jewels, &sliced);
+            return MaxrollPassiveSnapshot {
+                ordered_ids: sliced,
+                weapon_set_nodes: filtered_ws,
+                socketed_jewels: filtered_jewels,
+            };
+        }
+
         let frac = (step_idx + 1) as f32 / step_count as f32;
         let take = ((base.ordered_ids.len() as f32) * frac).ceil() as usize;
         let sliced: Vec<u32> = base
@@ -1452,17 +3136,24 @@ fn select_passives_for_step(
             .take(take.clamp(1, base.ordered_ids.len()))
             .collect();
         let filtered_ws = filter_weapon_set_nodes(&base.weapon_set_nodes, &sliced);
+        let filtered_jewels = filter_socketed_jewels(&base.socketed_jewels, &sliced);
         return MaxrollPassiveSnapshot {
             ordered_ids: sliced,
             weapon_set_nodes: filtered_ws,
+            socketed_jewels: filtered_jewels,
         };
     }
     base.clone()
 }
 
+// ============================================================================
+// F1 & F2 — Step Gem Extraction (Unified Spirit Detection + `weaponSet`)
+// ============================================================================
+
 fn extract_step_gems(
     step: &Value,
     catalog: &crate::gem_catalog::GemCatalog,
+    warnings: &mut MaxrollImportWarnings,
 ) -> (Vec<SkillLink>, Vec<String>, Vec<SpiritGemEntry>) {
     let mut skill_links = Vec::new();
     let mut spirit_gems = Vec::new();
@@ -1476,7 +3167,19 @@ fn extract_step_gems(
         let Some(gems) = group.get("gems").and_then(Value::as_array) else {
             continue;
         };
-        let mut resolved_names: Vec<String> = Vec::new();
+        // F2: Preserve `weaponSet` (`1` or `2`) on imported skill groups.
+        let weapon_set = group
+            .get("weaponSet")
+            .and_then(Value::as_u64)
+            .and_then(|n| {
+                if n == 1 || n == 2 {
+                    Some(n as u8)
+                } else {
+                    None
+                }
+            });
+
+        let mut resolved: Vec<(String, String)> = Vec::new();
         for g in gems {
             let raw_id = g
                 .get("id")
@@ -1487,19 +3190,24 @@ fn extract_step_gems(
             if raw_id.is_empty() {
                 continue;
             }
-            let display = catalog
-                .lookup(raw_id)
-                .map(|entry| entry.name.clone())
-                .unwrap_or_else(|| humanize_maxroll_gem_id(raw_id));
-            resolved_names.push(display);
+            let display = match catalog.lookup(raw_id) {
+                Some(entry) => entry.name.clone(),
+                None => {
+                    let humanized = humanize_maxroll_gem_id(raw_id);
+                    warnings.unresolved_gems.insert(humanized.clone());
+                    humanized
+                }
+            };
+            resolved.push((raw_id.to_string(), display));
         }
-        if resolved_names.is_empty() {
+        if resolved.is_empty() {
             continue;
         }
-        let primary = resolved_names.remove(0);
-        let supports = resolved_names;
+        let (primary_raw_id, primary) = resolved.remove(0);
+        let supports: Vec<String> = resolved.into_iter().map(|(_, name)| name).collect();
 
-        if is_spirit_reservation_gem(&primary) {
+        // F1: Unified Spirit gem detection delegating to `importers::is_known_spirit_gem`.
+        if is_spirit_reservation_gem(&primary, Some(&primary_raw_id)) {
             if !spirit_gems
                 .iter()
                 .any(|s: &String| s.eq_ignore_ascii_case(&primary))
@@ -1510,7 +3218,8 @@ fn extract_step_gems(
                 name: primary,
                 spirit_cost: None,
                 support_gems: supports,
-                note: None,
+                note: weapon_set
+                    .map(|ws| format!("Weapon Set {}", if ws == 1 { "I" } else { "II" })),
             });
         } else {
             let note = if skill_links.is_empty() {
@@ -1523,6 +3232,7 @@ fn extract_step_gems(
                 support_gems: supports,
                 note,
                 change_tag: None,
+                weapon_set,
             });
         }
     }
@@ -1551,44 +3261,58 @@ fn humanize_maxroll_gem_id(raw_id: &str) -> String {
     }
 }
 
-fn is_spirit_reservation_gem(gem_name: &str) -> bool {
-    let lower = gem_name.to_ascii_lowercase();
-    lower.starts_with("herald of ")
-        || matches!(
-            lower.as_str(),
-            "wind dancer"
-                | "ghost dance"
-                | "grim feast"
-                | "raging spirits"
-                | "blink"
-                | "blasphemy"
-                | "overwhelming presence"
-                | "scavenged plating"
-                | "arctic armour"
-                | "archmage"
-                | "mana remnants"
-                | "lingering illusion"
-                | "combat frenzy"
-                | "charge infusion"
-                | "berserk"
-                | "time of need"
-                | "alchemist's boon"
-                | "withering presence"
-                | "magma barrier"
-                | "elemental conflux"
-                | "trinity"
-        )
-        || lower.starts_with("cast on ")
-        || lower.starts_with("cast when ")
-        || lower.starts_with("skeletal ")
+fn is_spirit_reservation_gem(gem_name: &str, raw_id: Option<&str>) -> bool {
+    is_known_spirit_gem(gem_name, raw_id)
 }
 
+// ============================================================================
+// F9, F10, F11, F12, F13, F14 — Equipment Variants, Slot Merge, Sockets, Stats
+// ============================================================================
+
 type EquipVariantData = (Vec<GearSlotPriority>, BTreeMap<EquippedSlot, EquippedItem>);
+
+fn is_secondary_slot_key(slot_key: &str) -> bool {
+    matches!(
+        slot_key.trim().to_ascii_lowercase().as_str(),
+        "weapon2" | "mainhand2" | "offhand2" | "ring2"
+    )
+}
+
+fn equipped_slots_for_gear_slot(slot: GearSlot) -> &'static [EquippedSlot] {
+    match slot {
+        GearSlot::Weapon => &[EquippedSlot::Weapon, EquippedSlot::Weapon2],
+        GearSlot::Offhand => &[EquippedSlot::Offhand, EquippedSlot::Offhand2],
+        GearSlot::Helmet => &[EquippedSlot::Helmet],
+        GearSlot::BodyArmour => &[EquippedSlot::BodyArmour],
+        GearSlot::Gloves => &[EquippedSlot::Gloves],
+        GearSlot::Boots => &[EquippedSlot::Boots],
+        GearSlot::Amulet => &[EquippedSlot::Amulet],
+        GearSlot::Rings => &[EquippedSlot::Ring1, EquippedSlot::Ring2],
+        GearSlot::Belt => &[EquippedSlot::Belt],
+    }
+}
+
+fn maxroll_slot_metadata_keys_for_gear_slot(slot: GearSlot) -> &'static [&'static str] {
+    match slot {
+        GearSlot::Weapon => &["Weapon", "Weapon1", "Weapon2"],
+        GearSlot::Offhand => &["Offhand", "Offhand1", "Offhand2"],
+        GearSlot::Helmet => &["Helm", "Helmet"],
+        GearSlot::BodyArmour => &["BodyArmour", "Body", "Chest"],
+        GearSlot::Gloves => &["Gloves"],
+        GearSlot::Boots => &["Boots"],
+        GearSlot::Amulet => &["Amulet"],
+        GearSlot::Rings => &["Ring", "Ring1", "Ring2"],
+        GearSlot::Belt => &["Belt"],
+    }
+}
 
 fn collect_equipment_variants(
     profile: &Value,
     default_min_lv: u8,
     items_dict: &serde_json::Map<String, Value>,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    tree_graph: Option<&PassiveTreeGraph>,
+    warnings: &mut MaxrollImportWarnings,
 ) -> Vec<(u8, EquipVariantData)> {
     let Some(variants) = profile
         .pointer("/equipment/variants")
@@ -1612,7 +3336,8 @@ fn collect_equipment_variants(
                     _ => continue,
                 };
                 if let Some(raw_item) = items_dict.get(&lookup_key)
-                    && let Some(parsed) = parse_maxroll_item(eq_slot, raw_item)
+                    && let Some(parsed) =
+                        parse_maxroll_item(eq_slot, raw_item, static_catalog, tree_graph, warnings)
                 {
                     ref_gear.insert(eq_slot, parsed);
                 }
@@ -1621,8 +3346,16 @@ fn collect_equipment_variants(
 
         let mut priorities_by_slot: HashMap<GearSlot, GearSlotPriority> = HashMap::new();
         if let Some(prio_obj) = var.get("priority").and_then(Value::as_object) {
-            for (slot_key, spec) in prio_obj {
-                let Some(gear_slot) = map_maxroll_gear_slot(slot_key) else {
+            // F10: Sort primary keys (`Weapon`, `Offhand`, `Ring`) strictly BEFORE secondary
+            // keys (`Weapon2`, `Offhand2`, `Ring2`) so alphabetical iteration never clobbers primary slots!
+            let mut ordered_prio: Vec<(&String, &Value)> = prio_obj.iter().collect();
+            ordered_prio.sort_by_key(|(k, _)| (is_secondary_slot_key(k), k.as_str()));
+
+            for (slot_key, spec) in ordered_prio {
+                let Some(eq_slot) = map_maxroll_equipped_slot(slot_key) else {
+                    continue;
+                };
+                let Some(gear_slot) = eq_slot.to_gear_slot() else {
                     continue;
                 };
                 let mut ranked_stats: Vec<String> = Vec::new();
@@ -1641,7 +3374,12 @@ fn collect_equipment_variants(
                             .collect();
                         entries.sort_by_key(|&(rank, idx, _)| (rank, idx));
                         for (_, _, stat_id) in entries {
-                            let label = map_maxroll_stat_id(stat_id);
+                            let (label, mapped) = map_maxroll_stat_id_with_hit(stat_id);
+                            if !mapped {
+                                warnings
+                                    .unmapped_priority_stats
+                                    .insert(stat_id.trim().to_string());
+                            }
                             let key = label.to_ascii_lowercase();
                             if seen.insert(key) && ranked_stats.len() < 6 {
                                 ranked_stats.push(label);
@@ -1650,8 +3388,13 @@ fn collect_equipment_variants(
                     }
                 }
 
-                let matching_eq = gear_slot_to_primary_equipped(gear_slot);
-                let ref_item = ref_gear.get(&matching_eq);
+                // F10: Resolve `ref_item` from the exact `eq_slot` first (so `"Offhand2"` finds
+                // `EquippedSlot::Offhand2` / `Lycosidae`!), falling back to sibling slot if absent.
+                let ref_item = ref_gear.get(&eq_slot).or_else(|| {
+                    equipped_slots_for_gear_slot(gear_slot)
+                        .iter()
+                        .find_map(|s| ref_gear.get(s))
+                });
                 let recommended_base = ref_item
                     .filter(|i| !i.base_type.is_empty())
                     .map(|i| i.base_type.clone());
@@ -1661,12 +3404,55 @@ fn collect_equipment_variants(
                 let base_implicit_advice = var
                     .pointer(&format!("/slotMetadata/{slot_key}/notes"))
                     .map(extract_lexical_plain_text)
+                    .map(|s| normalize_prose_text(&s))
                     .filter(|s| !s.is_empty());
 
-                if !ranked_stats.is_empty()
-                    || recommended_base.is_some()
-                    || leveling_unique.is_some()
+                if ranked_stats.is_empty()
+                    && recommended_base.is_none()
+                    && leveling_unique.is_none()
                 {
+                    continue;
+                }
+
+                if let Some(existing) = priorities_by_slot.get_mut(&gear_slot) {
+                    // Secondary slot (`Weapon2`, `Offhand2`, `Ring2`) encountered after primary!
+                    if existing.recommended_base.is_none() {
+                        existing.recommended_base = recommended_base;
+                    }
+                    if existing.leveling_unique.is_none() {
+                        existing.leveling_unique = leveling_unique;
+                    }
+                    if existing.base_implicit_advice.is_none() {
+                        existing.base_implicit_advice = base_implicit_advice;
+                    }
+                    match gear_slot {
+                        GearSlot::Rings => {
+                            // Both rings are worn simultaneously: keep primary Ring's stats first,
+                            // then merge distinct Ring2 priority stats up to 6!
+                            let mut existing_keys: HashSet<String> = existing
+                                .ranked_stats
+                                .iter()
+                                .map(|s| s.to_ascii_lowercase())
+                                .collect();
+                            for st in ranked_stats {
+                                if existing.ranked_stats.len() >= 6 {
+                                    break;
+                                }
+                                if existing_keys.insert(st.to_ascii_lowercase()) {
+                                    existing.ranked_stats.push(st);
+                                }
+                            }
+                        }
+                        GearSlot::Weapon | GearSlot::Offhand
+                            if existing.ranked_stats.is_empty() =>
+                        {
+                            // Weapon Set II is a swap set: never overwrite primary Weapon/Offhand!
+                            // Only fill ranked_stats if primary had none.
+                            existing.ranked_stats = ranked_stats;
+                        }
+                        _ => {}
+                    }
+                } else {
                     priorities_by_slot.insert(
                         gear_slot,
                         GearSlotPriority {
@@ -1678,6 +3464,70 @@ fn collect_equipment_variants(
                         },
                     );
                 }
+            }
+        }
+
+        // F11: Emit equipped gear slots (especially uniques like Aspirational `Belt` -> `Mageblood`)
+        // into `gear_priorities` even when Maxroll omits that slot from `var["priority"]`!
+        for gear_slot in GearSlot::ALL {
+            if priorities_by_slot.contains_key(&gear_slot) {
+                continue;
+            }
+            let Some(ref_item) = equipped_slots_for_gear_slot(gear_slot)
+                .iter()
+                .find_map(|s| ref_gear.get(s))
+            else {
+                continue;
+            };
+            let recommended_base =
+                (!ref_item.base_type.is_empty()).then(|| ref_item.base_type.clone());
+            let leveling_unique = (ref_item.rarity == ItemRarity::Unique
+                && !ref_item.item_name.is_empty())
+            .then(|| ref_item.item_name.clone());
+            let base_implicit_advice = maxroll_slot_metadata_keys_for_gear_slot(gear_slot)
+                .iter()
+                .find_map(|k| {
+                    var.pointer(&format!("/slotMetadata/{k}/notes"))
+                        .map(extract_lexical_plain_text)
+                        .map(|s| normalize_prose_text(&s))
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| {
+                    (!ref_item.implicit_mods.is_empty()).then(|| ref_item.implicit_mods.join(" · "))
+                });
+
+            let mut ranked_stats: Vec<String> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
+            for m in ref_item.implicit_mods.iter().chain(ref_item.mods.iter()) {
+                if resolve_trade2_stat_id(m).is_some() && seen.insert(m.to_ascii_lowercase()) {
+                    ranked_stats.push(m.clone());
+                    if ranked_stats.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+            if ranked_stats.len() < 4 {
+                for m in ref_item.mods.iter() {
+                    if seen.insert(m.to_ascii_lowercase()) {
+                        ranked_stats.push(m.clone());
+                        if ranked_stats.len() >= 6 {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if recommended_base.is_some() || leveling_unique.is_some() || !ranked_stats.is_empty() {
+                priorities_by_slot.insert(
+                    gear_slot,
+                    GearSlotPriority {
+                        slot: gear_slot,
+                        recommended_base,
+                        base_implicit_advice,
+                        ranked_stats,
+                        leveling_unique,
+                    },
+                );
             }
         }
 
@@ -1693,20 +3543,6 @@ fn collect_equipment_variants(
     }
     out.sort_by_key(|(lv, _)| *lv);
     out
-}
-
-fn gear_slot_to_primary_equipped(slot: GearSlot) -> EquippedSlot {
-    match slot {
-        GearSlot::Weapon => EquippedSlot::Weapon,
-        GearSlot::Offhand => EquippedSlot::Offhand,
-        GearSlot::Helmet => EquippedSlot::Helmet,
-        GearSlot::BodyArmour => EquippedSlot::BodyArmour,
-        GearSlot::Gloves => EquippedSlot::Gloves,
-        GearSlot::Boots => EquippedSlot::Boots,
-        GearSlot::Amulet => EquippedSlot::Amulet,
-        GearSlot::Rings => EquippedSlot::Ring1,
-        GearSlot::Belt => EquippedSlot::Belt,
-    }
 }
 
 fn map_maxroll_equipped_slot(slot_key: &str) -> Option<EquippedSlot> {
@@ -1732,15 +3568,8 @@ fn map_maxroll_equipped_slot(slot_key: &str) -> Option<EquippedSlot> {
     }
 }
 
-fn map_maxroll_gear_slot(slot_key: &str) -> Option<GearSlot> {
-    map_maxroll_equipped_slot(slot_key)?.to_gear_slot()
-}
-
-fn parse_maxroll_item(slot: EquippedSlot, raw: &Value) -> Option<EquippedItem> {
-    let obj = raw.as_object()?;
-    let base_raw = obj.get("base").and_then(Value::as_str).unwrap_or_default();
-    let base_type = humanize_maxroll_base_path(base_raw);
-    let rarity = match obj
+fn parse_maxroll_rarity(obj: &serde_json::Map<String, Value>) -> ItemRarity {
+    match obj
         .get("rarity")
         .and_then(Value::as_str)
         .unwrap_or("rare")
@@ -1751,39 +3580,192 @@ fn parse_maxroll_item(slot: EquippedSlot, raw: &Value) -> Option<EquippedItem> {
         "magic" => ItemRarity::Magic,
         "normal" => ItemRarity::Normal,
         _ => ItemRarity::Rare,
-    };
-    let item_name = obj
-        .get("unique")
-        .or_else(|| obj.get("name"))
+    }
+}
+
+fn resolve_maxroll_base_name(
+    base_raw: &str,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    warnings: &mut MaxrollImportWarnings,
+) -> String {
+    if let Some(cat) = static_catalog
+        && let Some(human) = cat.lookup_base_name(base_raw)
+    {
+        return human.to_string();
+    }
+    let humanized = humanize_maxroll_base_path(base_raw);
+    if looks_like_opaque_internal_id(base_raw) && !humanized.is_empty() {
+        warnings.unresolved_bases.insert(humanized.clone());
+    }
+    humanized
+}
+
+fn resolve_maxroll_item_name(
+    obj: &serde_json::Map<String, Value>,
+    rarity: ItemRarity,
+    base_type: &str,
+    slot_fallback: &str,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    warnings: &mut MaxrollImportWarnings,
+) -> String {
+    let raw_name = obj
+        .get("name")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if !base_type.is_empty() {
-                base_type.clone()
-            } else {
-                slot.display_name().to_string()
+        .filter(|s| !s.is_empty());
+    let raw_unique = obj
+        .get("unique")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    // F9: Prefer human-readable `name` (`Mageblood`, `Lycosidae`, `Beacon of Azis`,
+    // `Nascent Hope`, `The Fall of the Axe`) AND/OR static-data unique name lookup
+    // over raw internal unique IDs (`FourUniqueBelt24`, `FourUniqueShieldStr6`, etc.).
+    if rarity == ItemRarity::Unique || raw_unique.is_some() {
+        if let Some(name) = raw_name
+            && !looks_like_opaque_internal_id(name)
+        {
+            return name.to_string();
+        }
+        if let Some(uid) = raw_unique {
+            if let Some(cat) = static_catalog
+                && let Some(human) = cat.lookup_unique_name(uid)
+            {
+                return human.to_string();
             }
-        });
+            if !looks_like_opaque_internal_id(uid) {
+                return uid.to_string();
+            }
+            warnings.unresolved_uniques.insert(uid.to_string());
+            return uid.to_string();
+        }
+    }
+
+    if let Some(name) = raw_name {
+        return name.to_string();
+    }
+    if !base_type.is_empty() {
+        return base_type.to_string();
+    }
+    slot_fallback.to_string()
+}
+
+fn resolve_maxroll_socket_name(
+    raw: &str,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    warnings: &mut MaxrollImportWarnings,
+) -> String {
+    if let Some(cat) = static_catalog
+        && let Some(human) = cat.lookup_base_name(raw)
+    {
+        return human.to_string();
+    }
+    let humanized = humanize_maxroll_socket_id(raw);
+    if looks_like_opaque_internal_id(raw) && !humanized.is_empty() {
+        warnings.unresolved_sockets.insert(humanized.clone());
+    }
+    humanized
+}
+
+fn humanize_maxroll_socket_id(raw: &str) -> String {
+    let tail = raw.trim().rsplit('/').next().unwrap_or(raw.trim());
+    if let Some(rest) = tail.strip_prefix("SoulCore") {
+        let words = split_camel_words(rest);
+        if !words.is_empty() {
+            return format!("Soul Core of {words}");
+        }
+    }
+    if let Some(rest) = tail.strip_prefix("Talisman") {
+        let words = split_camel_words(rest);
+        if !words.is_empty() {
+            return format!("{words} Talisman");
+        }
+    }
+    if let Some(rest) = tail.strip_prefix("Rune") {
+        let words = split_camel_words(rest);
+        let parts: Vec<&str> = words.split_whitespace().collect();
+        if let Some(&last) = parts.last()
+            && matches!(last, "Lesser" | "Greater" | "Perfect")
+            && parts.len() >= 2
+        {
+            let middle = parts[..parts.len() - 1].join(" ");
+            return format!("{last} {middle} Rune");
+        }
+        if !words.is_empty() {
+            return format!("{words} Rune");
+        }
+    }
+    split_camel_words(tail)
+}
+
+fn split_camel_words(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 6);
+    let chars: Vec<char> = s.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if i > 0
+            && (ch.is_ascii_uppercase() || (ch.is_ascii_digit() && !chars[i - 1].is_ascii_digit()))
+            && !out.ends_with(' ')
+        {
+            out.push(' ');
+        }
+        if ch == '_' {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
+fn parse_maxroll_item(
+    slot: EquippedSlot,
+    raw: &Value,
+    static_catalog: Option<&MaxrollStaticCatalog>,
+    tree_graph: Option<&PassiveTreeGraph>,
+    warnings: &mut MaxrollImportWarnings,
+) -> Option<EquippedItem> {
+    let obj = raw.as_object()?;
+    let base_raw = obj.get("base").and_then(Value::as_str).unwrap_or_default();
+    let base_type = resolve_maxroll_base_name(base_raw, static_catalog, warnings);
+    let rarity = parse_maxroll_rarity(obj);
+    let item_name = resolve_maxroll_item_name(
+        obj,
+        rarity,
+        &base_type,
+        slot.display_name(),
+        static_catalog,
+        warnings,
+    );
     let item_level = obj
         .get("ilvl")
         .and_then(Value::as_u64)
         .map(|n| n.clamp(1, 100) as u8);
-    let item_class = derive_pob2_item_class(
-        slot.display_name(),
-        (!base_type.is_empty()).then_some(base_type.as_str()),
-    );
+
+    // F12: Prefer static catalog canonical item class (or fixed `derive_pob2_item_class`
+    // which cleanly maps Left Ring / Right Ring / Life Flask / Mana Flask).
+    let item_class = static_catalog
+        .and_then(|cat| cat.lookup_item_class(base_raw))
+        .map(canonicalize_static_item_class)
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| {
+            derive_pob2_item_class(
+                slot.display_name(),
+                (!base_type.is_empty()).then_some(base_type.as_str()),
+            )
+        });
 
     let mut implicit_mods = Vec::new();
     let mut mods = Vec::new();
     if let Some(stats_obj) = obj.get("stats").and_then(Value::as_object) {
         if let Some(imp) = stats_obj.get("implicit") {
-            collect_maxroll_stat_lines(imp, &mut implicit_mods);
+            collect_maxroll_stat_lines(imp, tree_graph, &mut implicit_mods);
         }
         for key in ["explicit", "crafted", "fractured", "enchant", "rune"] {
             if let Some(bucket) = stats_obj.get(key) {
-                collect_maxroll_stat_lines(bucket, &mut mods);
+                collect_maxroll_stat_lines(bucket, tree_graph, &mut mods);
             }
         }
     }
@@ -1793,6 +3775,29 @@ fn parse_maxroll_item(slot: EquippedSlot, raw: &Value) -> Option<EquippedItem> {
         for m in raw_mods {
             if let Some(s) = m.as_str() {
                 mods.push(map_maxroll_stat_id(s));
+            }
+        }
+    }
+
+    // F13: Read `obj.get("sockets")` (socketed Runes, Soul Cores, Talismans).
+    let mut socketed_items = Vec::new();
+    if let Some(sockets) = obj.get("sockets").and_then(Value::as_array) {
+        for sock in sockets {
+            let raw_sock = sock
+                .as_str()
+                .or_else(|| {
+                    sock.get("name")
+                        .or_else(|| sock.get("base"))
+                        .or_else(|| sock.get("id"))
+                        .and_then(Value::as_str)
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(s) = raw_sock {
+                let resolved = resolve_maxroll_socket_name(s, static_catalog, warnings);
+                if !resolved.is_empty() {
+                    socketed_items.push(resolved);
+                }
             }
         }
     }
@@ -1810,12 +3815,61 @@ fn parse_maxroll_item(slot: EquippedSlot, raw: &Value) -> Option<EquippedItem> {
         defenses: ItemDefenseStats::default(),
         implicit_mods,
         mods,
+        socketed_items,
         is_unidentified: false,
         pasted_at_ms: 0,
     })
 }
 
-fn collect_maxroll_stat_lines(val: &Value, out: &mut Vec<String>) {
+fn extract_stat_numeric_value(v: &Value) -> Option<f64> {
+    if let Some(n) = v.as_i64() {
+        Some(n as f64)
+    } else if let Some(n) = v.as_f64() {
+        Some(n)
+    } else if let Some(arr) = v.as_array() {
+        arr.first().and_then(extract_stat_numeric_value)
+    } else {
+        None
+    }
+}
+
+fn format_clean_number(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-6 {
+        format!("{}", v.round() as i64)
+    } else {
+        let s = format!("{v:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn is_internal_non_display_stat(stat_id_lower: &str) -> bool {
+    stat_id_lower.starts_with("visual_")
+        || stat_id_lower.starts_with("warping_rune_add_item_tag_")
+        || stat_id_lower.starts_with("local_unique_mages_legacy_")
+}
+
+fn is_boolean_flag_stat(stat_id_lower: &str) -> bool {
+    matches!(
+        stat_id_lower,
+        "accuracy_rating_is_doubled"
+            | "critical_strikes_ignore_elemental_resistances"
+            | "local_weapon_no_physical_damage"
+            | "slows_have_no_potency_on_you_while_sprinting"
+            | "enemies_in_presence_elemental_damage_resisted_by_lowest_elemental_resistance"
+            | "has_unique_lightning_shrine_effect"
+            | "local_item_can_be_instilled"
+            | "charm_energy_shield_recharge_starts_when_used"
+            | "charm_gain_onslaught_during_effect"
+            | "charm_grants_up_to_your_maximum_rage_when_used"
+            | "critical_strikes_have_culling_strike"
+    ) || stat_id_lower.starts_with("keystone_")
+}
+
+fn collect_maxroll_stat_lines(
+    val: &Value,
+    tree_graph: Option<&PassiveTreeGraph>,
+    out: &mut Vec<String>,
+) {
     match val {
         Value::Array(arr) => {
             for entry in arr {
@@ -1829,7 +3883,7 @@ fn collect_maxroll_stat_lines(val: &Value, out: &mut Vec<String>) {
                         out.push(text.trim().to_string());
                     } else if let Some(id) = obj.get("id").and_then(Value::as_str) {
                         let base = map_maxroll_stat_id(id);
-                        if let Some(v) = obj.get("value").and_then(Value::as_i64) {
+                        if let Some(v) = obj.get("value").and_then(extract_stat_numeric_value) {
                             out.push(format_stat_with_value(&base, v));
                         } else {
                             out.push(base);
@@ -1839,16 +3893,80 @@ fn collect_maxroll_stat_lines(val: &Value, out: &mut Vec<String>) {
             }
         }
         Value::Object(map) => {
+            // F14: Pre-detect paired `*_minimum_*` + `*_maximum_*` range keys so they format
+            // as clean `Adds X to Y <Type> Damage` lines with ZERO literal `#` placeholders
+            // and zero duplicate split max lines!
+            let mut consumed_max_keys: HashSet<String> = HashSet::new();
+            for k in map.keys() {
+                if k.contains("_minimum_") {
+                    let paired = k.replacen("_minimum_", "_maximum_", 1);
+                    if map.contains_key(&paired) {
+                        consumed_max_keys.insert(paired);
+                    }
+                }
+            }
+
             for (k, v) in map {
-                let base = map_maxroll_stat_id(k);
-                if let Some(n) = v.as_i64() {
-                    out.push(format_stat_with_value(&base, n));
-                } else if let Some(arr) = v.as_array()
-                    && let Some(n) = arr.first().and_then(Value::as_i64)
-                {
-                    out.push(format_stat_with_value(&base, n));
+                if consumed_max_keys.contains(k) {
+                    continue;
+                }
+                let low = k.trim().to_ascii_lowercase();
+                if is_internal_non_display_stat(&low) {
+                    continue;
+                }
+
+                // Paired min/max range formatting (`Adds 9 to 18 Physical Damage (local)`).
+                if k.contains("_minimum_") {
+                    let max_key = k.replacen("_minimum_", "_maximum_", 1);
+                    if let Some(max_v_raw) = map.get(&max_key)
+                        && let (Some(min_n), Some(max_n)) = (
+                            extract_stat_numeric_value(v),
+                            extract_stat_numeric_value(max_v_raw),
+                        )
+                    {
+                        let template = map_maxroll_stat_id(k);
+                        out.push(format_stat_with_range(&template, min_n, max_n));
+                        continue;
+                    }
+                }
+
+                // Anoint passive hash (`mod_granted_passive_hash`: `58016` -> `Allocates <Notable>`).
+                if low == "mod_granted_passive_hash" {
+                    if let Some(hash_f) = extract_stat_numeric_value(v) {
+                        let sid = hash_f.round().max(0.0) as u32;
+                        if let Some(node) = tree_graph.and_then(|g| g.node_by_skill_id(sid)) {
+                            out.push(format!("Allocates {}", node.name));
+                        } else {
+                            out.push(format!("Allocates Passive #{sid}"));
+                        }
+                    }
+                    continue;
+                }
+
+                // Boolean / flag stats render cleanly without `+0` / `+1` prefix.
+                if is_boolean_flag_stat(&low) {
+                    let template = map_maxroll_stat_id(k);
+                    out.push(template);
+                    continue;
+                }
+
+                // Scaled PoE 2 stat values (hundredths of %, permyriad leech, per-minute regen).
+                if let Some(num) = extract_stat_numeric_value(v) {
+                    let (template, scaled) = match low.as_str() {
+                        "local_critical_strike_chance" => (map_maxroll_stat_id(k), num / 100.0),
+                        "base_mana_leech_from_physical_attack_damage_permyriad"
+                        | "base_life_leech_from_physical_attack_damage_permyriad" => {
+                            (map_maxroll_stat_id(k), num / 100.0)
+                        }
+                        "total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence"
+                        | "allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%" => {
+                            (map_maxroll_stat_id(k), num / 60.0)
+                        }
+                        _ => (map_maxroll_stat_id(k), num),
+                    };
+                    out.push(format_stat_with_value(&template, scaled));
                 } else {
-                    out.push(base);
+                    out.push(map_maxroll_stat_id(k));
                 }
             }
         }
@@ -1856,13 +3974,32 @@ fn collect_maxroll_stat_lines(val: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn format_stat_with_value(template: &str, value: i64) -> String {
-    if template.contains('#') {
-        template.replacen('#', &value.to_string(), 1)
-    } else if value >= 0 {
-        format!("+{value} {template}")
+fn format_stat_with_range(template: &str, min_val: f64, max_val: f64) -> String {
+    let min_s = format_clean_number(min_val);
+    let max_s = format_clean_number(max_val);
+    let hash_count = template.matches('#').count();
+    if hash_count >= 2 {
+        let first = template.replacen('#', &min_s, 1);
+        first.replacen('#', &max_s, 1)
+    } else if hash_count == 1 {
+        template.replacen('#', &format!("{min_s} to {max_s}"), 1)
     } else {
-        format!("{value} {template}")
+        format!("Adds {min_s} to {max_s} {template}")
+    }
+}
+
+fn format_stat_with_value(template: &str, value: f64) -> String {
+    let val_s = format_clean_number(value);
+    let hash_count = template.matches('#').count();
+    if hash_count >= 2 {
+        // Never emit a literal `#` even when a range stat lacks its paired max key!
+        template.replace("# to #", &val_s).replace('#', &val_s)
+    } else if hash_count == 1 {
+        template.replacen('#', &val_s, 1)
+    } else if value >= 0.0 {
+        format!("+{val_s} {template}")
+    } else {
+        format!("{val_s} {template}")
     }
 }
 
@@ -1886,99 +4023,244 @@ fn humanize_maxroll_base_path(raw: &str) -> String {
 }
 
 /// Maps canonical Maxroll PoE 2 stat IDs (`base_maximum_life`, `local_physical_damage_+%`,
-/// `pseudo.pseudo_total_resistance`, etc.) into Trade2-compatible priority phrases.
+/// `pseudo.pseudo_total_resistance`, etc.) into Trade2-compatible priority phrases (`F14`).
 pub fn map_maxroll_stat_id(stat_id: &str) -> String {
+    map_maxroll_stat_id_with_hit(stat_id).0
+}
+
+fn map_maxroll_stat_id_with_hit(stat_id: &str) -> (String, bool) {
     let trimmed = stat_id.trim();
-    match trimmed.to_ascii_lowercase().as_str() {
-        "base_maximum_life" | "pseudo.pseudo_total_life" => "+# to maximum Life".to_string(),
-        "base_maximum_mana" | "pseudo.pseudo_total_mana" => "+# to maximum Mana".to_string(),
-        "base_spirit" | "local_spirit" => "+# to Spirit".to_string(),
+    let mapped: Option<&'static str> = match trimmed.to_ascii_lowercase().as_str() {
+        // Core
+        "base_maximum_life" | "pseudo.pseudo_total_life" => Some("+# to maximum Life"),
+        "maximum_life_+%" => Some("#% increased maximum Life"),
+        "base_maximum_mana" | "pseudo.pseudo_total_mana" => Some("+# to maximum Mana"),
+        "base_spirit" | "local_spirit" | "base_spirit_from_equipment" => Some("+# to Spirit"),
+        "local_spirit_+%" => Some("#% increased Spirit (local)"),
         "base_movement_velocity_+%" | "pseudo.pseudo_increased_movement_speed" => {
-            "#% increased Movement Speed".to_string()
+            Some("#% increased Movement Speed")
         }
+        // Resistances
         "pseudo.pseudo_total_resistance"
         | "pseudo.pseudo_total_elemental_resistance"
         | "pseudo.pseudo_total_all_elemental_resistances"
-        | "base_resist_all_elements_%" => "+#% to all Elemental Resistances".to_string(),
+        | "base_resist_all_elements_%" => Some("+#% to all Elemental Resistances"),
         "base_fire_damage_resistance_%" | "pseudo.pseudo_total_fire_resistance" => {
-            "+#% to Fire Resistance".to_string()
+            Some("+#% to Fire Resistance")
         }
         "base_cold_damage_resistance_%" | "pseudo.pseudo_total_cold_resistance" => {
-            "+#% to Cold Resistance".to_string()
+            Some("+#% to Cold Resistance")
         }
         "base_lightning_damage_resistance_%" | "pseudo.pseudo_total_lightning_resistance" => {
-            "+#% to Lightning Resistance".to_string()
+            Some("+#% to Lightning Resistance")
         }
         "base_chaos_damage_resistance_%" | "pseudo.pseudo_total_chaos_resistance" => {
-            "+#% to Chaos Resistance".to_string()
+            Some("+#% to Chaos Resistance")
         }
-        "additional_strength" | "pseudo.pseudo_total_strength" => "+# to Strength".to_string(),
-        "additional_dexterity" | "pseudo.pseudo_total_dexterity" => "+# to Dexterity".to_string(),
+        // Attributes
+        "additional_strength" | "pseudo.pseudo_total_strength" => Some("+# to Strength"),
+        "additional_dexterity" | "pseudo.pseudo_total_dexterity" => Some("+# to Dexterity"),
         "additional_intelligence" | "pseudo.pseudo_total_intelligence" => {
-            "+# to Intelligence".to_string()
+            Some("+# to Intelligence")
         }
         "additional_all_attributes" | "pseudo.pseudo_total_attributes" => {
-            "+# to all Attributes".to_string()
+            Some("+# to all Attributes")
         }
-        "local_physical_damage_+%" => "#% increased Physical Damage (local)".to_string(),
+        // Gem levels
+        "projectile_skill_gem_level_+" => Some("+# to Level of all Projectile Skills"),
+        "melee_skill_gem_level_+" => Some("+# to Level of all Melee Skills"),
+        "minion_skill_gem_level_+" => Some("+# to Level of all Minion Skills"),
+        "attack_skill_gem_level_+" => Some("+# to Level of all Attack Skills"),
+        "all_spell_skill_gem_level_+" | "spell_skill_gem_level_+" => {
+            Some("+# to Level of all Spell Skills")
+        }
+        "fire_spell_skill_gem_level_+" => Some("+# to Level of all Fire Spell Skills"),
+        "cold_spell_skill_gem_level_+" => Some("+# to Level of all Cold Spell Skills"),
+        "lightning_spell_skill_gem_level_+" => Some("+# to Level of all Lightning Spell Skills"),
+        "chaos_spell_skill_gem_level_+" => Some("+# to Level of all Chaos Spell Skills"),
+        "physical_spell_skill_gem_level_+" => Some("+# to Level of all Physical Spell Skills"),
+        // Offense
+        "local_physical_damage_+%" => Some("#% increased Physical Damage (local)"),
         "local_minimum_added_physical_damage" | "local_added_physical_damage" => {
-            "Adds # to # Physical Damage (local)".to_string()
+            Some("Adds # to # Physical Damage (local)")
+        }
+        "local_minimum_added_fire_damage" | "local_added_fire_damage" => {
+            Some("Adds # to # Fire Damage (local)")
         }
         "local_minimum_added_cold_damage" | "local_added_cold_damage" => {
-            "Adds # to # Cold Damage (local)".to_string()
+            Some("Adds # to # Cold Damage (local)")
         }
         "local_minimum_added_lightning_damage" | "local_added_lightning_damage" => {
-            "Adds # to # Lightning Damage (local)".to_string()
+            Some("Adds # to # Lightning Damage (local)")
         }
-        "attack_minimum_added_physical_damage" => {
-            "Adds # to # Physical Damage to Attacks".to_string()
+        "attack_minimum_added_physical_damage" => Some("Adds # to # Physical Damage to Attacks"),
+        "attack_minimum_added_cold_damage" => Some("Adds # to # Cold Damage to Attacks"),
+        "attack_minimum_added_fire_damage" => Some("Adds # to # Fire Damage to Attacks"),
+        "attack_minimum_added_lightning_damage" => Some("Adds # to # Lightning Damage to Attacks"),
+        "local_attack_speed_+%" => Some("#% increased Attack Speed (local)"),
+        "attack_speed_+%" => Some("#% increased Attack Speed"),
+        "local_critical_strike_chance_+%" => Some("#% increased Critical Hit Chance (local)"),
+        "local_critical_strike_chance" => Some("+#% to Critical Hit Chance (local)"),
+        "critical_strike_chance_+%" => Some("#% increased Critical Hit Chance"),
+        "attack_critical_strike_chance_+%" => Some("#% increased Critical Hit Chance for Attacks"),
+        "base_critical_strike_multiplier_+" => Some("#% increased Critical Damage Bonus"),
+        "attack_critical_strike_multiplier_+" => {
+            Some("#% increased Critical Damage Bonus for Attack Damage")
         }
-        "attack_minimum_added_cold_damage" => "Adds # to # Cold Damage to Attacks".to_string(),
-        "attack_minimum_added_fire_damage" => "Adds # to # Fire Damage to Attacks".to_string(),
-        "attack_minimum_added_lightning_damage" => {
-            "Adds # to # Lightning Damage to Attacks".to_string()
+        "elemental_damage_with_attack_skills_+%" => {
+            Some("#% increased Elemental Damage with Attacks")
         }
-        "local_attack_speed_+%" => "#% increased Attack Speed (local)".to_string(),
-        "attack_speed_+%" => "#% increased Attack Speed".to_string(),
-        "local_critical_strike_chance_+%" => "#% increased Critical Hit Chance (local)".to_string(),
-        "critical_strike_chance_+%" => "#% increased Critical Hit Chance".to_string(),
-        "base_critical_strike_multiplier_+" => "#% increased Critical Damage Bonus".to_string(),
-        "projectile_skill_gem_level_+" => "+# to Level of all Projectile Skills".to_string(),
-        "melee_skill_gem_level_+" => "+# to Level of all Melee Skills".to_string(),
-        "minion_skill_gem_level_+" => "+# to Level of all Minion Skills".to_string(),
-        "local_evasion_rating_+%" => "#% increased Evasion Rating (local)".to_string(),
-        "base_evasion_rating" | "local_base_evasion_rating" => "+# to Evasion Rating".to_string(),
-        "local_energy_shield_+%" => "#% increased Energy Shield (local)".to_string(),
-        "maximum_energy_shield_+%" => "#% increased maximum Energy Shield".to_string(),
-        "base_maximum_energy_shield" => "+# to maximum Energy Shield".to_string(),
-        "base_physical_damage_reduction_rating" => "+# to Armour".to_string(),
-        "minion_damage_+%" => "Minions deal #% increased Damage".to_string(),
-        "minion_maximum_life_+%" => "Minions have #% increased maximum Life".to_string(),
-        "item_found_rarity_+%" => "#% increased Rarity of Items found".to_string(),
-        _ => {
-            // Fallback: humanize snake_case stat IDs cleanly.
-            let stripped = trimmed
-                .strip_prefix("pseudo.")
-                .or_else(|| trimmed.strip_prefix("explicit."))
-                .unwrap_or(trimmed);
-            stripped
-                .split('_')
-                .filter(|p| !p.is_empty() && *p != "+" && *p != "+%" && *p != "%")
-                .map(|w| {
-                    let mut chars = w.chars();
-                    match chars.next() {
-                        Some(first) => {
-                            let mut s = first.to_uppercase().to_string();
-                            s.push_str(chars.as_str());
-                            s
-                        }
-                        None => String::new(),
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
+        "bow_damage_+%" => Some("#% increased Damage with Bow Skills"),
+        "local_accuracy_rating" => Some("+# to Accuracy Rating (local)"),
+        "accuracy_rating" => Some("+# to Accuracy Rating"),
+        "number_of_additional_arrows" => Some("Bow Attacks fire # additional Arrows"),
+        "critical_strikes_have_culling_strike" => Some("Critical Strikes have Culling Strike"),
+        "mana_gained_on_kill" | "base_mana_gained_on_kill" => Some("Gain # Mana per Enemy Killed"),
+        "spell_damage_+%" => Some("#% increased Spell Damage"),
+        "base_cast_speed_+%" | "cast_speed_+%" => Some("#% increased Cast Speed"),
+        "mana_regeneration_rate_+%" => Some("#% increased Mana Regeneration Rate"),
+        // Defences
+        "local_evasion_rating_+%" => Some("#% increased Evasion Rating (local)"),
+        "evasion_rating_+%" => Some("#% increased Evasion Rating"),
+        "local_base_evasion_rating" => Some("+# to Evasion Rating (local)"),
+        "base_evasion_rating" => Some("+# to Evasion Rating"),
+        "local_energy_shield" => Some("+# to maximum Energy Shield (local)"),
+        "local_energy_shield_+%" => Some("#% increased Energy Shield (local)"),
+        "maximum_energy_shield_+%" => Some("#% increased maximum Energy Shield"),
+        "base_maximum_energy_shield" => Some("+# to maximum Energy Shield"),
+        "local_evasion_and_energy_shield_+%" => {
+            Some("#% increased Evasion and Energy Shield (local)")
         }
+        "local_armour_and_energy_shield_+%" => {
+            Some("#% increased Armour and Energy Shield (local)")
+        }
+        "base_physical_damage_reduction_rating" => Some("+# to Armour"),
+        "local_physical_damage_reduction_rating_+%" => Some("#% increased Armour (local)"),
+        "global_armour_evasion_energy_shield_+%" => {
+            Some("#% increased Global Armour, Evasion and Energy Shield")
+        }
+        "local_armour_and_evasion_and_energy_shield_+%" => {
+            Some("#% increased Armour, Evasion and Energy Shield (local)")
+        }
+        "local_block_chance_+%" => Some("#% increased Block Chance (local)"),
+        "base_deflection_rating_%_of_evasion_rating" => {
+            Some("Gain Deflection Rating equal to #% of Evasion Rating")
+        }
+        // Allies in Presence & Minions
+        "allies_in_presence_damage_+%" => Some("Allies in your Presence deal #% increased Damage"),
+        "allies_in_presence_attack_minimum_added_physical_damage" => {
+            Some("Allies in your Presence deal # to # added Attack Physical Damage")
+        }
+        "allies_in_presence_attack_minimum_added_lightning_damage" => {
+            Some("Allies in your Presence deal # to # added Attack Lightning Damage")
+        }
+        "allies_in_presence_attack_minimum_added_cold_damage" => {
+            Some("Allies in your Presence deal # to # added Attack Cold Damage")
+        }
+        "allies_in_presence_attack_minimum_added_fire_damage" => {
+            Some("Allies in your Presence deal # to # added Attack Fire Damage")
+        }
+        "allies_in_presence_attack_speed_+%" => {
+            Some("Allies in your Presence have #% increased Attack Speed")
+        }
+        "allies_in_presence_critical_strike_multiplier_+" => {
+            Some("Allies in your Presence have #% increased Critical Damage Bonus")
+        }
+        "allies_in_presence_damage_%_to_gain_as_chaos" => {
+            Some("Allies in your Presence gain #% of Damage as Extra Chaos Damage")
+        }
+        "allies_in_presence_damage_%_to_gain_as_fire" => {
+            Some("Allies in your Presence gain #% of Damage as Extra Fire Damage")
+        }
+        "presence_area_of_effect_+%" => Some("#% increased Presence Area of Effect"),
+        "minion_damage_+%" => Some("Minions deal #% increased Damage"),
+        "minion_attack_and_cast_speed_+%" => {
+            Some("Minions have #% increased Attack and Cast Speed")
+        }
+        "minion_critical_strike_multiplier_+" => {
+            Some("Minions have #% increased Critical Damage Bonus")
+        }
+        "minion_critical_strike_chance_+%" => Some("Minions have #% increased Critical Hit Chance"),
+        "minion_maximum_life_+%" => Some("Minions have #% increased maximum Life"),
+        "minion_elemental_resistance_%" => Some("Minions have +#% to all Elemental Resistances"),
+        // Utility & common PoE 2 build/item stats
+        "item_found_rarity_+%" | "base_item_found_rarity_+%" => {
+            Some("#% increased Rarity of Items found")
+        }
+        "flask_life_recovery_rate_+%" => Some("#% increased Flask Life Recovery rate"),
+        "flask_mana_recovery_rate_+%" => Some("#% increased Flask Mana Recovery rate"),
+        "base_mana_leech_from_physical_attack_damage_permyriad" => {
+            Some("Leech #% of Physical Attack Damage as Mana")
+        }
+        "base_life_leech_from_physical_attack_damage_permyriad" => {
+            Some("Leech #% of Physical Attack Damage as Life")
+        }
+        "projectile_damage_+%" => Some("#% increased Projectile Damage"),
+        "spear_damage_+%" => Some("#% increased Spear Damage"),
+        "spear_critical_strike_multiplier_+" => {
+            Some("#% increased Critical Damage Bonus with Spears")
+        }
+        "lightning_damage_+%" => Some("#% increased Lightning Damage"),
+        "shock_chance_+%" => Some("#% increased chance to Shock"),
+        "shock_effect_+%" => Some("#% increased Magnitude of Shock you inflict"),
+        "lightning_skill_additional_chains" => Some("Lightning Skills Chain +# additional times"),
+        "non_skill_base_all_damage_%_to_gain_as_fire" => {
+            Some("Gain #% of Damage as Extra Fire Damage")
+        }
+        "non_skill_base_all_damage_%_to_gain_as_lightning" => {
+            Some("Gain #% of Damage as Extra Lightning Damage")
+        }
+        "total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence"
+        | "allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%" => {
+            Some("Allies in your Presence Regenerate #% of their Maximum Life per second")
+        }
+        "accuracy_rating_is_doubled" => Some("Accuracy Rating is Doubled"),
+        "critical_strikes_ignore_elemental_resistances" => {
+            Some("Critical Hits ignore Enemy Monster Elemental Resistances")
+        }
+        "enemies_in_presence_elemental_damage_resisted_by_lowest_elemental_resistance" => Some(
+            "Enemies in your Presence have Elemental Damage resisted by their lowest Resistance",
+        ),
+        "has_unique_lightning_shrine_effect" => Some("Triggers Lightning Shrine while Equipped"),
+        "local_weapon_no_physical_damage" => Some("Deals no Physical Damage"),
+        "local_charm_slots" => Some("+# Charm Slots"),
+        "local_life_gain_per_target" => Some("Gain # Life per Enemy Hit with Attacks"),
+        "light_radius_+%" => Some("#% increased Light Radius"),
+        "local_item_can_be_instilled" => Some("Can be Instilled"),
+        "slows_have_no_potency_on_you_while_sprinting" => {
+            Some("Slows have no potency on you while Sprinting")
+        }
+        "mod_granted_passive_hash" => Some("Allocates Passive Skill"),
+        "poison_as_though_dealing_x_damage_on_block" => Some("Poisons Enemies on Block"),
+        _ => None,
+    };
+
+    if let Some(phrase) = mapped {
+        return (phrase.to_string(), true);
     }
+
+    // Fallback: humanize snake_case stat IDs cleanly (flagged as unmapped for F16 warning telemetry).
+    let stripped = trimmed
+        .strip_prefix("pseudo.")
+        .or_else(|| trimmed.strip_prefix("explicit."))
+        .unwrap_or(trimmed);
+    let humanized = stripped
+        .split('_')
+        .filter(|p| !p.is_empty() && *p != "+" && *p != "+%" && *p != "%")
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut s = first.to_uppercase().to_string();
+                    s.push_str(chars.as_str());
+                    s
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (humanized, false)
 }
 
 /// Maps Maxroll Act 3–4 integer `questMods` flags (`0`/`1`/`2` zero-based indices into

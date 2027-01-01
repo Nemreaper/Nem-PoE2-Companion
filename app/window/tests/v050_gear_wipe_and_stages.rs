@@ -480,6 +480,7 @@ fn clear_gear_requires_explicit_confirmation_and_supports_undo_clear() {
         defenses: Default::default(),
         implicit_mods: vec![],
         mods: vec!["+2 to Level of all Projectile Skills".into()],
+        socketed_items: vec![],
         is_unidentified: false,
         pasted_at_ms: 1,
     };
@@ -496,6 +497,7 @@ fn clear_gear_requires_explicit_confirmation_and_supports_undo_clear() {
         defenses: Default::default(),
         implicit_mods: vec![],
         mods: vec!["+70 to maximum Life".into()],
+        socketed_items: vec![],
         is_unidentified: false,
         pasted_at_ms: 2,
     };
@@ -1090,6 +1092,7 @@ fn f10_cyclic_4_step_pob2_reload_undo_preserves_pasted_amulet_and_never_skips_in
         defenses: Default::default(),
         implicit_mods: vec![],
         mods: vec!["+60 to maximum Life".into()],
+        socketed_items: vec![],
         is_unidentified: false,
         pasted_at_ms: 1,
     };

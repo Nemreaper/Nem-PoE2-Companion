@@ -248,9 +248,14 @@ pub fn load_session_for_startup(
     let migrated_v030 = session.migrate_v030_legacy_build_ids();
     let migrated_v024_bonuses = session.migrate_legacy_bonus_claims();
     session.refresh_bundled_presets();
+    let sanitized_cross_char = session.sanitize_cross_character_state();
     let sanitized_prompt = session.sanitize_active_zone_prompt();
     let needs_persist = preservation_error.is_none()
-        && (recovered_from_backup || migrated_v030 || migrated_v024_bonuses || sanitized_prompt);
+        && (recovered_from_backup
+            || migrated_v030
+            || migrated_v024_bonuses
+            || sanitized_cross_char
+            || sanitized_prompt);
 
     Ok(Some(SessionLoadReport {
         session,

@@ -413,10 +413,22 @@ fn real_poe2_1_0_string_id_allocate_unallocate_and_manual_toggle_update_live_pas
         build_id: "ice_shot_deadeye".to_string(),
     });
 
-    // F1: Before any local LevelUp establishes a matching local build, passive lines are dropped.
-    let pre_level_ev = parse_client_log_line(alloc_lines[0]).unwrap();
-    assert!(session.apply(SessionEvent::Log(pre_level_ev)).is_empty());
+    // O1: Incompatible ascendancy passive is rejected cleanly even before any LevelUp.
+    let wrong_asc_ev = parse_client_log_line(
+        "2026/12/25 21:00:00 100000 1a2b3c4d [INFO Client 9001] Successfully allocated passive skill id: AscendancyShadow1Notable5, name: Prospero's Blade",
+    )
+    .unwrap();
+    assert!(session.apply(SessionEvent::Log(wrong_asc_ev)).is_empty());
     assert!(session.live_allocated_passives.is_empty());
+
+    // O1: Active build tracks compatible passives immediately without waiting for LevelUp,
+    // and repeating an already-held passive is an idempotent no-op.
+    let pre_level_ev = parse_client_log_line(alloc_lines[0]).unwrap();
+    assert_eq!(
+        session.apply(SessionEvent::Log(pre_level_ev.clone())),
+        vec![SessionEffect::PersistSnapshot]
+    );
+    assert!(session.apply(SessionEvent::Log(pre_level_ev)).is_empty());
 
     // Local Ranger/Deadeye LevelUp establishes last_local_log_build_id = ice_shot_deadeye.
     session.apply(SessionEvent::Log(LogEvent::LevelUp {
@@ -425,7 +437,7 @@ fn real_poe2_1_0_string_id_allocate_unallocate_and_manual_toggle_update_live_pas
         level: 10,
     }));
 
-    for line in alloc_lines {
+    for line in &alloc_lines[1..] {
         let ev = parse_client_log_line(line).unwrap();
         let fx = session.apply(SessionEvent::Log(ev));
         assert!(fx.contains(&SessionEffect::PersistSnapshot));
@@ -707,6 +719,7 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
                 support_gems: vec![],
                 note: None,
                 change_tag: None,
+                weapon_set: None,
             }],
             spirit_gems: vec![],
             passive_priority: vec![PassiveMilestone {
@@ -723,6 +736,7 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
             spirit_gem_entries: vec![],
             passive_node_ids: vec![],
             pob2_reference_gear: Default::default(),
+            stage_sections: Default::default(),
         }],
         raw_ggg_doc: None,
         source_url: None,
@@ -733,6 +747,8 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
         recommended_quest_choices: Default::default(),
         recommended_attribute_hints: Default::default(),
         default_active_stage_idx: None,
+        guide_notes: Default::default(),
+        loot_filter_links: vec![],
     };
     session.apply(SessionEvent::RegisterBuildPack {
         pack: renamed,
@@ -1178,25 +1194,31 @@ fn f3_and_f4_upgrade_maps_custom_edits_by_level_overlap_and_milestones_by_passiv
 }
 
 #[test]
-fn f1_multi_character_seed_routes_passives_strictly_to_matching_solo_build_and_ignores_unmatched() {
+fn f1_multi_character_seed_routes_passives_strictly_to_active_build_and_rejects_wrong_ascendancy() {
     let graph = load_embedded_tree().expect("load embedded tree");
     let id_p15 = graph.node_by_string_id("projectiles15").unwrap().skill_id;
     let id_p22 = graph.node_by_string_id("projectiles22").unwrap().skill_id;
     let id_a35 = graph.node_by_string_id("attack35").unwrap().skill_id;
+    let id_deadeye_asc = graph
+        .node_by_string_id("AscendancyRanger1Notable3")
+        .unwrap()
+        .skill_id;
+    let id_titan_asc = graph
+        .node_by_string_id("AscendancyWarrior1Notable2")
+        .unwrap()
+        .skill_id;
 
-    // Interleaved Client.txt:
-    // 1. Pre-level-up passive (must be dropped — no build matched yet)
-    // 2. Unmatched class (Warrior) level-up -> ignored
-    // 3. Ranger level-up -> projectiles15 routes ONLY to ice_shot_deadeye
-    // 4. Unmatched class (Titan) level-up -> projectiles22 STILL routes to ice_shot_deadeye
-    // 5. Shadow level-up -> attack35 routes ONLY to eclipse_blade_assassin
+    // O1: Interleaved Client.txt with multiple characters and ascendancy nodes.
+    // Passive events target ONLY `active_build_id` (`eclipse_blade_assassin`),
+    // never mutating background siblings (`ice_shot_deadeye`, `minion_army_spirit_walker`),
+    // and rejecting incompatible ascendancy nodes (Deadeye, Titan).
     let log_excerpt = "\
 2026/12/25 20:00:00 1000 1a2b [INFO Client 1] Successfully allocated passive skill id: attack35, name: Attack Damage
 2026/12/25 20:00:01 1001 1a2b [INFO Client 1] : UnmatchedWar (Warrior) is now level 5
-2026/12/25 20:00:02 1002 1a2b [INFO Client 1] Successfully allocated passive skill id: projectiles22, name: Projectile Damage
+2026/12/25 20:00:02 1002 1a2b [INFO Client 1] Successfully allocated passive skill id: AscendancyWarrior1Notable2, name: Ancestral Empowerment
 2026/12/25 20:00:03 1003 1a2b [INFO Client 1] : NemArrow (Ranger) is now level 6
 2026/12/25 20:00:04 1004 1a2b [INFO Client 1] Successfully allocated passive skill id: projectiles15, name: Projectile Damage
-2026/12/25 20:00:05 1005 1a2b [INFO Client 1] : UnmatchedWar (Titan) is now level 6
+2026/12/25 20:00:05 1005 1a2b [INFO Client 1] Successfully allocated passive skill id: AscendancyRanger1Notable3, name: Gathering Winds
 2026/12/25 20:00:06 1006 1a2b [INFO Client 1] Successfully allocated passive skill id: projectiles22, name: Projectile Damage
 2026/12/25 20:00:07 1007 1a2b [INFO Client 1] : NemBlade (Shadow) is now level 4
 2026/12/25 20:00:08 1008 1a2b [INFO Client 1] Successfully allocated passive skill id: attack35, name: Attack Damage
@@ -1211,26 +1233,28 @@ fn f1_multi_character_seed_routes_passives_strictly_to_matching_solo_build_and_i
     assert_eq!(session.active_build_id, "eclipse_blade_assassin");
     session.apply(SessionEvent::SeedLogEvents(events));
 
-    // Ranger passives landed ONLY on ice_shot_deadeye.
-    let deadeye_live = session
-        .live_allocated_passives
-        .get("ice_shot_deadeye")
-        .expect("ice_shot_deadeye should receive Ranger passives");
-    assert_eq!(deadeye_live, &BTreeSet::from([id_p15, id_p22]));
-
-    // Shadow passive landed ONLY on eclipse_blade_assassin (zero Ranger cross-contamination).
+    // Compatible main-tree passives landed strictly on active_build_id (`eclipse_blade_assassin`),
+    // while Deadeye and Titan ascendancy nodes were rejected.
     let assassin_live = session
         .live_allocated_passives
         .get("eclipse_blade_assassin")
-        .expect("eclipse_blade_assassin should receive Shadow passives");
-    assert_eq!(assassin_live, &BTreeSet::from([id_a35]));
+        .expect("active build should receive compatible passives");
+    assert_eq!(assassin_live, &BTreeSet::from([id_a35, id_p15, id_p22]));
+    assert!(!assassin_live.contains(&id_deadeye_asc));
+    assert!(!assassin_live.contains(&id_titan_asc));
 
-    // Unrelated Spirit Walker pack received ZERO passives.
+    // Non-active sibling builds received ZERO passives.
+    assert!(
+        !session
+            .live_allocated_passives
+            .contains_key("ice_shot_deadeye"),
+        "O1: non-active sibling ice_shot_deadeye must not receive passives"
+    );
     assert!(
         !session
             .live_allocated_passives
             .contains_key("minion_army_spirit_walker"),
-        "unmatched build must not receive passives"
+        "O1: non-active sibling minion_army_spirit_walker must not receive passives"
     );
 }
 
@@ -1252,8 +1276,11 @@ fn f1_untick_then_restart_preserves_manual_untick_via_persisted_log_watermark() 
 ";
     fs::write(&log_path, initial_log).unwrap();
 
-    // First launch: seed from start of Client.txt, record watermark, persist state.json.
+    // First launch: select ice_shot_deadeye, seed from start of Client.txt, record watermark, persist state.json.
     let mut session = CompanionSession::new();
+    session.apply(SessionEvent::SelectBuild {
+        build_id: "ice_shot_deadeye".to_string(),
+    });
     let saved_wm = session.watermark_offset_for(&log_path);
     assert_eq!(saved_wm, None);
     let (seed_events, end_offset) = LogTailer::seed_from_watermark(&log_path, saved_wm).unwrap();

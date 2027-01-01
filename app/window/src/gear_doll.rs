@@ -882,8 +882,13 @@ fn render_designer_doll_slot(
 ) {
     let hover_detail = if let Some(item) = equipped {
         let eval_note = eval.map(|e| format!(" · {}", e.reason)).unwrap_or_default();
+        let sockets_note = if item.socketed_items.is_empty() {
+            String::new()
+        } else {
+            format!("\nSocketed: {}", item.socketed_items.join(", "))
+        };
         format!(
-            "{} — {} ({}){eval_note}\nClick to inspect · Ctrl+V to replace",
+            "{} — {} ({}){eval_note}{sockets_note}\nClick to inspect · Ctrl+V to replace",
             slot.display_name(),
             item.item_name,
             item.base_type
@@ -2441,6 +2446,20 @@ fn render_equipped_item_card(
                 .show(ui, |ui| {
                     ui.set_width((cw - 24.0).max(120.0));
                     ui.spacing_mut().item_spacing.y = 2.0;
+
+                    if !item.socketed_items.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "SOCKETED: {}",
+                                    item.socketed_items.join(" · ")
+                                ))
+                                .font(semi(12.0))
+                                .color(BRONZE),
+                            )
+                            .wrap(),
+                        );
+                    }
 
                     if item.implicit_mods.is_empty() && item.mods.is_empty() {
                         ui.label(

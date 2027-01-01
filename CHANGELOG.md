@@ -2,6 +2,14 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.5] - 2027-01-01
+
+### Character-Switch Profile Isolation & Maxroll Importer Parity (`F1`–`F16`)
+- **Per-Character & Build Profile State Isolation:** Fixed cross-character state bleed when switching builds or characters so each profile isolates its own saved Act, Act resistance penalties, Act bonuses and quest choices, passive tree allocations/overrides, equipped gear and attribute tallies, and live `Client.txt` character binding instead of inheriting stale Act 3 progress or extra passives. Live `Client.txt` passive allocations and refunds route strictly to the active build with ascendancy-compatibility and ownership guards, never mutating sibling builds or zone/Act routing.
+- **Maxroll Skill, Guide Prose & Stage Parity (`F1`–`F4`):** Fixed spirit gem classification (`Projected Mirage`, `Eternal Rage`), added `weaponSet` badges on skill links, imported full Maxroll guide prose and stage notes (`globalNotes`, `widgetNotes`, `skillRotations`, `gemOrder`, `faqs`, `lootfilterLinks`), and aligned Eclipse Blade parity fields (`passive_priority`, `weapon_bases`, `gear_stats`, `vendor_regex`).
+- **Maxroll Passive Tree Slicing, Connectivity & Jewels (`F5`–`F9`):** Aligned ascendancy slicing to Acts while preserving terminal Campaign passive caps, repaired post-respec click-order connectivity, restricted attribute hints to allocated nodes only, and parsed socketed passive tree jewels (`passives.variants[].jewels`) with Tab 2 hover tooltips.
+- **Maxroll Gear, Static Data, Sockets, Trade2 & Import Warnings (`F10`–`F16`):** Resolved human item and unique names from Maxroll static data (`Mageblood`, `Lycosidae`, `Beacon of Azis`), fixed `Weapon2`/`Ring2`/`Offhand2` slot collisions and equipped unique slot emission, fixed Ring/Flask `item_class` classification, parsed and displayed socketed Runes, Soul Cores, and Talismans on Tab 3, expanded Trade2 stat mapping with clean min/max damage range formatting (zero `#` placeholders), and surfaced `MaxrollImportReceipt` warnings in the UI toast, modal, and banner.
+
 ## [0.5.4] - 2027-01-01
 
 ### P5 Keystone Constellation App Icon Bundle

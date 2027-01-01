@@ -28,9 +28,10 @@ pub use bonuses::{
     ActSource, BONUS_CATALOG, BonusCatalogRow, BonusRewardSummary, CAMPAIGN_QUEST_CHOICES,
     CampaignQuestChoiceDef, CampaignQuestOptionDef, QuestStatDelta, ResistancePenaltyStage,
     bonus_by_id, bonus_for_friendly_zone_name, bonus_for_verified_zone_id, catalog_totals,
-    claimed_totals_for_ids, infer_act_from_bracket, infer_live_act, infer_live_act_from_zone_id,
-    is_campaign_zone_id, is_non_campaign_scene_name, parse_act_from_hint, quest_choice_by_id,
-    quest_choice_option, quest_choices_totals, resolve_display_act,
+    claimed_totals_for_ids, infer_act_from_bracket, infer_live_act,
+    infer_live_act_from_friendly_zone, infer_live_act_from_zone_id, is_campaign_zone_id,
+    is_hideout_scene_name, is_hideout_zone_id, is_non_campaign_scene_name, parse_act_from_hint,
+    quest_choice_by_id, quest_choice_option, quest_choices_totals, resolve_display_act,
 };
 pub use bundled_packs::{
     STARTER_BUILD_IDS, bundled_build_pack_by_id, bundled_build_packs, canonicalize_legacy_build_id,
@@ -66,23 +67,26 @@ pub use importers::{
 pub use log_parser::{LogEvent, is_ignored_scene_name, parse_client_log_line};
 pub use log_tailer::{DEFAULT_TAIL_POLL_INTERVAL, LogTailer, MAX_SEED_TAIL_BYTES, TailerEvent};
 pub use maxroll::{
-    MAXROLL_CACHE_DIRNAME, MAXROLL_MAX_PROFILE_BYTES, MAXROLL_MAX_STATIC_DATA_BYTES,
-    MAXROLL_PROFILE_TTL_SECS, MAXROLL_USER_AGENT, MaxrollError, MaxrollHttpResponse,
-    MaxrollImportReceipt, MaxrollStaticDataReceipt, MaxrollTransport, MaxrollUrlKind,
-    UreqMaxrollTransport, build_maxroll_http_agent, extract_lexical_plain_text,
+    MAXROLL_CACHE_DIRNAME, MAXROLL_DEFAULT_STATIC_DATA_HASH, MAXROLL_DEFAULT_UNIQUES_PROFILE_ID,
+    MAXROLL_MAX_PROFILE_BYTES, MAXROLL_MAX_STATIC_DATA_BYTES, MAXROLL_PROFILE_TTL_SECS,
+    MAXROLL_USER_AGENT, MaxrollError, MaxrollHttpResponse, MaxrollImportReceipt,
+    MaxrollParsedBuild, MaxrollStaticCatalog, MaxrollStaticDataReceipt, MaxrollTransport,
+    MaxrollUrlKind, UreqMaxrollTransport, build_maxroll_http_agent, extract_lexical_plain_text,
     extract_maxroll_guide_remix_profile, extract_maxroll_quest_mods, import_maxroll_url,
-    import_maxroll_url_with, load_or_fetch_maxroll_static_data_with, map_maxroll_class,
-    map_maxroll_stat_id, parse_cache_control_ttl_secs, parse_maxroll_guide_html,
-    parse_maxroll_planner_json, parse_maxroll_planner_value, parse_maxroll_poe2_url,
+    import_maxroll_url_with, load_or_fetch_maxroll_static_data_with,
+    load_or_fetch_maxroll_uniques_with, map_maxroll_class, map_maxroll_stat_id,
+    parse_cache_control_ttl_secs, parse_maxroll_guide_html, parse_maxroll_guide_html_with_warnings,
+    parse_maxroll_planner_json, parse_maxroll_planner_json_with_warnings,
+    parse_maxroll_planner_value, parse_maxroll_planner_value_with_warnings, parse_maxroll_poe2_url,
     validate_maxroll_fetch_url,
 };
 pub use model::{
     AttributeChoice, BUILD_LOADOUT_FORMAT, BUILD_LOADOUT_SCHEMA_VERSION, BuildLoadoutEnvelope,
     BuildLoadoutJsonError, BuildPack, BuildSource, FilterReloadStatus, GearSlot, GearSlotPriority,
-    LevelBracket, MAX_BUILD_LOADOUT_JSON_BYTES, PRIMARY_SKILL_UTILITY_EXCLUSIONS, PassiveMilestone,
-    PassiveTreeStep, PlayerStatus, SkillLink, SpiritGemEntry, export_build_loadout_json,
-    is_excluded_primary_utility_skill, parse_build_loadout_json, primary_skill_of_links,
-    primary_skill_of_stage,
+    LevelBracket, MAX_BUILD_LOADOUT_JSON_BYTES, PRIMARY_SKILL_UTILITY_EXCLUSIONS, PassiveJewel,
+    PassiveMilestone, PassiveTreeStep, PlayerStatus, SkillLink, SpiritGemEntry,
+    export_build_loadout_json, is_excluded_primary_utility_skill, parse_build_loadout_json,
+    primary_skill_of_links, primary_skill_of_stage,
 };
 pub use neversink::{
     DeployedFilterInfo, FILTERBLADE_POE2_URL, HttpGetOutcome, NEVERSINK_CACHE_DIRNAME,

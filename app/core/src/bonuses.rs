@@ -429,6 +429,38 @@ pub fn is_campaign_zone_id(zone_id: &str) -> bool {
     infer_live_act_from_zone_id(zone_id).is_some()
 }
 
+/// Returns `true` when `zone_id` is a PoE 2 Hideout instance (`Hideout*`).
+/// In PoE 2 `1.0`, hideouts always report `area_level = 65` regardless of the
+/// visiting character's level, so hideout `area_level` must never trigger
+/// Mapping resistance penalties or cross-character level proximity routing.
+pub fn is_hideout_zone_id(zone_id: &str) -> bool {
+    zone_id.trim().to_ascii_lowercase().starts_with("hideout")
+}
+
+/// Returns `true` when a `[SCENE]` friendly zone name is a Hideout.
+pub fn is_hideout_scene_name(zone_name: &str) -> bool {
+    zone_name.trim().to_ascii_lowercase().contains("hideout")
+}
+
+/// Infers the campaign Act (`1..=6`) strictly from a `[SCENE]` friendly zone name
+/// (known campaign towns or catalog bonus zones).
+pub fn infer_live_act_from_friendly_zone(friendly_zone: &str) -> Option<u8> {
+    let trimmed = friendly_zone.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(row) = bonus_for_friendly_zone_name(trimmed) {
+        return Some(row.act);
+    }
+    if let Some(&(_, act)) = CAMPAIGN_TOWN_ACT_TABLE
+        .iter()
+        .find(|&&(town, _)| town.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(act);
+    }
+    None
+}
+
 /// Returns `true` when a `[SCENE]` friendly zone name unambiguously indicates
 /// a non-campaign zone (hideout, endgame refuge, atlas/map, or trial) (`F3`).
 pub fn is_non_campaign_scene_name(zone_name: &str) -> bool {
@@ -462,18 +494,7 @@ pub fn infer_live_act(status: &PlayerStatus) -> Option<u8> {
     }
 
     if let Some(friendly) = status.friendly_zone.as_deref() {
-        let trimmed = friendly.trim();
-        if !trimmed.is_empty() {
-            if let Some(row) = bonus_for_friendly_zone_name(trimmed) {
-                return Some(row.act);
-            }
-            if let Some(&(_, act)) = CAMPAIGN_TOWN_ACT_TABLE
-                .iter()
-                .find(|&&(town, _)| town.eq_ignore_ascii_case(trimmed))
-            {
-                return Some(act);
-            }
-        }
+        return infer_live_act_from_friendly_zone(friendly);
     }
 
     None

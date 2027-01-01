@@ -282,6 +282,8 @@ fn import_ggg_build_json(raw: &str) -> Result<BuildPack, ImportError> {
         recommended_quest_choices: BTreeMap::new(),
         recommended_attribute_hints,
         default_active_stage_idx: None,
+        guide_notes: BTreeMap::new(),
+        loot_filter_links: Vec::new(),
     })
 }
 
@@ -433,6 +435,7 @@ fn interval_overlaps(item_interval: Option<(u8, u8)>, bracket: (u8, u8)) -> bool
 const POE2_1_0_PERSISTENT_SPIRIT_IDS: &[&str] = &[
     "SkillGemAscendancyMirageDeadeye",
     "SkillGemConvalescence",
+    "SkillGemEternalRage",
     "SkillGemGhostDance",
     "SkillGemGrimBargain",
     "SkillGemHeraldOfIce",
@@ -468,69 +471,74 @@ pub(crate) fn is_known_spirit_gem(gem_name: &str, raw_id: Option<&str>) -> bool 
         }
     }
     let normalized = gem_name.trim().to_ascii_lowercase();
-    matches!(
-        normalized.as_str(),
-        "herald of ice"
-            | "herald of ash"
-            | "herald of thunder"
-            | "herald of plague"
-            | "ghost dance"
-            | "wind dancer"
-            | "grim feast"
-            | "grim bargain"
-            | "jagged edge"
-            | "mana remnants"
-            | "projected mirage"
-            | "mirage archer"
-            | "mirage deadeye"
-            | "ravenous swarm"
-            | "war banner"
-            | "wolf pack"
-            | "tame beast (companion)"
-            | "tame beast"
-            | "summon beast"
-            | "companion"
-            | "combat frenzy"
-            | "charge infusion"
-            | "blasphemy"
-            | "raging spirits"
-            | "skeletal warriors"
-            | "skeletal warrior"
-            | "skeletal warrior weapon skill"
-            | "skeletal arsonists"
-            | "skeletal arsonist"
-            | "skeletal cleric"
-            | "skeletal clerics"
-            | "skeletal sniper"
-            | "skeletal snipers"
-            | "skeletal frost mage"
-            | "skeletal storm mage"
-            | "skeletal brute"
-            | "skeletal reaver"
-            | "cast on freeze"
-            | "cast on shock"
-            | "cast on ignite"
-            | "cast on critical"
-            | "cast on minion death"
-            | "archmage"
-            | "blink"
-            | "withering presence"
-            | "lingering illusion"
-            | "time of need"
-            | "scavenged plating"
-            | "overwhelming presence"
-            | "arctic armour"
-            | "alchemist's boon"
-            | "alchemists boon"
-            | "berserk"
-            | "magma barrier"
-            | "attritional aura"
-            | "elemental conflux"
-            | "trinity"
-            | "convalescence"
-            | "barkskin"
-            | "wild protector"
-    )
+    normalized.starts_with("herald of ")
+        || normalized.starts_with("cast on ")
+        || normalized.starts_with("cast when ")
+        || normalized.starts_with("skeletal ")
+        || matches!(
+            normalized.as_str(),
+            "herald of ice"
+                | "herald of ash"
+                | "herald of thunder"
+                | "herald of plague"
+                | "eternal rage"
+                | "ghost dance"
+                | "wind dancer"
+                | "grim feast"
+                | "grim bargain"
+                | "jagged edge"
+                | "mana remnants"
+                | "projected mirage"
+                | "mirage archer"
+                | "mirage deadeye"
+                | "ravenous swarm"
+                | "war banner"
+                | "wolf pack"
+                | "tame beast (companion)"
+                | "tame beast"
+                | "summon beast"
+                | "companion"
+                | "combat frenzy"
+                | "charge infusion"
+                | "blasphemy"
+                | "raging spirits"
+                | "skeletal warriors"
+                | "skeletal warrior"
+                | "skeletal warrior weapon skill"
+                | "skeletal arsonists"
+                | "skeletal arsonist"
+                | "skeletal cleric"
+                | "skeletal clerics"
+                | "skeletal sniper"
+                | "skeletal snipers"
+                | "skeletal frost mage"
+                | "skeletal storm mage"
+                | "skeletal brute"
+                | "skeletal reaver"
+                | "cast on freeze"
+                | "cast on shock"
+                | "cast on ignite"
+                | "cast on critical"
+                | "cast on minion death"
+                | "archmage"
+                | "blink"
+                | "withering presence"
+                | "lingering illusion"
+                | "time of need"
+                | "scavenged plating"
+                | "overwhelming presence"
+                | "arctic armour"
+                | "alchemist's boon"
+                | "alchemists boon"
+                | "berserk"
+                | "magma barrier"
+                | "attritional aura"
+                | "elemental conflux"
+                | "trinity"
+                | "convalescence"
+                | "barkskin"
+                | "wild protector"
+        )
 }
 
 fn map_slot_to_gear_slot(raw: &str) -> Option<GearSlot> {
@@ -1545,6 +1553,7 @@ fn build_ggg_brackets_and_steps(
                     support_gems,
                     note: s.note.clone(),
                     change_tag: None,
+                    weapon_set: None,
                 });
             }
         }
@@ -1766,6 +1775,7 @@ fn build_ggg_brackets_and_steps(
             max_level: Some(max_level),
             nodes: resolved_snapshot_nodes.clone(),
             weapon_set_nodes,
+            socketed_jewels: BTreeMap::new(),
             note: None,
         });
 
@@ -1785,6 +1795,7 @@ fn build_ggg_brackets_and_steps(
             spirit_gem_entries,
             passive_node_ids: resolved_snapshot_nodes,
             pob2_reference_gear: BTreeMap::new(),
+            stage_sections: BTreeMap::new(),
         });
     }
 
@@ -2804,23 +2815,25 @@ pub fn derive_pob2_item_class(slot_name: &str, base_type: Option<&str>) -> Strin
         "gloves" => return "Gloves".to_string(),
         "boots" => return "Boots".to_string(),
         "amulet" => return "Amulets".to_string(),
-        "ring 1" | "ring1" | "ring 2" | "ring2" => return "Rings".to_string(),
+        "ring 1" | "ring1" | "ring 2" | "ring2" | "left ring" | "right ring" | "ring" => {
+            return "Rings".to_string();
+        }
         "belt" => return "Belts".to_string(),
-        "flask 1" | "flask1" => {
+        "flask 1" | "flask1" | "life flask" => {
             return if base_low.contains("mana") {
                 "Mana Flasks".to_string()
             } else {
                 "Life Flasks".to_string()
             };
         }
-        "flask 2" | "flask2" => {
+        "flask 2" | "flask2" | "mana flask" => {
             return if base_low.contains("life") {
                 "Life Flasks".to_string()
             } else {
                 "Mana Flasks".to_string()
             };
         }
-        "charm 1" | "charm1" | "charm 2" | "charm2" | "charm 3" | "charm3" => {
+        "charm 1" | "charm1" | "charm 2" | "charm2" | "charm 3" | "charm3" | "charm" => {
             return "Charms".to_string();
         }
         _ => {}
@@ -2913,7 +2926,37 @@ pub fn derive_pob2_item_class(slot_name: &str, base_type: Option<&str>) -> Strin
         return "One Hand Maces".to_string();
     }
 
-    if slot_low.contains("weapon 2") || slot_low.contains("weapon2") {
+    // Accessories / flasks / charms fallback by whole-word base name (after weapons so e.g.
+    // "Dualstring Bow" never matches "ring").
+    if base_low.contains("life flask") {
+        return "Life Flasks".to_string();
+    }
+    if base_low.contains("mana flask") {
+        return "Mana Flasks".to_string();
+    }
+    let has_word = |needle: &str| {
+        base_low
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|w| w == needle)
+    };
+    if has_word("charm") || has_word("charms") {
+        return "Charms".to_string();
+    }
+    if has_word("ring") || has_word("rings") {
+        return "Rings".to_string();
+    }
+    if has_word("amulet") || has_word("amulets") {
+        return "Amulets".to_string();
+    }
+    if has_word("belt") || has_word("belts") || has_word("sash") {
+        return "Belts".to_string();
+    }
+
+    if slot_low.contains("weapon 2")
+        || slot_low.contains("weapon2")
+        || slot_low.contains("off hand")
+        || slot_low.contains("offhand")
+    {
         "Shields".to_string()
     } else {
         "One Hand Maces".to_string()
@@ -2972,6 +3015,7 @@ fn extract_pob2_gear_for_slots(
                     defenses: item.defenses.clone(),
                     implicit_mods: item.implicit_mods.clone(),
                     mods: item.mods.clone(),
+                    socketed_items: Vec::new(),
                     is_unidentified: false,
                     pasted_at_ms: 0,
                 },
@@ -3406,6 +3450,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                                     support_gems: supports.to_vec(),
                                     note,
                                     change_tag: set_title,
+                                    weapon_set: None,
                                 };
                                 if let Some(idx) = current_skill_set_idx
                                     && let Some(ss) = skill_sets.get_mut(idx)
@@ -3758,6 +3803,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                 max_level: Some(seed.max_level),
                 nodes: stage_nodes.clone(),
                 weapon_set_nodes: BTreeMap::new(),
+                socketed_jewels: BTreeMap::new(),
                 note: seed.is_active.then(|| "Active SkillSet".to_string()),
             });
 
@@ -3777,6 +3823,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                 spirit_gem_entries: Vec::new(),
                 passive_node_ids: stage_nodes,
                 pob2_reference_gear: extracted_gear.reference_gear,
+                stage_sections: BTreeMap::new(),
             });
         }
 
@@ -3797,6 +3844,8 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             recommended_quest_choices: BTreeMap::new(),
             recommended_attribute_hints: BTreeMap::new(),
             default_active_stage_idx: Some(default_active_stage_idx),
+            guide_notes: BTreeMap::new(),
+            loot_filter_links: Vec::new(),
         });
     }
 
@@ -3820,6 +3869,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             max_level: None,
             nodes: spec.nodes.clone(),
             weapon_set_nodes: BTreeMap::new(),
+            socketed_jewels: BTreeMap::new(),
             note: (idx == active_spec_idx && parsed_specs.len() > 1)
                 .then(|| "Active Spec".to_string()),
         })
@@ -3885,6 +3935,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             spirit_gem_entries: Vec::new(),
             passive_node_ids: active_nodes,
             pob2_reference_gear: extracted_gear.reference_gear,
+            stage_sections: BTreeMap::new(),
         };
         (vec![bracket], tree_steps)
     };
@@ -3906,6 +3957,8 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
         recommended_quest_choices: BTreeMap::new(),
         recommended_attribute_hints: BTreeMap::new(),
         default_active_stage_idx: None,
+        guide_notes: BTreeMap::new(),
+        loot_filter_links: Vec::new(),
     })
 }
 
@@ -4016,6 +4069,7 @@ fn slice_single_tree_pob2_brackets(
             spirit_gem_entries: Vec::new(),
             passive_node_ids: slice_nodes.clone(),
             pob2_reference_gear: reference_gear.clone(),
+            stage_sections: BTreeMap::new(),
         });
 
         tree_steps.push(PassiveTreeStep {
@@ -4025,6 +4079,7 @@ fn slice_single_tree_pob2_brackets(
             max_level: Some(effective_max),
             nodes: slice_nodes,
             weapon_set_nodes: BTreeMap::new(),
+            socketed_jewels: BTreeMap::new(),
             note: None,
         });
     }

@@ -83,6 +83,7 @@ fn trade2_auto_flex_targets_lowest_uncapped_resist_promotes_chaos_and_caps_at_5_
         pob2_reference_gear: BTreeMap::new(),
         vendor_regex: String::new(),
         notes: String::new(),
+        stage_sections: BTreeMap::new(),
     };
     let status = PlayerStatus {
         level: 28,
@@ -253,6 +254,7 @@ Implicits: 0
         total_dps: None,
         implicit_mods: vec![],
         mods: vec!["+55 to maximum Life".to_string()],
+        socketed_items: vec![],
         defenses: Default::default(),
         is_unidentified: false,
         pasted_at_ms: 1_000,

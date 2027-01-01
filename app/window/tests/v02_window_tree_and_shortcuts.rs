@@ -487,6 +487,7 @@ fn f1_unread_channel_event_does_not_advance_persisted_watermark_until_poll_all_c
     };
 
     let mut app1 = spawn_app(data_dir.clone());
+    app1.select_build_and_sync("ice_shot_deadeye".to_string());
     assert_eq!(
         app1.session.watermark_offset_for(&log_path),
         Some(initial_len)

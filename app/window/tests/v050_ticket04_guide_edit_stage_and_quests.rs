@@ -134,6 +134,7 @@ fn tab1_renders_slim_floor_slot_filter_1_to_6_ladders_unknown_gem_badges_and_zer
         support_gems: vec!["Imaginary Support Gem".to_string()],
         note: None,
         change_tag: None,
+        weapon_set: None,
     });
     app.dispatch_session_event(SessionEvent::UpdateStage {
         build_id: "ice_shot_deadeye".to_string(),

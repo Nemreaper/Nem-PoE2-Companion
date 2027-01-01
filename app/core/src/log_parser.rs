@@ -50,6 +50,10 @@ pub enum LogEvent {
         succeeded: bool,
         is_online: bool,
     },
+    /// PoE 2 connected back to a login gateway (`*.login.pathofexile2.com`),
+    /// indicating the player logged out to Character Select or started a fresh
+    /// login session (character-switch boundary).
+    LoginScreenConnected,
 }
 
 /// Anchored PoE 2 `Client.txt` prefix (`D3`):
@@ -66,6 +70,7 @@ struct ParserRegexes {
     player_slain: Regex,
     peer_joined_area: Regex,
     filter_reloaded: Regex,
+    login_connected: Regex,
     act_placeholder: Regex,
 }
 
@@ -106,6 +111,10 @@ fn regexes() -> &'static ParserRegexes {
             r#"{LOG_PREFIX}\[Item Filter\] Finished reloading (?P<online>online )?filter (?P<name>.+?)\. Result: (?P<ok>true|false)\.\s*$"#
         ))
         .expect("filter_reloaded regex"),
+        login_connected: Regex::new(&format!(
+            r#"{LOG_PREFIX}Connected to [^\s]+\.login\.pathofexile2\.com in \d+ms\.?\s*$"#
+        ))
+        .expect("login_connected regex"),
         act_placeholder: Regex::new(r"(?i)^Act\s+\d+$").expect("act_placeholder regex"),
     })
 }
@@ -204,6 +213,10 @@ pub fn parse_client_log_line(line: &str) -> Option<LogEvent> {
             succeeded: &caps["ok"] == "true",
             is_online: caps.name("online").is_some(),
         });
+    }
+
+    if rx.login_connected.is_match(line) {
+        return Some(LogEvent::LoginScreenConnected);
     }
 
     None

@@ -221,6 +221,7 @@ Used when you start Bleeding (implicit)\n\
         spirit_gem_entries: Vec::new(),
         passive_node_ids: Vec::new(),
         pob2_reference_gear: BTreeMap::new(),
+        stage_sections: BTreeMap::new(),
     };
     let mut status = PlayerStatus::new();
     status.level = 24;
@@ -268,6 +269,7 @@ fn build_loadout_json_envelope_enforces_schema_2mib_cap_plan_only_and_no_duplica
             defenses: ItemDefenseStats::default(),
             implicit_mods: vec!["Bow Attacks fire an additional Arrow".to_string()],
             mods: vec!["+12 to Dexterity".to_string()],
+            socketed_items: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 0,
         },
@@ -382,12 +384,14 @@ fn gem_attribute_floor_golden_vectors_support_5x_max_active_and_unknown_flagging
                 ],
                 note: None,
                 change_tag: None,
+                weapon_set: None,
             },
             SkillLink {
                 primary_gem: "Totally Unknown Custom Skill".to_string(),
                 support_gems: vec!["Mystery Homebrew Support".to_string()],
                 note: None,
                 change_tag: None,
+                weapon_set: None,
             },
         ],
         spirit_gems: vec!["Herald of Ice".to_string()],
@@ -400,6 +404,7 @@ fn gem_attribute_floor_golden_vectors_support_5x_max_active_and_unknown_flagging
         spirit_gem_entries: Vec::new(),
         passive_node_ids: Vec::new(),
         pob2_reference_gear: BTreeMap::new(),
+        stage_sections: BTreeMap::new(),
     };
 
     let floor_l12 = evaluate_bracket_gem_floor(&bracket, 12);

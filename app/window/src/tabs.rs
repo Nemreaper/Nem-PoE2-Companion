@@ -18,8 +18,8 @@ pub use nem_poe2_core::infer_act_from_bracket;
 use nem_poe2_core::{
     BONUS_CATALOG, GearSlot, GemAttribute, RegexMatchMode, ResistanceKind, SessionEvent,
     base_hint_to_tokens, bonus_by_id, evaluate_single_gem_floor, evaluate_stage_gem_lookahead,
-    gem_attribute, load_embedded_tree, resolve_display_act, stat_phrase_to_token,
-    unique_callout_to_token, validate_poe2_regex,
+    gem_attribute, load_embedded_tree, stat_phrase_to_token, unique_callout_to_token,
+    validate_poe2_regex,
 };
 
 use crate::app::{AppTab, CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
@@ -977,7 +977,7 @@ fn render_tab1_skills_panel(
     let act_tag = compact_act_label(&bracket.act_hint, false);
     let now = &lookahead.now;
     let eval_lv = now.evaluated_level;
-    let (display_act, _) = resolve_display_act(&app.session.local_status, bracket);
+    let display_act = app.session.active_display_act(Some(bracket));
 
     let has_deficit = tally.is_some_and(|t| {
         t.strength < now.str_req as i32
@@ -1189,11 +1189,11 @@ fn render_tab1_skills_panel(
                                 );
                             }
                             for (idx, link) in bracket.skill_links.iter().enumerate() {
-                                let role_text = link
+                                let base_role = link
                                     .change_tag
                                     .as_deref()
                                     .or(link.note.as_deref())
-                                    .map(|s| truncate_label(s, 18).to_uppercase())
+                                    .map(|s| truncate_label(s, 14).to_uppercase())
                                     .unwrap_or_else(|| {
                                         match idx {
                                             0 => "PRIMARY",
@@ -1203,6 +1203,11 @@ fn render_tab1_skills_panel(
                                         }
                                         .to_string()
                                     });
+                                let role_text = match link.weapon_set {
+                                    Some(1) => format!("{base_role} · WS I"),
+                                    Some(2) => format!("{base_role} · WS II"),
+                                    _ => base_role,
+                                };
                                 let (primary_floor_tag, primary_unknown) =
                                     format_single_gem_floor_tag(&link.primary_gem, eval_lv, false);
                                 let unknown_supports: Vec<&str> = link
@@ -2409,6 +2414,14 @@ pub fn render_compact_minibar(app: &mut CompanionApp, ui: &mut Ui) {
                         ui.label(RichText::new("NEM POE2").font(display(14.0)).color(BRAND));
                         theme::tag_badge(ui, "ON TOP", GREEN_TXT, GREEN_SOFT, GREEN);
 
+                        let selected_bracket = app
+                            .session
+                            .active_build()
+                            .and_then(|b| b.brackets.get(app.selected_bracket_idx));
+                        let effective_lv = app
+                            .session
+                            .active_effective_level_and_stage(selected_bracket)
+                            .level;
                         let zone = app
                             .session
                             .local_status
@@ -2417,12 +2430,9 @@ pub fn render_compact_minibar(app: &mut CompanionApp, ui: &mut Ui) {
                             .or(app.session.local_status.zone_id.as_deref())
                             .unwrap_or("Unknown");
                         ui.label(
-                            RichText::new(format!(
-                                "{zone} · Lv {}",
-                                app.session.local_status.level
-                            ))
-                            .font(mono(12.0))
-                            .color(INK),
+                            RichText::new(format!("{zone} · Lv {effective_lv}"))
+                                .font(mono(12.0))
+                                .color(INK),
                         );
 
                         if let Some(bracket) = app.session.active_bracket().cloned() {

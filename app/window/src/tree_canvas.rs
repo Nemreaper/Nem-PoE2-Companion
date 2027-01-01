@@ -718,6 +718,12 @@ pub fn render_passive_tree_tab(app: &mut CompanionApp, ui: &mut Ui) {
             );
 
             if let Some(idx) = hovered_node_idx {
+                let empty_jewels = BTreeMap::new();
+                let step_jewels = active_build
+                    .tree_steps
+                    .get(app.selected_tree_step_idx)
+                    .map(|s| &s.socketed_jewels)
+                    .unwrap_or(&empty_jewels);
                 render_node_hover_tooltip(
                     ui,
                     graph,
@@ -725,6 +731,7 @@ pub fn render_passive_tree_tab(app: &mut CompanionApp, ui: &mut Ui) {
                     idx,
                     &attr_picks,
                     &active_build.recommended_attribute_hints,
+                    step_jewels,
                 );
             }
 
@@ -1922,6 +1929,7 @@ fn render_node_hover_tooltip(
     node_idx: usize,
     attr_picks: &BTreeMap<u32, AttributeChoice>,
     attr_hints: &BTreeMap<u32, AttributeChoice>,
+    socketed_jewels: &BTreeMap<u32, nem_poe2_core::PassiveJewel>,
 ) {
     let node = &graph.nodes[node_idx];
     let (eff_name, eff_stats) =
@@ -2026,6 +2034,36 @@ fn render_node_hover_tooltip(
                     ))
                     .font(body(12.0))
                     .color(INK_MUTED),
+                );
+            }
+        }
+
+        if let Some(jewel) = socketed_jewels.get(&node.skill_id) {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!("SOCKETED JEWEL · {}", jewel.name))
+                    .font(semi(12.5))
+                    .color(GOLD_TXT),
+            );
+            if !jewel.base_type.is_empty() && !jewel.base_type.eq_ignore_ascii_case(&jewel.name) {
+                ui.label(
+                    RichText::new(&jewel.base_type)
+                        .font(body(12.0))
+                        .color(INK_MUTED),
+                );
+            }
+            for imp in &jewel.implicit_mods {
+                ui.label(
+                    RichText::new(format!("◆ {imp}"))
+                        .font(body(12.0))
+                        .color(GOLD),
+                );
+            }
+            for m in &jewel.mods {
+                ui.label(
+                    RichText::new(format!("· {m}"))
+                        .font(body(12.0))
+                        .color(INK_BODY),
                 );
             }
         }

@@ -222,6 +222,7 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
             spirit_gem_entries: Vec::new(),
             passive_node_ids: Vec::new(),
             pob2_reference_gear: BTreeMap::new(),
+            stage_sections: BTreeMap::new(),
         }],
         raw_ggg_doc: None,
         source_url: None,
@@ -234,6 +235,7 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
                 max_level: Some(10),
                 nodes: step0_nodes,
                 weapon_set_nodes: BTreeMap::new(),
+                socketed_jewels: BTreeMap::new(),
                 note: None,
             },
             PassiveTreeStep {
@@ -243,6 +245,7 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
                 max_level: Some(20),
                 nodes: step1_nodes,
                 weapon_set_nodes: ws_map,
+                socketed_jewels: BTreeMap::new(),
                 note: None,
             },
         ],
@@ -251,6 +254,8 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
         recommended_quest_choices: BTreeMap::new(),
         recommended_attribute_hints: BTreeMap::new(),
         default_active_stage_idx: None,
+        guide_notes: BTreeMap::new(),
+        loot_filter_links: Vec::new(),
     };
 
     let mut live = BTreeSet::new();

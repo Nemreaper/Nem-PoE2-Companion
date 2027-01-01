@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::bonuses::{
     BonusRewardSummary, ResistancePenaltyStage, bonus_by_id, bonus_for_friendly_zone_name,
     bonus_for_verified_zone_id, claimed_totals_for_ids, infer_act_from_bracket, infer_live_act,
-    is_non_campaign_scene_name, quest_choice_by_id, quest_choice_option,
+    infer_live_act_from_friendly_zone, infer_live_act_from_zone_id, is_campaign_zone_id,
+    is_hideout_zone_id, is_non_campaign_scene_name, quest_choice_by_id, quest_choice_option,
 };
 use crate::bundled_packs::{
     STARTER_BUILD_IDS, bundled_build_packs, canonicalize_legacy_build_id,
@@ -387,8 +388,9 @@ pub struct CompanionSession {
     /// `live_allocated_passives` (`v0.2.5 F1`, `STATE_SCHEMA_VERSION = 1` compatible).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub manual_passive_overrides: BTreeMap<String, ManualPassiveOverrides>,
-    /// Local build ID of the most recent local `LevelUp` observed in `Client.txt`,
-    /// used to route subsequent passive allocate/unallocate lines (`F1`).
+    /// Local build ID of the most recent local `LevelUp` or confirmed zone
+    /// observed in `Client.txt`, used to route subsequent zone log lines while
+    /// preserving per-build isolation (`F1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_local_log_build_id: Option<String>,
     /// Persisted `Client.txt` read watermark so already-processed passive lines
@@ -463,6 +465,11 @@ pub struct CompanionSession {
     /// live `LevelUp` arrives for a different local character (`v0.3.3 F3`).
     #[serde(skip)]
     zone_follows_active_build: bool,
+    /// Transient flag set when PoE 2 emits `LoginScreenConnected` (returned to character
+    /// select), allowing the next campaign `AreaGenerated` to identify which character
+    /// logged in without overwriting a different character's saved zone.
+    #[serde(skip)]
+    awaiting_character_after_login: bool,
     /// Transient set of build IDs that received a live (non-seed) `SessionEvent::Log`
     /// during this runtime session (`v0.5.0` 4-tier Level/Act precedence).
     #[serde(skip)]
@@ -516,6 +523,7 @@ impl CompanionSession {
             manual_stage_overrides: BTreeSet::new(),
             quest_choices_by_build: BTreeMap::new(),
             zone_follows_active_build: false,
+            awaiting_character_after_login: false,
             live_log_observed_builds: BTreeSet::new(),
         }
     }
@@ -858,6 +866,106 @@ impl CompanionSession {
         }
     }
 
+    /// Startup self-healing sanitization for cross-character state leakage:
+    /// - Clears dangling `last_local_log_build_id` pointing to deleted builds.
+    /// - Restores authoritative bound `BuildPack::character_name` over any
+    ///   contradicting `build_progress[id].character_name`.
+    /// - Clears stale mismatched `zone_id`/`area_level` when `zone_id` and
+    ///   `friendly_zone` disagree on campaign Act (e.g. stale Act 3 `G3_1` paired
+    ///   with Act 1 `Clearfell Encampment`).
+    /// - Clears physically impossible high-Act leaked zones (e.g. Lv 13 character
+    ///   holding Act 3 `area_level 33` from a higher-level sibling character).
+    /// - Re-synchronizes `local_status` with `active_build` and its `build_progress`.
+    ///
+    /// Returns `true` if any persisted state field was repaired.
+    pub fn sanitize_cross_character_state(&mut self) -> bool {
+        let mut changed = false;
+
+        if let Some(last_id) = self.last_local_log_build_id.as_deref()
+            && !self.builds.iter().any(|b| b.id == last_id)
+        {
+            self.last_local_log_build_id = None;
+            changed = true;
+        }
+
+        let bound_chars: HashMap<String, Option<String>> = self
+            .builds
+            .iter()
+            .map(|b| (b.id.clone(), b.character_name.clone()))
+            .collect();
+
+        for (bid, prog) in &mut self.build_progress {
+            if let Some(Some(bound)) = bound_chars.get(bid)
+                && prog
+                    .character_name
+                    .as_deref()
+                    .is_some_and(|saved| !saved.eq_ignore_ascii_case(bound))
+            {
+                prog.character_name = Some(bound.clone());
+                changed = true;
+            }
+
+            let zone_act = prog
+                .zone_id
+                .as_deref()
+                .and_then(infer_live_act_from_zone_id);
+            let friendly_act = prog
+                .friendly_zone
+                .as_deref()
+                .and_then(infer_live_act_from_friendly_zone);
+
+            if let (Some(za), Some(fa)) = (zone_act, friendly_act)
+                && za != fa
+            {
+                prog.zone_id = None;
+                prog.area_level = None;
+                prog.last_campaign_act = Some(fa);
+                changed = true;
+            } else if prog.level > 1 {
+                let expected_act = expected_campaign_act_for_level(prog.level);
+                let impossible_zone_leak = zone_act.is_some_and(|za| {
+                    prog.area_level
+                        .is_some_and(|al| al >= prog.level.saturating_add(15))
+                        && za > expected_act.saturating_add(1)
+                });
+                if impossible_zone_leak {
+                    prog.zone_id = None;
+                    prog.area_level = None;
+                    prog.friendly_zone = None;
+                    if prog.last_campaign_act == zone_act {
+                        prog.last_campaign_act = None;
+                    }
+                    changed = true;
+                } else if prog.zone_id.is_none()
+                    && prog.friendly_zone.is_none()
+                    && prog
+                        .last_campaign_act
+                        .is_some_and(|a| a > expected_act.saturating_add(1))
+                {
+                    prog.last_campaign_act = None;
+                    changed = true;
+                }
+            }
+        }
+
+        if let Some((act_id, act_name, act_char)) = self
+            .active_build()
+            .map(|b| (b.id.clone(), b.name.clone(), b.character_name.clone()))
+        {
+            let before = self.local_status.clone();
+            let saved_filter = self.local_status.filter_last_reloaded.clone();
+            let saved_updated_at = self.local_status.updated_at_ms;
+            self.restore_build_progress_into_local_status(&act_id, &act_name, act_char.as_deref());
+            self.local_status.filter_last_reloaded = saved_filter;
+            self.local_status.updated_at_ms = saved_updated_at;
+            if self.local_status != before {
+                changed = true;
+            }
+        }
+
+        changed
+    }
+
     /// Returns the persisted byte offset watermark for `log_path`, if it matches.
     pub fn watermark_offset_for(&self, log_path: &std::path::Path) -> Option<u64> {
         self.client_log_watermark
@@ -1180,12 +1288,20 @@ impl CompanionSession {
     }
 
     fn seed_build_progress_from_status(&mut self, target_build_id: &str) {
-        if target_build_id.is_empty() || !self.builds.iter().any(|b| b.id == target_build_id) {
+        if target_build_id.is_empty() {
             return;
         }
+        let Some(bound_char) = self
+            .builds
+            .iter()
+            .find(|b| b.id == target_build_id)
+            .map(|b| b.character_name.clone())
+        else {
+            return;
+        };
         let bid = target_build_id.to_string();
         let entry = self.build_progress.entry(bid.clone()).or_default();
-        entry.character_name = self.local_status.character_name.clone();
+        entry.character_name = bound_char.or_else(|| self.local_status.character_name.clone());
         entry.class_name = self.local_status.class_name.clone();
         entry.level = self.local_status.level.max(1);
         entry.zone_id = self.local_status.zone_id.clone();
@@ -1210,9 +1326,8 @@ impl CompanionSession {
         pack_char: Option<&str>,
     ) {
         if let Some(prog) = self.build_progress.get(pack_id).cloned() {
-            self.local_status.character_name = prog
-                .character_name
-                .or_else(|| pack_char.map(str::to_string));
+            self.local_status.character_name =
+                pack_char.map(str::to_string).or(prog.character_name);
             self.local_status.class_name = prog.class_name;
             self.local_status.level = prog.level.max(1);
             self.local_status.zone_id = prog.zone_id;
@@ -1458,6 +1573,29 @@ impl CompanionSession {
         self.effective_level_and_stage(&self.active_build_id, selected_bracket)
     }
 
+    /// Resolves the per-build campaign display Act (`1..=6`) honoring the exact
+    /// 4-tier precedence (`Live > OfflineManual > Seeded > StageFallback`) so the
+    /// Left Rail Act dropdown, Net Resists, Campaign Bonuses drawer, and Tab 1 Act
+    /// tip always agree for `build_id`.
+    pub fn display_act_for_build(
+        &self,
+        build_id: &str,
+        selected_bracket: Option<&LevelBracket>,
+    ) -> u8 {
+        match self
+            .effective_level_and_stage(build_id, selected_bracket)
+            .stage
+        {
+            ResistancePenaltyStage::Act(act) => act.clamp(1, 6),
+            ResistancePenaltyStage::Mapping => 6,
+        }
+    }
+
+    /// Resolves the active build's campaign display Act (`1..=6`).
+    pub fn active_display_act(&self, selected_bracket: Option<&LevelBracket>) -> u8 {
+        self.display_act_for_build(&self.active_build_id, selected_bracket)
+    }
+
     /// Computes the deterministic 6-source [`CharacterStatTally`] for `build_id`.
     pub fn character_stat_tally(
         &self,
@@ -1663,6 +1801,8 @@ impl CompanionSession {
             recommended_quest_choices: BTreeMap::new(),
             recommended_attribute_hints: BTreeMap::new(),
             default_active_stage_idx: Some(0),
+            guide_notes: BTreeMap::new(),
+            loot_filter_links: Vec::new(),
         };
         disambiguate_imported_pack_id(&self.builds, &mut pack);
         let id = pack.id.clone();
@@ -1703,6 +1843,7 @@ impl CompanionSession {
                 gear_stats: Vec::new(),
                 notes: String::new(),
                 pob2_reference_gear: BTreeMap::new(),
+                stage_sections: BTreeMap::new(),
             });
         }
         rebuild_tree_steps_for_build(&mut pack);
@@ -2015,9 +2156,18 @@ impl CompanionSession {
                 count,
             } => {
                 let k = count.min(ordered_step_ids.len());
+                let step_set: BTreeSet<u32> = ordered_step_ids.iter().copied().collect();
                 let mut changed = false;
                 for (idx, &skill_id) in ordered_step_ids.iter().enumerate() {
                     changed |= self.set_manual_passive_taken(&build_id, skill_id, idx < k);
+                }
+                let extras: Vec<u32> = self
+                    .effective_allocated_passives(&build_id)
+                    .into_iter()
+                    .filter(|sid| !step_set.contains(sid))
+                    .collect();
+                for extra_id in extras {
+                    changed |= self.set_manual_passive_taken(&build_id, extra_id, false);
                 }
                 if changed {
                     vec![SessionEffect::PersistSnapshot]
@@ -2547,6 +2697,7 @@ impl CompanionSession {
             );
             self.active_zone_prompt = None;
             self.zone_follows_active_build = true;
+            self.awaiting_character_after_login = false;
         } else {
             self.local_status.build_id = Some(pack_id);
             self.local_status.build_name = Some(pack_name);
@@ -2554,6 +2705,7 @@ impl CompanionSession {
                 self.local_status.character_name = Some(char_name);
             }
             self.zone_follows_active_build = true;
+            self.awaiting_character_after_login = false;
         }
 
         vec![SessionEffect::PersistSnapshot]
@@ -2922,26 +3074,204 @@ impl CompanionSession {
         vec![SessionEffect::PersistSnapshot]
     }
 
-    fn log_zone_target_build_id(&mut self, incoming_area_level: Option<u8>) -> Option<String> {
+    fn build_level_for_routing(&self, build_id: &str) -> u8 {
+        let prog_lvl = self
+            .build_progress
+            .get(build_id)
+            .map(|p| p.level)
+            .unwrap_or(1);
+        if build_id == self.active_build_id {
+            prog_lvl.max(self.local_status.level)
+        } else {
+            prog_lvl
+        }
+    }
+
+    fn is_build_character_confirmed(&self, build_id: &str) -> bool {
+        if self
+            .builds
+            .iter()
+            .find(|b| b.id == build_id)
+            .is_some_and(|b| b.character_name.is_some())
+        {
+            return true;
+        }
+        if self
+            .build_progress
+            .get(build_id)
+            .is_some_and(|p| p.character_name.is_some() || p.level > 1)
+        {
+            return true;
+        }
+        build_id == self.active_build_id
+            && (self.local_status.character_name.is_some() || self.local_status.level > 1)
+    }
+
+    fn is_build_locally_established(&self, build_id: &str) -> bool {
+        if self.is_build_character_confirmed(build_id) {
+            return true;
+        }
+        self.live_allocated_passives
+            .get(build_id)
+            .is_some_and(|s| !s.is_empty())
+    }
+
+    fn build_effectively_holds_passive(&self, build_id: &str, skill_id: u32) -> bool {
+        if let Some(manual) = self.manual_passive_overrides.get(build_id) {
+            if manual.added.contains(&skill_id) {
+                return true;
+            }
+            if manual.removed.contains(&skill_id) {
+                return false;
+            }
+        }
+        self.live_allocated_passives
+            .get(build_id)
+            .is_some_and(|s| s.contains(&skill_id))
+    }
+
+    fn log_zone_target(
+        &mut self,
+        incoming_area_level: Option<u8>,
+        incoming_zone_id: Option<&str>,
+    ) -> LogZoneTarget {
         let has_active = !self.active_build_id.is_empty() && self.active_build().is_some();
+        let is_campaign_area =
+            incoming_area_level.is_some() && incoming_zone_id.is_some_and(is_campaign_zone_id);
+        let is_non_hideout_leveled_area = incoming_area_level.is_some()
+            && incoming_zone_id.is_some_and(|z| !is_campaign_zone_id(z) && !is_hideout_zone_id(z));
+
+        // After returning to the PoE 2 login / character-select screen, the first
+        // campaign or uniquely identifiable leveled non-hideout zone identifies
+        // which saved character logged in without overwriting an unrelated
+        // character's saved zone. Hideouts (which always report area_level 65)
+        // and ambiguous multi-character non-campaign zones are deferred until a
+        // character-confirming event (campaign zone or level-up) arrives.
+        if self.awaiting_character_after_login {
+            if let (true, Some(area_lvl)) = (is_campaign_area, incoming_area_level) {
+                self.awaiting_character_after_login = false;
+                if has_active && !self.zone_follows_active_build {
+                    let active_lvl = self.build_level_for_routing(&self.active_build_id);
+                    if active_lvl > 1 {
+                        let active_diff = active_lvl.abs_diff(area_lvl);
+                        let mut best: Option<(String, u8, bool)> = None;
+                        for b in &self.builds {
+                            if b.id == self.active_build_id {
+                                continue;
+                            }
+                            let sibling_lvl = self.build_level_for_routing(&b.id);
+                            if sibling_lvl <= 1 {
+                                continue;
+                            }
+                            let diff = sibling_lvl.abs_diff(area_lvl);
+                            match &mut best {
+                                None => best = Some((b.id.clone(), diff, false)),
+                                Some((best_id, best_diff, tied)) => {
+                                    if diff < *best_diff {
+                                        *best_id = b.id.clone();
+                                        *best_diff = diff;
+                                        *tied = false;
+                                    } else if diff == *best_diff {
+                                        *tied = true;
+                                    }
+                                }
+                            }
+                        }
+                        if let Some((best_id, best_diff, false)) = best
+                            && best_diff < active_diff
+                            && active_diff >= 10
+                        {
+                            self.last_local_log_build_id = Some(best_id.clone());
+                            self.zone_follows_active_build = false;
+                            return LogZoneTarget::Other(best_id);
+                        }
+                    }
+                }
+                if has_active {
+                    self.zone_follows_active_build = true;
+                    if self.is_build_locally_established(&self.active_build_id) {
+                        self.last_local_log_build_id = Some(self.active_build_id.clone());
+                    }
+                    return LogZoneTarget::Active;
+                }
+            }
+
+            if let (true, Some(area_lvl)) = (is_non_hideout_leveled_area, incoming_area_level) {
+                let established: Vec<(String, u8)> = self
+                    .builds
+                    .iter()
+                    .filter(|b| self.is_build_locally_established(&b.id))
+                    .map(|b| (b.id.clone(), self.build_level_for_routing(&b.id)))
+                    .collect();
+
+                if !established.is_empty() {
+                    let plausible: Vec<&String> = established
+                        .iter()
+                        .filter(|(_, lvl)| {
+                            if area_lvl >= 65 {
+                                *lvl >= 60 || lvl.abs_diff(area_lvl) <= 15
+                            } else {
+                                *lvl > 1 && lvl.abs_diff(area_lvl) <= 15
+                            }
+                        })
+                        .map(|(id, _)| id)
+                        .collect();
+
+                    if plausible.len() == 1 {
+                        let only_id = plausible[0].clone();
+                        self.awaiting_character_after_login = false;
+                        self.last_local_log_build_id = Some(only_id.clone());
+                        if only_id == self.active_build_id {
+                            self.zone_follows_active_build = true;
+                            return LogZoneTarget::Active;
+                        }
+                        self.zone_follows_active_build = false;
+                        return LogZoneTarget::Other(only_id);
+                    }
+                }
+                if has_active
+                    && self.builds.len() == 1
+                    && !self.is_build_character_confirmed(&self.active_build_id)
+                {
+                    self.awaiting_character_after_login = false;
+                    self.last_local_log_build_id = Some(self.active_build_id.clone());
+                    self.zone_follows_active_build = true;
+                    return LogZoneTarget::Active;
+                }
+            }
+
+            if let Some(last) = self.last_local_log_build_id.clone()
+                && self.builds.iter().any(|b| b.id == last)
+            {
+                return if last == self.active_build_id {
+                    LogZoneTarget::Active
+                } else {
+                    LogZoneTarget::Other(last)
+                };
+            }
+            return LogZoneTarget::DeferUnconfirmedPostLogin;
+        }
 
         if self.zone_follows_active_build && has_active {
-            if let Some(area_lvl) = incoming_area_level
+            if let (true, Some(area_lvl)) = (is_campaign_area, incoming_area_level)
                 && let Some(last) = self.last_local_log_build_id.clone()
                 && last != self.active_build_id
                 && self.builds.iter().any(|b| b.id == last)
             {
-                let active_lvl = self.local_status.level;
-                let sibling_lvl = self.build_progress.get(&last).map(|p| p.level).unwrap_or(1);
+                let active_lvl = self.build_level_for_routing(&self.active_build_id);
+                let sibling_lvl = self.build_level_for_routing(&last);
                 if active_lvl > 1
                     && sibling_lvl > 1
                     && sibling_lvl.abs_diff(area_lvl) < active_lvl.abs_diff(area_lvl)
                 {
                     self.zone_follows_active_build = false;
-                    return Some(last);
+                    return LogZoneTarget::Other(last);
                 }
+                // Campaign zone matches the explicitly selected active build -> move
+                // log zone routing onto the active build too.
+                self.last_local_log_build_id = Some(self.active_build_id.clone());
             }
-            return Some(self.active_build_id.clone());
+            return LogZoneTarget::Active;
         }
 
         if let Some(last) = self.last_local_log_build_id.clone()
@@ -2949,25 +3279,59 @@ impl CompanionSession {
         {
             if last != self.active_build_id
                 && has_active
-                && let Some(area_lvl) = incoming_area_level
+                && let (true, Some(area_lvl)) = (is_campaign_area, incoming_area_level)
             {
-                let active_lvl = self.local_status.level;
-                let sibling_lvl = self.build_progress.get(&last).map(|p| p.level).unwrap_or(1);
+                let active_lvl = self.build_level_for_routing(&self.active_build_id);
+                let sibling_lvl = self.build_level_for_routing(&last);
                 if active_lvl > 1
                     && sibling_lvl > 1
                     && active_lvl.abs_diff(area_lvl) < sibling_lvl.abs_diff(area_lvl)
                 {
                     self.zone_follows_active_build = true;
-                    return Some(self.active_build_id.clone());
+                    self.last_local_log_build_id = Some(self.active_build_id.clone());
+                    return LogZoneTarget::Active;
                 }
             }
-            return Some(last);
+            return if last == self.active_build_id {
+                LogZoneTarget::Active
+            } else {
+                LogZoneTarget::Other(last)
+            };
         }
 
-        if has_active {
-            return Some(self.active_build_id.clone());
+        LogZoneTarget::Active
+    }
+
+    /// Strictly resolves a `Client.txt` passive allocate/refund event to
+    /// `active_build_id` only (O1 contract):
+    /// - Never routes to any non-active sibling build.
+    /// - Never mutates routing flags, `last_local_log_build_id`, zone, or Act.
+    /// - Rejects allocating any passive belonging to an ascendancy incompatible with the active
+    ///   build; refunds of already-owned nodes are allowed regardless of ascendancy.
+    /// - Enforces effective-ownership idempotency: allocate is a no-op if already
+    ///   effectively held; refund mutates only when effectively held.
+    fn resolve_active_passive_log_target(&self, skill_id: u32, is_refund: bool) -> Option<String> {
+        let active_pack = self.active_build()?;
+        let log_class = self
+            .build_progress
+            .get(&active_pack.id)
+            .and_then(|p| p.class_name.as_deref())
+            .or(self.local_status.class_name.as_deref());
+        if !is_refund
+            && let Ok(graph) = load_embedded_tree()
+            && !is_passive_ascendancy_compatible(graph, active_pack, log_class, skill_id)
+        {
+            return None;
         }
-        None
+        let effectively_holds = self.build_effectively_holds_passive(&active_pack.id, skill_id);
+        if is_refund {
+            if !effectively_holds {
+                return None;
+            }
+        } else if effectively_holds {
+            return None;
+        }
+        Some(active_pack.id.clone())
     }
 
     fn apply_log_event(&mut self, event: LogEvent, silent_seed: bool) -> Vec<SessionEffect> {
@@ -2978,8 +3342,14 @@ impl CompanionSession {
                 zone_id,
                 ..
             } => {
-                let target_bid = self.log_zone_target_build_id(Some(area_level));
-                if let Some(other_id) = target_bid.as_deref()
+                let was_awaiting_login = self.awaiting_character_after_login;
+                let other_id = match self.log_zone_target(Some(area_level), Some(zone_id.as_str()))
+                {
+                    LogZoneTarget::DeferUnconfirmedPostLogin => return effects,
+                    LogZoneTarget::Other(id) => Some(id),
+                    LogZoneTarget::Active => None,
+                };
+                if let Some(other_id) = other_id.as_deref()
                     && other_id != self.active_build_id
                 {
                     let prog = self.build_progress.entry(other_id.to_string()).or_default();
@@ -2987,7 +3357,7 @@ impl CompanionSession {
                     let changed = prog.area_level != Some(area_level) || zone_changed;
                     prog.zone_id = Some(zone_id.clone());
                     prog.area_level = Some(area_level);
-                    if let Some(act) = crate::bonuses::infer_live_act_from_zone_id(&zone_id) {
+                    if let Some(act) = infer_live_act_from_zone_id(&zone_id) {
                         prog.last_campaign_act = Some(act);
                     }
                     if zone_changed {
@@ -2996,6 +3366,30 @@ impl CompanionSession {
                     if !silent_seed {
                         self.offline_overrides.remove(other_id);
                         self.live_log_observed_builds.insert(other_id.to_string());
+                        if was_awaiting_login
+                            && let Some(pack) = self.builds.iter().find(|b| b.id == other_id)
+                            && let Some(prog_ref) = self.build_progress.get(other_id)
+                        {
+                            let char_name = pack
+                                .character_name
+                                .clone()
+                                .or_else(|| prog_ref.character_name.clone());
+                            if let Some(ch) = char_name {
+                                let cls = prog_ref
+                                    .class_name
+                                    .clone()
+                                    .or_else(|| pack.ascendancy.clone())
+                                    .or_else(|| pack.accepted_class_names.first().cloned())
+                                    .unwrap_or_default();
+                                effects.push(SessionEffect::SuggestBuildSwitch {
+                                    suggested_build_id: pack.id.clone(),
+                                    suggested_build_name: pack.name.clone(),
+                                    character_name: ch,
+                                    class_name: cls,
+                                    level: prog_ref.level.max(1),
+                                });
+                            }
+                        }
                         if changed {
                             effects.push(SessionEffect::PersistSnapshot);
                         }
@@ -3013,7 +3407,7 @@ impl CompanionSession {
                     self.local_status.friendly_zone = None;
                 }
                 self.sync_active_build_progress_from_status();
-                if let Some(act) = crate::bonuses::infer_live_act_from_zone_id(&zone_id)
+                if let Some(act) = infer_live_act_from_zone_id(&zone_id)
                     && let Some(prog) = self.build_progress.get_mut(&self.active_build_id)
                 {
                     prog.last_campaign_act = Some(act);
@@ -3035,20 +3429,36 @@ impl CompanionSession {
                 }
             }
             LogEvent::SceneEntered { zone_name } => {
-                let target_bid = self.log_zone_target_build_id(None);
-                if let Some(other_id) = target_bid.as_deref()
+                let other_id = match self.log_zone_target(None, None) {
+                    LogZoneTarget::DeferUnconfirmedPostLogin => return effects,
+                    LogZoneTarget::Other(id) => Some(id),
+                    LogZoneTarget::Active => None,
+                };
+                if let Some(other_id) = other_id.as_deref()
                     && other_id != self.active_build_id
                 {
                     let prog = self.build_progress.entry(other_id.to_string()).or_default();
-                    let changed = prog.friendly_zone.as_deref() != Some(zone_name.as_str());
+                    let mut changed = prog.friendly_zone.as_deref() != Some(zone_name.as_str());
                     prog.friendly_zone = Some(zone_name.clone());
                     if is_non_campaign_scene_name(&zone_name) {
-                        prog.zone_id = None;
-                    } else if let Some(act) = infer_live_act(&PlayerStatus {
-                        friendly_zone: Some(zone_name.clone()),
-                        ..PlayerStatus::new()
-                    }) {
-                        prog.last_campaign_act = Some(act);
+                        if prog.zone_id.take().is_some() {
+                            changed = true;
+                        }
+                    } else if let Some(scene_act) = infer_live_act_from_friendly_zone(&zone_name) {
+                        if prog
+                            .zone_id
+                            .as_deref()
+                            .and_then(infer_live_act_from_zone_id)
+                            .is_some_and(|za| za != scene_act)
+                        {
+                            prog.zone_id = None;
+                            prog.area_level = None;
+                            changed = true;
+                        }
+                        if prog.last_campaign_act != Some(scene_act) {
+                            prog.last_campaign_act = Some(scene_act);
+                            changed = true;
+                        }
                     }
                     if !silent_seed {
                         self.offline_overrides.remove(other_id);
@@ -3060,11 +3470,24 @@ impl CompanionSession {
                     return effects;
                 }
 
-                let changed =
+                let mut changed =
                     self.local_status.friendly_zone.as_deref() != Some(zone_name.as_str());
                 self.local_status.friendly_zone = Some(zone_name.clone());
                 if is_non_campaign_scene_name(&zone_name) {
+                    if self.local_status.zone_id.take().is_some() {
+                        changed = true;
+                    }
+                } else if let Some(scene_act) = infer_live_act_from_friendly_zone(&zone_name)
+                    && self
+                        .local_status
+                        .zone_id
+                        .as_deref()
+                        .and_then(infer_live_act_from_zone_id)
+                        .is_some_and(|za| za != scene_act)
+                {
                     self.local_status.zone_id = None;
+                    self.local_status.area_level = None;
+                    changed = true;
                 }
                 self.sync_active_build_progress_from_status();
                 if let Some(act) = infer_live_act(&self.local_status)
@@ -3102,14 +3525,16 @@ impl CompanionSession {
                 );
             }
             LogEvent::PassiveAllocated { skill_id, name } => {
-                let Some(target_build_id) = self.last_local_log_build_id.clone() else {
-                    return effects;
-                };
                 let resolved_id = load_embedded_tree()
                     .ok()
                     .and_then(|g| g.resolve_node(Some(skill_id), None, Some(&name)))
                     .map(|n| n.skill_id)
                     .unwrap_or(skill_id);
+                let Some(target_build_id) =
+                    self.resolve_active_passive_log_target(resolved_id, false)
+                else {
+                    return effects;
+                };
 
                 let mut changed = self
                     .live_allocated_passives
@@ -3140,35 +3565,36 @@ impl CompanionSession {
                 }
             }
             LogEvent::PassiveAllocatedByStringId { string_id, name } => {
-                let Some(target_build_id) = self.last_local_log_build_id.clone() else {
-                    return effects;
-                };
-                let resolved_id = load_embedded_tree()
+                let Some(skill_id) = load_embedded_tree()
                     .ok()
                     .and_then(|g| g.resolve_node(None, Some(&string_id), Some(&name)))
-                    .map(|n| n.skill_id);
+                    .map(|n| n.skill_id)
+                else {
+                    return effects;
+                };
+                let Some(target_build_id) = self.resolve_active_passive_log_target(skill_id, false)
+                else {
+                    return effects;
+                };
 
-                let mut changed = false;
-                if let Some(skill_id) = resolved_id {
-                    changed |= self
-                        .live_allocated_passives
-                        .entry(target_build_id.clone())
-                        .or_default()
-                        .insert(skill_id);
-                    if let Some(manual) = self.manual_passive_overrides.get_mut(&target_build_id) {
-                        changed |= manual.removed.remove(&skill_id);
-                        changed |= manual.added.remove(&skill_id);
-                    }
-                    self.prune_manual_passive_override_if_empty(&target_build_id);
-                    if let Some(build) = self.builds.iter_mut().find(|b| b.id == target_build_id) {
-                        for bracket in &mut build.brackets {
-                            for milestone in &mut bracket.passive_priority {
-                                let id_match = milestone.passive_ids.contains(&skill_id);
-                                let name_match = milestone.label.eq_ignore_ascii_case(name.trim());
-                                if (id_match || name_match) && !milestone.allocated {
-                                    milestone.allocated = true;
-                                    changed = true;
-                                }
+                let mut changed = self
+                    .live_allocated_passives
+                    .entry(target_build_id.clone())
+                    .or_default()
+                    .insert(skill_id);
+                if let Some(manual) = self.manual_passive_overrides.get_mut(&target_build_id) {
+                    changed |= manual.removed.remove(&skill_id);
+                    changed |= manual.added.remove(&skill_id);
+                }
+                self.prune_manual_passive_override_if_empty(&target_build_id);
+                if let Some(build) = self.builds.iter_mut().find(|b| b.id == target_build_id) {
+                    for bracket in &mut build.brackets {
+                        for milestone in &mut bracket.passive_priority {
+                            let id_match = milestone.passive_ids.contains(&skill_id);
+                            let name_match = milestone.label.eq_ignore_ascii_case(name.trim());
+                            if (id_match || name_match) && !milestone.allocated {
+                                milestone.allocated = true;
+                                changed = true;
                             }
                         }
                     }
@@ -3178,27 +3604,29 @@ impl CompanionSession {
                 }
             }
             LogEvent::PassiveUnallocatedByStringId { string_id, name } => {
-                let Some(target_build_id) = self.last_local_log_build_id.clone() else {
-                    return effects;
-                };
                 let numeric_hint = string_id.parse::<u32>().ok();
-                let resolved_id = load_embedded_tree()
+                let Some(skill_id) = load_embedded_tree()
                     .ok()
                     .and_then(|g| g.resolve_node(numeric_hint, Some(&string_id), Some(&name)))
                     .map(|n| n.skill_id)
-                    .or(numeric_hint);
+                    .or(numeric_hint)
+                else {
+                    return effects;
+                };
+                let Some(target_build_id) = self.resolve_active_passive_log_target(skill_id, true)
+                else {
+                    return effects;
+                };
 
                 let mut changed = false;
-                if let Some(skill_id) = resolved_id {
-                    if let Some(set) = self.live_allocated_passives.get_mut(&target_build_id) {
-                        changed |= set.remove(&skill_id);
-                    }
-                    if let Some(manual) = self.manual_passive_overrides.get_mut(&target_build_id) {
-                        changed |= manual.added.remove(&skill_id);
-                        changed |= manual.removed.remove(&skill_id);
-                    }
-                    self.prune_manual_passive_override_if_empty(&target_build_id);
+                if let Some(set) = self.live_allocated_passives.get_mut(&target_build_id) {
+                    changed |= set.remove(&skill_id);
                 }
+                if let Some(manual) = self.manual_passive_overrides.get_mut(&target_build_id) {
+                    changed |= manual.added.remove(&skill_id);
+                    changed |= manual.removed.remove(&skill_id);
+                }
+                self.prune_manual_passive_override_if_empty(&target_build_id);
                 if changed && !silent_seed {
                     effects.push(SessionEffect::PersistSnapshot);
                 }
@@ -3218,6 +3646,14 @@ impl CompanionSession {
                     is_online,
                 });
                 if !silent_seed {
+                    effects.push(SessionEffect::PersistSnapshot);
+                }
+            }
+            LogEvent::LoginScreenConnected => {
+                let had_last = self.last_local_log_build_id.take().is_some();
+                self.zone_follows_active_build = false;
+                self.awaiting_character_after_login = true;
+                if had_last && !silent_seed {
                     effects.push(SessionEffect::PersistSnapshot);
                 }
             }
@@ -3265,6 +3701,7 @@ impl CompanionSession {
             let active_id = self.builds[active_idx].id.clone();
             self.last_local_log_build_id = Some(active_id.clone());
             self.zone_follows_active_build = true;
+            self.awaiting_character_after_login = false;
             let prev_level = self.local_status.level;
             let prev_bracket =
                 self.builds[active_idx].bracket_index_for_level(self.local_status.level);
@@ -3341,6 +3778,7 @@ impl CompanionSession {
         if let Some((local_build_id, _)) = &progress_owner {
             self.last_local_log_build_id = Some(local_build_id.clone());
             self.zone_follows_active_build = false;
+            self.awaiting_character_after_login = false;
             let prev_lvl = self
                 .build_progress
                 .get(local_build_id)
@@ -3430,6 +3868,74 @@ impl CompanionSession {
             requires_right_click: row.requires_right_click,
         });
     }
+}
+
+enum LogZoneTarget {
+    Active,
+    Other(String),
+    DeferUnconfirmedPostLogin,
+}
+
+fn expected_campaign_act_for_level(level: u8) -> u8 {
+    match ResistancePenaltyStage::from_level(level) {
+        ResistancePenaltyStage::Act(act) => act.clamp(1, 6),
+        ResistancePenaltyStage::Mapping => 6,
+    }
+}
+
+fn is_known_ascendancy_name(graph: &PassiveTreeGraph, name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    graph.ascendancy_start_id(trimmed).is_some()
+        || graph
+            .ascendancy_internal_ids
+            .iter()
+            .any(|entry| entry.ascendancy_name.eq_ignore_ascii_case(trimmed))
+}
+
+fn ascendancy_matches(expected: &str, node_asc: &str) -> bool {
+    node_asc.eq_ignore_ascii_case(expected)
+        || (expected.eq_ignore_ascii_case("Abyssal Lich") && node_asc.eq_ignore_ascii_case("Lich"))
+}
+
+fn is_passive_ascendancy_compatible(
+    graph: &PassiveTreeGraph,
+    pack: &BuildPack,
+    log_class: Option<&str>,
+    skill_id: u32,
+) -> bool {
+    let Some(idx) = graph.index_by_skill_id(skill_id) else {
+        return true;
+    };
+    let Some(node_asc) = graph.nodes[idx].ascendancy.as_deref() else {
+        return true;
+    };
+    if let Some(confirmed_asc) = log_class
+        .map(str::trim)
+        .filter(|s| is_known_ascendancy_name(graph, s))
+    {
+        return ascendancy_matches(confirmed_asc, node_asc);
+    }
+    if let Some(explicit_asc) = pack
+        .ascendancy
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return ascendancy_matches(explicit_asc, node_asc);
+    }
+    if pack.accepted_class_names.is_empty() {
+        return true;
+    }
+    if pack.accepts_class(node_asc) {
+        return true;
+    }
+    graph.ascendancy_internal_ids.iter().any(|entry| {
+        entry.ascendancy_name.eq_ignore_ascii_case(node_asc)
+            && pack.accepts_class(&entry.base_class)
+    })
 }
 
 fn level_range_overlap(a: (u8, u8), b: (u8, u8)) -> u16 {
@@ -3712,10 +4218,11 @@ fn rebuild_tree_steps_for_build(build: &mut BuildPack) {
                 .find(|s| s.id == b.id)
                 .or_else(|| if same_len { prev_steps.get(idx) } else { None });
             let mut weapon_set_nodes = BTreeMap::new();
+            let mut socketed_jewels = BTreeMap::new();
             let mut note = None;
             if let Some(prev_step) = prev {
+                let allowed: BTreeSet<u32> = b.passive_node_ids.iter().copied().collect();
                 if !prev_step.weapon_set_nodes.is_empty() {
-                    let allowed: BTreeSet<u32> = b.passive_node_ids.iter().copied().collect();
                     for (&ws, ids) in &prev_step.weapon_set_nodes {
                         let kept: Vec<u32> = ids
                             .iter()
@@ -3724,6 +4231,13 @@ fn rebuild_tree_steps_for_build(build: &mut BuildPack) {
                             .collect();
                         if !kept.is_empty() {
                             weapon_set_nodes.insert(ws, kept);
+                        }
+                    }
+                }
+                if !prev_step.socketed_jewels.is_empty() {
+                    for (&sid, jewel) in &prev_step.socketed_jewels {
+                        if allowed.contains(&sid) {
+                            socketed_jewels.insert(sid, jewel.clone());
                         }
                     }
                 }
@@ -3736,6 +4250,7 @@ fn rebuild_tree_steps_for_build(build: &mut BuildPack) {
                 max_level: Some(b.max_level),
                 nodes: b.passive_node_ids.clone(),
                 weapon_set_nodes,
+                socketed_jewels,
                 note,
             }
         })

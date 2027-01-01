@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bonuses::{
     ResistancePenaltyStage, claimed_totals_for_ids, infer_live_act, is_campaign_zone_id,
-    is_non_campaign_scene_name, quest_choices_totals,
+    is_hideout_scene_name, is_hideout_zone_id, is_non_campaign_scene_name, quest_choices_totals,
 };
 use crate::gear_paste::{
     EquippedItem, EquippedSlot, WeaponSet, aggregate_equipped_totals_for_weapon_set,
@@ -146,6 +146,20 @@ fn is_status_non_campaign_zone(status: &PlayerStatus) -> bool {
     false
 }
 
+fn is_status_hideout_zone(status: &PlayerStatus) -> bool {
+    if let Some(zid) = status.zone_id.as_deref()
+        && !zid.trim().is_empty()
+    {
+        return is_hideout_zone_id(zid);
+    }
+    if let Some(fz) = status.friendly_zone.as_deref()
+        && !fz.trim().is_empty()
+    {
+        return is_hideout_scene_name(fz);
+    }
+    false
+}
+
 fn resolve_log_resistance_stage(
     status: &PlayerStatus,
     effective_level: u8,
@@ -158,10 +172,13 @@ fn resolve_log_resistance_stage(
     }
 
     // 2. Non-campaign zone (Hideout, Ziggurat Refuge, Atlas/Map, Trial).
-    //    `Mapping (-60%)` activates ONLY when `level >= 65` OR `area_level >= 65`.
-    //    Campaign hideout visits below level 65 stay on the campaign Act penalty (`01-Spec.md` `F6`).
+    //    `Mapping (-60%)` activates when `level >= 65`, OR for non-hideout endgame
+    //    instances with `area_level >= 65`. Campaign hideout visits below level 65
+    //    stay on the campaign Act penalty even though PoE 2 hideouts report
+    //    `area_level = 65` (`01-Spec.md` `F6`).
     if is_status_non_campaign_zone(status) {
-        let area_endgame = status.area_level.is_some_and(|al| al >= 65);
+        let is_hideout = is_status_hideout_zone(status);
+        let area_endgame = !is_hideout && status.area_level.is_some_and(|al| al >= 65);
         if effective_level >= 65 || area_endgame {
             return ResistancePenaltyStage::Mapping;
         }
