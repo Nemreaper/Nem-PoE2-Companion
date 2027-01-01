@@ -2,6 +2,12 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.4] - 2027-01-01
+
+### P5 Keystone Constellation App Icon Bundle
+- **New P5 Keystone Constellation App Icon:** Replaced the desktop application icon bundle (`assets/AppIcon.ico`, `assets/AppIcon.png`, and `assets/icon_64.rgba`) with the approved P5 Keystone Constellation icon across the Windows executable, Inno Setup installer, taskbar/viewport icon, and in-app title bar.
+- **Icon Asset Regression Verification:** Updated the embedded icon asset decode and color-presence regression test (`app/window/tests/v050_round4_obsidian_redesign.rs`) to validate the new palette.
+
 ## [0.5.3] - 2026-12-30
 
 ### Stationary 1-Click In-Place Updater & Automatic Windows Icon-Cache Refresh

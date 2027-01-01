@@ -162,14 +162,20 @@ fn c2_forged_skill_gem_icon_assets_decode_cleanly_and_have_valid_rgba_dimensions
         .expect("embedded C2 AppIcon.png must decode cleanly");
     assert_eq!(img.width, 256);
     assert_eq!(img.height, 256);
-    let opaque_orange_pixels = img
+    let opaque_amethyst_pixels = img
         .rgba
         .chunks_exact(4)
-        .filter(|p| p[3] > 200 && p[0] > 180 && p[0] > p[1] && p[1] > p[2])
+        .filter(|p| {
+            p[3] > 200
+                && p[2] > 180
+                && p[0] > 110
+                && p[2] > p[1].saturating_add(40)
+                && p[0] > p[1].saturating_add(20)
+        })
         .count();
     assert!(
-        opaque_orange_pixels >= 100,
-        "C2 Forged Skill Gem PNG must contain ember-orange core pixels (got {opaque_orange_pixels})"
+        opaque_amethyst_pixels >= 100,
+        "Vaal Amethyst (#A855F7) AppIcon.png must contain amethyst-purple core pixels (got {opaque_amethyst_pixels})"
     );
 
     // 64x64 RGBA master embedded for Windows taskbar / viewport IconData.
