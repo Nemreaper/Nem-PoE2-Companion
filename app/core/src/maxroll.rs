@@ -86,6 +86,14 @@ pub const MAXROLL_USER_AGENT: &str = concat!(
 
 const ALLOWED_MAXROLL_HOSTS: &[&str] =
     &["maxroll.gg", "planners.maxroll.gg", "assets-ng.maxroll.gg"];
+const ALLOWED_LOOT_FILTER_HOSTS: &[&str] = &[
+    "www.pathofexile.com",
+    "pathofexile.com",
+    "www.filterblade.xyz",
+    "filterblade.xyz",
+    "maxroll.gg",
+    "www.maxroll.gg",
+];
 const MAX_REDIRECT_HOPS: usize = 5;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const PER_READ_TIMEOUT: Duration = Duration::from_secs(4);
@@ -661,6 +669,168 @@ pub fn validate_maxroll_fetch_url(raw: &str) -> Result<Url, MaxrollError> {
         )));
     }
     Ok(url)
+}
+
+/// Validates a Maxroll source URL (`https://`, allowlisted Maxroll host, no
+/// control chars, whitespace, userinfo, or custom ports) before exposing or
+/// opening it externally.
+pub fn validate_maxroll_source_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let url = validate_maxroll_fetch_url(trimmed).ok()?;
+    Some(url.to_string())
+}
+
+fn has_unsafe_path_encoding_or_traversal(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("..")
+        || lower.contains('\\')
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%25")
+        || lower.contains("%00")
+}
+
+/// Normalizes and validates a Maxroll `lootfilterLinks` entry into a safe
+/// `https://` URL on an allowlisted filter host (`pathofexile.com`,
+/// `filterblade.xyz`, `maxroll.gg`).
+///
+/// Maps live Maxroll relative GGG shorthand slugs:
+/// - `poe-item-filter/<id>` -> `https://www.pathofexile.com/item-filter/<id>`
+/// - `poe-account/<rest>` -> `https://www.pathofexile.com/account/<rest>`
+///
+/// Rejects non-HTTPS schemes (`http:`, `javascript:`, `file:`, etc.), userinfo,
+/// custom ports, control characters, embedded whitespace, raw or percent-encoded
+/// path traversal (`..`, `%2e`, `%2f`, `%5c`, `%25`, `\`) in the URL path, and
+/// disallowed hosts or `pathofexile.com` paths outside `/item-filter/` and
+/// `/account/`.
+pub fn normalize_and_validate_loot_filter_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+
+    let candidate = if trimmed
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        // Repair legacy corrupted `https://maxroll.gg/poe2/poe-item-filter/...` or
+        // `https://maxroll.gg/poe2/poe-account/...` links saved by earlier versions.
+        let legacy_prefix_len = "https://maxroll.gg/poe2/".len();
+        if let Some(prefix) = trimmed.get(..legacy_prefix_len)
+            && prefix.eq_ignore_ascii_case("https://maxroll.gg/poe2/")
+            && let Some(rest) = trimmed.get(legacy_prefix_len..)
+        {
+            let rest_low = rest.to_ascii_lowercase();
+            if rest_low.starts_with("poe-item-filter/") || rest_low.starts_with("poe-account/") {
+                return normalize_and_validate_loot_filter_url(rest);
+            }
+        }
+        trimmed.to_string()
+    } else {
+        // Reject any other scheme (http:, javascript:, file:, data:, etc.).
+        if trimmed.contains(':') {
+            return None;
+        }
+        let slug = trimmed.trim_start_matches('/');
+        if slug.is_empty() {
+            return None;
+        }
+        let item_filter_prefix = "poe-item-filter/";
+        let account_prefix = "poe-account/";
+        if slug
+            .get(..item_filter_prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(item_filter_prefix))
+        {
+            let rest = slug.get(item_filter_prefix.len()..)?;
+            if rest.is_empty() {
+                return None;
+            }
+            format!("https://www.pathofexile.com/item-filter/{rest}")
+        } else if slug
+            .get(..account_prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(account_prefix))
+        {
+            let rest = slug.get(account_prefix.len()..)?;
+            if rest.is_empty() {
+                return None;
+            }
+            format!("https://www.pathofexile.com/account/{rest}")
+        } else {
+            return None;
+        }
+    };
+
+    // Screen the raw path segment (excluding query `?` and fragment `#`) before
+    // `Url::parse` normalizes dot-segments like `/item-filter/../logout`.
+    let raw_before_qf = candidate.split(['?', '#']).next().unwrap_or(&candidate);
+    let raw_path = raw_before_qf
+        .get(8..)
+        .and_then(|after_scheme| after_scheme.find('/').and_then(|i| after_scheme.get(i..)))
+        .unwrap_or("");
+    if has_unsafe_path_encoding_or_traversal(raw_path) {
+        return None;
+    }
+
+    let url = Url::parse(&candidate).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return None;
+    }
+    let host = url.host_str()?;
+    if !ALLOWED_LOOT_FILTER_HOSTS
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    {
+        return None;
+    }
+
+    let path = url.path();
+    if has_unsafe_path_encoding_or_traversal(path)
+        || path.split('/').any(|seg| seg == "." || seg == "..")
+    {
+        return None;
+    }
+
+    if host.eq_ignore_ascii_case("pathofexile.com")
+        || host.eq_ignore_ascii_case("www.pathofexile.com")
+    {
+        let path_low = path.to_ascii_lowercase();
+        let rest = path_low
+            .strip_prefix("/item-filter/")
+            .or_else(|| path_low.strip_prefix("/account/"))?;
+        if !rest.split('/').any(|seg| !seg.is_empty()) {
+            return None;
+        }
+    }
+
+    Some(url.to_string())
+}
+
+/// Extracts `(label, validated_https_url)` from a `BuildPack::loot_filter_links`
+/// entry (formatted as `"<Name>: <url>"` or a bare URL).
+pub fn extract_validated_loot_filter_link(entry: &str) -> Option<(String, String)> {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((label, rest)) = trimmed.split_once(": ") {
+        let url = normalize_and_validate_loot_filter_url(rest)?;
+        let clean_label = label.trim();
+        let display_label = if clean_label.is_empty() {
+            "Author Filter".to_string()
+        } else {
+            clean_label.to_string()
+        };
+        return Some((display_label, url));
+    }
+    let url = normalize_and_validate_loot_filter_url(trimmed)?;
+    Some(("Author Filter".to_string(), url))
 }
 
 /// Parses and validates a user-pasted Maxroll PoE 2 Planner or Build Guide URL.
@@ -2066,16 +2236,9 @@ fn extract_top_level_guide_prose(data_val: &Value) -> (BTreeMap<String, String>,
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            if let Some(raw_link) = link {
-                let full_url =
-                    if raw_link.starts_with("http://") || raw_link.starts_with("https://") {
-                        raw_link.to_string()
-                    } else {
-                        format!(
-                            "https://maxroll.gg/poe2/{}",
-                            raw_link.trim_start_matches('/')
-                        )
-                    };
+            if let Some(raw_link) = link
+                && let Some(full_url) = normalize_and_validate_loot_filter_url(raw_link)
+            {
                 loot_links.push(format!("{name}: {full_url}"));
             }
         }
@@ -2118,7 +2281,7 @@ fn extract_profile_sections(
             let mut steps = Vec::new();
             if let Some(groups) = rot.get("groups").and_then(Value::as_array) {
                 for g in groups {
-                    let mut group_gems = Vec::new();
+                    let mut group_gems: Vec<(String, usize)> = Vec::new();
                     if let Some(gems) = g.get("gems").and_then(Value::as_array) {
                         for gm in gems {
                             let raw_id = gm
@@ -2137,8 +2300,13 @@ fn extract_profile_sections(
                                 .lookup(raw_id)
                                 .map(|e| e.name.clone())
                                 .unwrap_or_else(|| humanize_maxroll_gem_id(raw_id));
-                            if !group_gems.contains(&display) {
-                                group_gems.push(display);
+                            if let Some(existing) = group_gems
+                                .iter_mut()
+                                .find(|(name, _)| name.eq_ignore_ascii_case(&display))
+                            {
+                                existing.1 += 1;
+                            } else {
+                                group_gems.push((display, 1));
                             }
                         }
                     }
@@ -2147,10 +2315,25 @@ fn extract_profile_sections(
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .unwrap_or_default();
-                    if !group_gems.is_empty() && !extra.is_empty() {
-                        steps.push(format!("{} ({extra})", group_gems.join(" + ")));
-                    } else if !group_gems.is_empty() {
-                        steps.push(group_gems.join(" + "));
+                    let formatted_gems: Vec<String> = group_gems
+                        .iter()
+                        .map(|(name, count)| {
+                            if *count > 1 {
+                                format!("{name} x{count}")
+                            } else {
+                                name.clone()
+                            }
+                        })
+                        .collect();
+                    let gem_chain = formatted_gems.join(" + ");
+                    let redundant_hint = !extra.is_empty()
+                        && ((group_gems.len() == 1
+                            && extra.eq_ignore_ascii_case(&group_gems[0].0))
+                            || extra.eq_ignore_ascii_case(&gem_chain));
+                    if !gem_chain.is_empty() && !extra.is_empty() && !redundant_hint {
+                        steps.push(format!("{gem_chain} ({extra})"));
+                    } else if !gem_chain.is_empty() {
+                        steps.push(gem_chain);
                     } else if !extra.is_empty() {
                         steps.push(extra.to_string());
                     }
@@ -4346,6 +4529,46 @@ pub fn extract_lexical_plain_text(node: &Value) -> String {
     lines.join("\n")
 }
 
+fn flush_lexical_line(current: &mut String, lines: &mut Vec<String>) {
+    if !current.trim().is_empty() {
+        lines.push(current.trim().to_string());
+    }
+    current.clear();
+}
+
+fn format_lexical_rotation_entries(entries: &[Value]) -> Vec<String> {
+    let mut steps = Vec::new();
+    for entry in entries {
+        let entity = entry.get("entity").and_then(Value::as_object);
+        let raw_name = entity
+            .and_then(|e| e.get("name").or_else(|| e.get("id")))
+            .or_else(|| entry.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        let skill_name = if raw_name.is_empty() {
+            String::new()
+        } else if raw_name.contains('/') {
+            humanize_maxroll_gem_id(raw_name)
+        } else {
+            raw_name.to_string()
+        };
+        let hint = entry
+            .get("hint")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if !skill_name.is_empty() && !hint.is_empty() && !hint.eq_ignore_ascii_case(&skill_name) {
+            steps.push(format!("{skill_name} ({hint})"));
+        } else if !skill_name.is_empty() {
+            steps.push(skill_name);
+        } else if !hint.is_empty() {
+            steps.push(hint.to_string());
+        }
+    }
+    steps
+}
+
 fn collect_lexical_text(node: &Value, current: &mut String, lines: &mut Vec<String>) {
     match node {
         Value::String(s) => {
@@ -4364,19 +4587,84 @@ fn collect_lexical_text(node: &Value, current: &mut String, lines: &mut Vec<Stri
                 return;
             }
             let node_type = map.get("type").and_then(Value::as_str).unwrap_or_default();
+
+            // B2: Maxroll notesVersion 4 `rotation` node with `data.opener` / `data.loop`.
+            if node_type == "rotation" {
+                flush_lexical_line(current, lines);
+                if let Some(data) = map.get("data").and_then(Value::as_object) {
+                    for (key, label) in [("opener", "Opener"), ("loop", "Loop")] {
+                        if let Some(arr) = data.get(key).and_then(Value::as_array) {
+                            let steps = format_lexical_rotation_entries(arr);
+                            if !steps.is_empty() {
+                                lines.push(format!("{label}: {}", steps.join(" -> ")));
+                            }
+                        }
+                    }
+                }
+                if let Some(children) = map.get("children") {
+                    collect_lexical_text(children, current, lines);
+                    flush_lexical_line(current, lines);
+                }
+                return;
+            }
+
+            // B4: Separate `pros-cons-column` nodes by `prosConsType` ("pros" vs "cons").
+            if node_type == "pros-cons-column" {
+                flush_lexical_line(current, lines);
+                let heading = map
+                    .get("prosConsType")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .and_then(|t| {
+                        if t.eq_ignore_ascii_case("pros") {
+                            Some("Pros:")
+                        } else if t.eq_ignore_ascii_case("cons") {
+                            Some("Cons:")
+                        } else {
+                            None
+                        }
+                    });
+                let mut col_lines = Vec::new();
+                let mut col_cur = String::new();
+                if let Some(text) = map.get("text").and_then(Value::as_str) {
+                    col_cur.push_str(text);
+                }
+                if let Some(children) = map.get("children") {
+                    collect_lexical_text(children, &mut col_cur, &mut col_lines);
+                }
+                flush_lexical_line(&mut col_cur, &mut col_lines);
+                if !col_lines.is_empty() {
+                    if let Some(h) = heading {
+                        lines.push(h.to_string());
+                    }
+                    lines.extend(col_lines);
+                }
+                return;
+            }
+
+            let is_block = matches!(
+                node_type,
+                "paragraph"
+                    | "heading"
+                    | "listitem"
+                    | "checklist-item"
+                    | "linebreak"
+                    | "rotation-title"
+                    | "rotation-description"
+                    | "rotation-container"
+                    | "pros-cons-container"
+            );
+            if is_block && node_type != "linebreak" {
+                flush_lexical_line(current, lines);
+            }
             if let Some(text) = map.get("text").and_then(Value::as_str) {
                 current.push_str(text);
             }
             if let Some(children) = map.get("children") {
                 collect_lexical_text(children, current, lines);
             }
-            if matches!(
-                node_type,
-                "paragraph" | "heading" | "listitem" | "linebreak"
-            ) && !current.trim().is_empty()
-            {
-                lines.push(current.trim().to_string());
-                current.clear();
+            if is_block {
+                flush_lexical_line(current, lines);
             }
         }
         _ => {}
@@ -4385,3 +4673,381 @@ fn collect_lexical_text(node: &Value, current: &mut String, lines: &mut Vec<Stri
 
 #[allow(dead_code)]
 fn _keep_arc_import_for_parity(_: Option<Arc<()>>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn b1_lootfilter_links_maps_ggg_slugs_preserves_safe_https_and_rejects_unsafe() {
+        assert_eq!(
+            normalize_and_validate_loot_filter_url("poe-item-filter/Qm23zWsZ").as_deref(),
+            Some("https://www.pathofexile.com/item-filter/Qm23zWsZ")
+        );
+        assert_eq!(
+            normalize_and_validate_loot_filter_url("/poe-item-filter/Qm23zWsZ").as_deref(),
+            Some("https://www.pathofexile.com/item-filter/Qm23zWsZ")
+        );
+        assert_eq!(
+            normalize_and_validate_loot_filter_url(
+                "poe-account/view-profile/Havoc6-1629/item-filters"
+            )
+            .as_deref(),
+            Some("https://www.pathofexile.com/account/view-profile/Havoc6-1629/item-filters")
+        );
+        assert_eq!(
+            normalize_and_validate_loot_filter_url(
+                "/poe-account/view-profile/Havoc6-1629/item-filters"
+            )
+            .as_deref(),
+            Some("https://www.pathofexile.com/account/view-profile/Havoc6-1629/item-filters")
+        );
+        // Preserves already-absolute safe HTTPS URLs without double-prefixing.
+        assert_eq!(
+            normalize_and_validate_loot_filter_url("https://www.pathofexile.com/item-filter/Abc12")
+                .as_deref(),
+            Some("https://www.pathofexile.com/item-filter/Abc12")
+        );
+        assert_eq!(
+            normalize_and_validate_loot_filter_url("https://www.filterblade.xyz/?game=Poe2")
+                .as_deref(),
+            Some("https://www.filterblade.xyz/?game=Poe2")
+        );
+        // Query strings and fragments with `%2F` or `..` must NOT trigger path traversal rejection.
+        assert_eq!(
+            normalize_and_validate_loot_filter_url("https://www.filterblade.xyz/?param=a%2Fb")
+                .as_deref(),
+            Some("https://www.filterblade.xyz/?param=a%2Fb")
+        );
+        assert_eq!(
+            normalize_and_validate_loot_filter_url(
+                "https://www.pathofexile.com/item-filter/Qm23zWsZ#.."
+            )
+            .as_deref(),
+            Some("https://www.pathofexile.com/item-filter/Qm23zWsZ#..")
+        );
+        assert_eq!(
+            normalize_and_validate_loot_filter_url(
+                "https://maxroll.gg/poe2/getting-started/loot-filter"
+            )
+            .as_deref(),
+            Some("https://maxroll.gg/poe2/getting-started/loot-filter")
+        );
+        // Rejects unsafe schemes, disallowed hosts, control chars, and whitespace.
+        for bad in [
+            "javascript:alert(1)",
+            "http://www.pathofexile.com/item-filter/Qm23zWsZ",
+            "file:///C:/Windows/System32/cmd.exe",
+            "https://evil.example.com/item-filter/Qm23zWsZ",
+            "https://user:pass@www.pathofexile.com/item-filter/Qm23zWsZ",
+            "https://www.pathofexile.com:8443/item-filter/Qm23zWsZ",
+            "poe-item-filter/Qm23zWsZ\nfoo",
+            "poe-item-filter/Qm23zWsZ extra",
+            "poe-item-filter/../../etc/passwd",
+            // BL1: non-ASCII / multi-byte UTF-8 boundary inputs (must never panic).
+            "abcdefgé",
+            "éééééééé",
+            "日本語フィルター",
+            // BL3: raw & percent-encoded traversal and disallowed pathofexile.com paths.
+            "poe-item-filter/%2e%2e/logout",
+            "poe-item-filter/%2E%2E/logout",
+            "poe-item-filter/Qm23zWsZ%2f..%2flogout",
+            "poe-item-filter/Qm23zWsZ%5c..%5clogout",
+            "/item-filter/../logout",
+            "https://www.pathofexile.com/item-filter/../logout",
+            "https://www.pathofexile.com/item-filter/%2e%2e/logout",
+            "https://www.pathofexile.com/item-filter/%2E%2E/logout",
+            "https://www.pathofexile.com/item-filter/%252e%252e/logout",
+            "poe-item-filter/%252e%252e/logout",
+            "https://www.pathofexile.com/account/../logout",
+            "https://www.pathofexile.com/logout",
+            "https://pathofexile.com/logout",
+            "https://www.pathofexile.com/item-filter/",
+            "https://www.pathofexile.com/account/",
+        ] {
+            assert!(
+                normalize_and_validate_loot_filter_url(bad).is_none(),
+                "must reject unsafe lootfilter URL: {bad:?}"
+            );
+        }
+
+        // End-to-end extract_top_level_guide_prose check.
+        let data = json!({
+            "lootfilterLinks": [
+                { "name": "Leveling Filter", "link": "poe-item-filter/Qm23zWsZ" },
+                { "name": "Havoc Filters", "link": "/poe-account/view-profile/Havoc6-1629/item-filters" },
+                { "name": "Direct", "link": "https://www.pathofexile.com/item-filter/Direct99" },
+                { "name": "BadJS", "link": "javascript:alert(1)" },
+                { "name": "BadHTTP", "link": "http://www.pathofexile.com/item-filter/Insecure" }
+            ]
+        });
+        let (_notes, links) = extract_top_level_guide_prose(&data);
+        assert_eq!(links.len(), 3);
+        assert_eq!(
+            links[0],
+            "Leveling Filter: https://www.pathofexile.com/item-filter/Qm23zWsZ"
+        );
+        assert_eq!(
+            links[1],
+            "Havoc Filters: https://www.pathofexile.com/account/view-profile/Havoc6-1629/item-filters"
+        );
+        assert_eq!(
+            links[2],
+            "Direct: https://www.pathofexile.com/item-filter/Direct99"
+        );
+    }
+
+    #[test]
+    fn b2_lexical_rotation_container_emits_opener_loop_hints_and_descriptions() {
+        let doc = json!({
+            "root": {
+                "type": "root",
+                "children": [
+                    {
+                        "type": "rotation-container",
+                        "children": [
+                            {
+                                "type": "rotation-title",
+                                "children": [{ "type": "text", "text": "Boss Rotation" }]
+                            },
+                            {
+                                "type": "rotation",
+                                "data": {
+                                    "opener": [
+                                        {
+                                            "entity": {
+                                                "type": "poe2-active-skill",
+                                                "id": "Metadata/Items/Gems/SkillGemSnipersMark",
+                                                "name": "Sniper's Mark",
+                                                "icon": "snipers_mark.png"
+                                            },
+                                            "hint": "Pre-cast on boss",
+                                            "descriptionId": "d1"
+                                        },
+                                        {
+                                            "entity": {
+                                                "type": "poe2-active-skill",
+                                                "id": "Metadata/Items/Gems/SkillGemStormLance",
+                                                "name": "Storm Lance",
+                                                "icon": "storm_lance.png"
+                                            },
+                                            "descriptionId": "d2"
+                                        }
+                                    ],
+                                    "loop": [
+                                        {
+                                            "entity": {
+                                                "type": "poe2-active-skill",
+                                                "id": "Metadata/Items/Gems/SkillGemExplosiveSpear",
+                                                "name": "Explosive Spear",
+                                                "icon": "explosive_spear.png"
+                                            },
+                                            "hint": "Detonate frenzy charges",
+                                            "descriptionId": "d3"
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "type": "rotation-description",
+                                "id": "d1",
+                                "children": [{ "type": "text", "text": "Apply Sniper's Mark before throwing spears." }]
+                            }
+                        ]
+                    },
+                    {
+                        "type": "rotation-container",
+                        "children": [
+                            {
+                                "type": "rotation",
+                                "data": {
+                                    "opener": [],
+                                    "loop": [
+                                        {
+                                            "entity": { "name": "Lightning Spear" }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+
+        let text = extract_lexical_plain_text(&doc);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.contains(&"Boss Rotation"), "got lines: {lines:?}");
+        assert!(
+            lines.contains(&"Opener: Sniper's Mark (Pre-cast on boss) -> Storm Lance"),
+            "got lines: {lines:?}"
+        );
+        assert!(
+            lines.contains(&"Loop: Explosive Spear (Detonate frenzy charges)"),
+            "got lines: {lines:?}"
+        );
+        assert!(
+            lines.contains(&"Apply Sniper's Mark before throwing spears."),
+            "got lines: {lines:?}"
+        );
+        assert!(
+            lines.contains(&"Loop: Lightning Spear"),
+            "got lines: {lines:?}"
+        );
+        // Empty opener array must NOT emit an empty "Opener:" label.
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("Opener:")).count(),
+            1,
+            "empty opener should be omitted, got: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn b3_lexical_checklist_items_emit_newline_breaks() {
+        let doc = json!({
+            "root": {
+                "type": "root",
+                "children": [
+                    {
+                        "type": "heading",
+                        "children": [{ "type": "text", "text": "Act 1 Gear Checklist" }]
+                    },
+                    {
+                        "type": "checklist",
+                        "children": [
+                            {
+                                "type": "checklist-item",
+                                "children": [{ "type": "text", "text": "Check Renly for Movement Speed boots" }]
+                            },
+                            {
+                                "type": "checklist-item",
+                                "children": [{ "type": "text", "text": "Craft Iron Runes into your Spear" }]
+                            },
+                            {
+                                "type": "checklist-item",
+                                "children": [{ "type": "text", "text": "Keep Cold Resistance capped for Count Geonor" }]
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+
+        let text = extract_lexical_plain_text(&doc);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "Act 1 Gear Checklist",
+                "Check Renly for Movement Speed boots",
+                "Craft Iron Runes into your Spear",
+                "Keep Cold Resistance capped for Count Geonor",
+            ]
+        );
+    }
+
+    #[test]
+    fn b4_lexical_pros_cons_columns_separate_with_headings() {
+        let doc = json!({
+            "root": {
+                "type": "root",
+                "children": [
+                    {
+                        "type": "paragraph",
+                        "children": [{ "type": "text", "text": "Fast spear build for campaign and endgame." }]
+                    },
+                    {
+                        "type": "pros-cons-container",
+                        "children": [
+                            {
+                                "type": "pros-cons-column",
+                                "prosConsType": "PROS",
+                                "children": [
+                                    { "type": "listitem", "children": [{ "type": "text", "text": "Screen-wide clear speed" }] },
+                                    { "type": "listitem", "children": [{ "type": "text", "text": "Smooth campaign scaling" }] }
+                                ]
+                            },
+                            {
+                                "type": "pros-cons-column",
+                                "prosConsType": "cons",
+                                "children": [
+                                    { "type": "listitem", "children": [{ "type": "text", "text": "Needs accuracy investment" }] },
+                                    { "type": "listitem", "children": [{ "type": "text", "text": "Two-button boss rotation" }] }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+
+        let text = extract_lexical_plain_text(&doc);
+        let lines: Vec<&str> = text.lines().collect();
+        let pros_idx = lines
+            .iter()
+            .position(|l| *l == "Pros:")
+            .expect("must emit Pros: heading");
+        let cons_idx = lines
+            .iter()
+            .position(|l| *l == "Cons:")
+            .expect("must emit Cons: heading");
+        assert!(pros_idx < cons_idx);
+        assert_eq!(lines[pros_idx + 1], "Screen-wide clear speed");
+        assert_eq!(lines[pros_idx + 2], "Smooth campaign scaling");
+        assert_eq!(lines[cons_idx + 1], "Needs accuracy investment");
+        assert_eq!(lines[cons_idx + 2], "Two-button boss rotation");
+    }
+
+    #[test]
+    fn b5_skill_rotations_preserves_multicast_and_dedups_redundant_hint() {
+        let catalog = load_embedded_gem_catalog();
+        let profile = json!({
+            "skillRotations": [
+                {
+                    "name": "Single Target",
+                    "groups": [
+                        {
+                            "gems": [{ "id": "Metadata/Items/Gems/SkillGemStormLance" }],
+                            "text": "Apply Shock"
+                        },
+                        {
+                            "gems": [
+                                { "id": "Metadata/Items/Gems/SkillGemExplosiveSpear" },
+                                { "id": "Metadata/Items/Gems/SkillGemExplosiveSpear" },
+                                { "id": "Metadata/Items/Gems/SkillGemExplosiveSpear" }
+                            ],
+                            "text": ""
+                        }
+                    ]
+                },
+                {
+                    "name": "Redundant Hint Check",
+                    "groups": [
+                        {
+                            "gems": [{ "id": "Metadata/Items/Gems/SkillGemContagion" }],
+                            "text": "Contagion"
+                        },
+                        {
+                            "gems": [{ "id": "Metadata/Items/Gems/SkillGemEssenceDrain" }],
+                            "text": "  essence drain "
+                        }
+                    ]
+                }
+            ]
+        });
+
+        let sections = extract_profile_sections(&profile, catalog);
+        let rotations = sections.get("rotations").expect("rotations section");
+        assert!(
+            rotations.contains("Single Target: Storm Lance (Apply Shock) -> Explosive Spear x3"),
+            "must preserve repeated casts as x3, got:\n{rotations}"
+        );
+        assert!(
+            rotations.contains("Redundant Hint Check: Contagion -> Essence Drain"),
+            "must omit redundant parenthetical hint matching gem name, got:\n{rotations}"
+        );
+        assert!(!rotations.contains("Contagion (Contagion)"));
+        assert!(!rotations.contains("Essence Drain (essence drain)"));
+    }
+}

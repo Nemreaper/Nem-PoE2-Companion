@@ -310,9 +310,13 @@ pub struct CompanionApp {
     pub selected_bracket_idx: usize,
     pub selected_tree_step_idx: usize,
 
-    // C7 Campaign Bonuses slide-over drawer & C8 Settings gear popover state.
+    // C7 Campaign Bonuses slide-over drawer, Guide Notes slide-over drawer & C8 Settings gear popover state.
     pub bonus_drawer_open: bool,
     pub bonus_drawer_completed_expanded: bool,
+    pub guide_drawer_open: bool,
+    pub guide_drawer_overview_expanded: bool,
+    pub guide_drawer_open_faqs: BTreeSet<usize>,
+    pub rotations_strip_expanded: bool,
     pub settings_popover_open: bool,
     pub show_regex_builder: bool,
 
@@ -358,8 +362,9 @@ pub struct CompanionApp {
 
     pub slot_regex_builder: SlotRegexBuilderState,
 
-    // Trade2 launcher & Equipped Gear Paste seams + ephemeral UI state.
+    // Trade2 & external link launcher + Equipped Gear Paste seams + ephemeral UI state.
     pub trade_url_launcher: fn(&str) -> Result<(), String>,
+    pub external_url_launcher: fn(&str) -> Result<(), String>,
     pub clipboard_reader: fn() -> Result<String, String>,
     pub gear_paste_drawer_open: bool,
     pub gear_paste_drawer_text: String,
@@ -595,6 +600,10 @@ impl CompanionApp {
             selected_tree_step_idx,
             bonus_drawer_open: false,
             bonus_drawer_completed_expanded: false,
+            guide_drawer_open: false,
+            guide_drawer_overview_expanded: false,
+            guide_drawer_open_faqs: BTreeSet::new(),
+            rotations_strip_expanded: false,
             settings_popover_open: false,
             show_regex_builder: false,
             tree_viewport: TreeViewport::default(),
@@ -631,6 +640,7 @@ impl CompanionApp {
             edit_notes_buf: String::new(),
             slot_regex_builder: SlotRegexBuilderState::default(),
             trade_url_launcher: crate::updater::open_trade2_url,
+            external_url_launcher: crate::updater::open_validated_external_url,
             clipboard_reader: read_system_clipboard_text,
             gear_paste_drawer_open: false,
             gear_paste_drawer_text: String::new(),
@@ -884,13 +894,48 @@ impl CompanionApp {
         }
         if cli.open_bonus_drawer {
             self.bonus_drawer_open = true;
+            self.guide_drawer_open = false;
             self.close_settings_popover();
         } else if cli.open_settings_popover {
             self.settings_popover_open = true;
             self.bonus_drawer_open = false;
+            self.guide_drawer_open = false;
         }
         self.cli_forced_size = cli.initial_size;
         self.clamp_selected_indices();
+    }
+
+    /// Opens the right-docked `Guide Notes` slide-over drawer, closing any
+    /// mutually exclusive drawers or popovers.
+    pub fn open_guide_drawer(&mut self) {
+        self.guide_drawer_open = true;
+        self.bonus_drawer_open = false;
+        self.close_settings_popover();
+        self.offset_popover_open = false;
+    }
+
+    /// Toggles the right-docked `Guide Notes` slide-over drawer.
+    pub fn toggle_guide_drawer(&mut self) {
+        if self.guide_drawer_open {
+            self.guide_drawer_open = false;
+        } else {
+            self.open_guide_drawer();
+        }
+    }
+
+    /// Validates and opens an allowlisted external HTTPS link (Maxroll guide
+    /// or author loot filter) via the injectable `external_url_launcher` seam.
+    pub fn open_external_url(&mut self, raw_url: &str) {
+        let trimmed = raw_url.trim();
+        let safe = nem_poe2_core::validate_maxroll_source_url(trimmed)
+            .or_else(|| nem_poe2_core::normalize_and_validate_loot_filter_url(trimmed));
+        let Some(valid_url) = safe else {
+            self.set_toast("Blocked invalid or unsafe external URL.".to_string(), true);
+            return;
+        };
+        if let Err(err) = (self.external_url_launcher)(&valid_url) {
+            self.set_toast(err, true);
+        }
     }
 
     /// Closes the `C8` Settings gear popover and clears all path edit and
@@ -927,6 +972,10 @@ impl CompanionApp {
                 self.edit_stage_draft = None;
                 return true;
             }
+            if self.guide_drawer_open {
+                self.guide_drawer_open = false;
+                return true;
+            }
             if self.bonus_drawer_open {
                 self.bonus_drawer_open = false;
                 return true;
@@ -942,6 +991,7 @@ impl CompanionApp {
         if ctx.text_edit_focused()
             || self.import_modal_open
             || self.bonus_drawer_open
+            || self.guide_drawer_open
             || self.settings_popover_open
             || self.loadout_action_modal.is_some()
             || self.edit_stage_drawer_open
@@ -999,6 +1049,10 @@ impl CompanionApp {
         self.confirm_delete_build_id = None;
         self.build_switch_suggestion = None;
         self.offset_popover_open = false;
+        self.guide_drawer_open = false;
+        self.guide_drawer_overview_expanded = false;
+        self.guide_drawer_open_faqs.clear();
+        self.rotations_strip_expanded = false;
         self.edit_stage_drawer_open = false;
         self.edit_stage_draft = None;
         self.edit_stage_split_level_input.clear();
@@ -1132,6 +1186,7 @@ impl CompanionApp {
             self.edit_stage_draft = Some(bk);
             self.edit_stage_drawer_open = true;
             self.bonus_drawer_open = false;
+            self.guide_drawer_open = false;
             self.close_settings_popover();
             self.offset_popover_open = false;
         }
@@ -1335,6 +1390,7 @@ impl CompanionApp {
         self.import_modal_feedback = None;
         self.close_settings_popover();
         self.bonus_drawer_open = false;
+        self.guide_drawer_open = false;
         if tab == ImportModalTab::EditBracket {
             self.sync_edit_buffers_from_selected_bracket();
         }
@@ -2194,6 +2250,7 @@ impl CompanionApp {
         ) || ctx.text_edit_focused()
             || self.import_modal_open
             || self.bonus_drawer_open
+            || self.guide_drawer_open
             || self.settings_popover_open
             || self.window_mode.is_minibar()
         {
@@ -3254,6 +3311,7 @@ impl eframe::App for CompanionApp {
         } else {
             crate::tabs::render_full_shell(self, ui);
             crate::modals::render_campaign_bonuses_drawer(self, &ctx);
+            crate::modals::render_guide_notes_drawer(self, &ctx);
             crate::modals::render_settings_popover(self, &ctx);
             crate::modals::render_import_modal(self, &ctx);
             crate::modals::render_loadout_action_modal(self, &ctx);

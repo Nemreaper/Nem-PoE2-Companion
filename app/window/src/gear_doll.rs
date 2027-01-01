@@ -233,6 +233,7 @@ pub fn render_gear_and_trade_tab(
     let mut switch_weapon_set_req: Option<WeaponSet> = None;
     let mut select_ns_strictness_req: Option<NeverSinkStrictness> = None;
     let mut deploy_neversink_req = false;
+    let mut open_author_filter_url: Option<String> = None;
     let mut toggle_batch_paste_req = false;
     let mut load_pob2_gear_req = false;
     let mut open_edit_ladder_req = false;
@@ -460,6 +461,7 @@ pub fn render_gear_and_trade_tab(
                         &mut do_trade_unique,
                         &mut select_ns_strictness_req,
                         &mut deploy_neversink_req,
+                        &mut open_author_filter_url,
                         &mut open_edit_ladder_req,
                         &mut toggle_instant_buyout_req,
                         &mut toggle_stat_use_req,
@@ -513,6 +515,7 @@ pub fn render_gear_and_trade_tab(
                     &mut do_trade_unique,
                     &mut select_ns_strictness_req,
                     &mut deploy_neversink_req,
+                    &mut open_author_filter_url,
                     &mut open_edit_ladder_req,
                     &mut toggle_instant_buyout_req,
                     &mut toggle_stat_use_req,
@@ -593,6 +596,9 @@ pub fn render_gear_and_trade_tab(
     }
     if deploy_neversink_req {
         app.deploy_neversink_filter_now(ctx);
+    }
+    if let Some(url) = open_author_filter_url {
+        app.open_external_url(&url);
     }
     if toggle_batch_paste_req {
         app.toggle_batch_paste(now_unix_ms());
@@ -1206,6 +1212,7 @@ fn render_selected_slot_inspector(
     do_trade_unique: &mut Option<String>,
     select_ns_strictness_req: &mut Option<NeverSinkStrictness>,
     deploy_neversink_req: &mut bool,
+    open_author_filter_url: &mut Option<String>,
     open_edit_ladder_req: &mut bool,
     toggle_instant_buyout_req: &mut bool,
     toggle_stat_use_req: &mut Option<(EquippedSlot, usize, usize)>,
@@ -2024,6 +2031,7 @@ fn render_selected_slot_inspector(
                 footer_h,
                 select_ns_strictness_req,
                 deploy_neversink_req,
+                open_author_filter_url,
             );
         });
 }
@@ -2064,10 +2072,16 @@ fn render_neversink_pinned_footer(
     footer_h: f32,
     select_strictness_req: &mut Option<NeverSinkStrictness>,
     deploy_req: &mut bool,
+    open_author_filter_url: &mut Option<String>,
 ) {
     let selected = app.session.neversink_strictness;
     let busy = app.neversink_deploying || app.updater.install_in_progress();
     let reloaded_in_game = app.is_deployed_neversink_reloaded();
+    let author_filter = app.session.active_build().and_then(|b| {
+        b.loot_filter_links
+            .iter()
+            .find_map(|entry| nem_poe2_core::extract_validated_loot_filter_link(entry))
+    });
 
     let (status_text, status_col) = if app.neversink_deploying {
         ("Deploying...".to_string(), BRONZE)
@@ -2189,6 +2203,7 @@ fn render_neversink_pinned_footer(
                 };
                 ui.label(RichText::new(status_shown).font(body(12.0)).color(s_col));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     let btn_label = if app.neversink_deploying {
                         "Deploying..."
                     } else {
@@ -2212,6 +2227,9 @@ fn render_neversink_pinned_footer(
                         .clicked()
                     {
                         *deploy_req = true;
+                    }
+                    if let Some((ref label, ref url)) = author_filter {
+                        render_author_filter_chip(ui, label, url, open_author_filter_url);
                     }
                 });
             });
@@ -2327,10 +2345,41 @@ fn render_neversink_pinned_footer(
                     {
                         crate::updater::open_neversink_repo_url();
                     }
+                    if let Some((ref label, ref url)) = author_filter {
+                        ui.add_space(4.0);
+                        render_author_filter_chip(ui, label, url, open_author_filter_url);
+                    }
                 });
             });
         }
     });
+}
+
+/// M9: Compact secondary "Author Filter ↗" chip rendered in the Tab 3 NeverSink
+/// footer only when the active build has a validated `https://` loot filter link.
+fn render_author_filter_chip(
+    ui: &mut Ui,
+    label: &str,
+    url: &str,
+    open_author_filter_url: &mut Option<String>,
+) {
+    let chip = egui::Button::new(
+        RichText::new("Author Filter ↗")
+            .font(semi(12.0))
+            .color(BRONZE),
+    )
+    .fill(BG_INPUT)
+    .stroke(Stroke::new(1.0, PANEL_BORDER_HI))
+    .corner_radius(CornerRadius::same(4))
+    .min_size(vec2(0.0, 22.0));
+    if ui
+        .add(chip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{label}\n{url}"))
+        .clicked()
+    {
+        *open_author_filter_url = Some(url.to_string());
+    }
 }
 
 fn render_inline_paste_box_drawer(

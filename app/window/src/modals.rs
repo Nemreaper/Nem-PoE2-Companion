@@ -11,11 +11,11 @@ use eframe::egui::{
 use std::collections::BTreeMap;
 
 use nem_poe2_core::{
-    ArmorDefenseArchetype, BONUS_CATALOG, BonusCatalogRow, CAMPAIGN_QUEST_CHOICES,
-    CampaignQuestChoiceDef, GearSlot, GearSlotPriority, ManualStatOffset, SessionEvent, SkillLink,
-    Trade2Currency, Trade2Status, VERIFIED_TRADE2_LEAGUES,
+    ArmorDefenseArchetype, BONUS_CATALOG, BonusCatalogRow, BuildPack, CAMPAIGN_QUEST_CHOICES,
+    CampaignQuestChoiceDef, GearSlot, GearSlotPriority, LevelBracket, ManualStatOffset,
+    SessionEvent, SkillLink, Trade2Currency, Trade2Status, VERIFIED_TRADE2_LEAGUES,
     default_armor_defense_archetype_for_class, evaluate_bracket_gem_floor,
-    evaluate_single_gem_floor,
+    evaluate_single_gem_floor, validate_maxroll_source_url,
 };
 
 use crate::app::{CompanionApp, ImportModalTab, LoadoutActionModal, now_unix_ms};
@@ -415,6 +415,759 @@ pub fn render_campaign_bonuses_drawer(app: &mut CompanionApp, ctx: &egui::Contex
     }
     if close_req {
         app.bonus_drawer_open = false;
+    }
+}
+
+// ============================================================================
+// M2-M7: RIGHT-DOCKED GUIDE NOTES SLIDE-OVER DRAWER
+// ============================================================================
+
+/// Returns `true` when the active build or stage contains any renderable guide
+/// notes, stage sections, or a validated Maxroll `source_url`.
+pub fn build_has_guide_notes(build: &BuildPack, bracket: &LevelBracket) -> bool {
+    let has_stage_section = [
+        "skills",
+        "skillPriority",
+        "equipment",
+        "ascendancy",
+        "passives",
+    ]
+    .iter()
+    .any(|k| {
+        bracket
+            .stage_sections
+            .get(*k)
+            .is_some_and(|v| !v.trim().is_empty())
+    });
+    let has_guide_note = ["faqs", "intro", "summary"].iter().any(|k| {
+        build
+            .guide_notes
+            .get(*k)
+            .is_some_and(|v| !v.trim().is_empty())
+    });
+    let has_source = build
+        .source_url
+        .as_deref()
+        .and_then(validate_maxroll_source_url)
+        .is_some();
+    has_stage_section || has_guide_note || has_source
+}
+
+/// Parses `build.guide_notes["faqs"]` into `(question, answer)` accordion rows
+/// with a safe fallback for unstructured prose.
+fn parse_faq_entries(raw: &str) -> Vec<(String, String)> {
+    let blocks: Vec<&str> = raw
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    for block in blocks {
+        if let Some((q, a)) = block.split_once(": ") {
+            let qt = q.trim();
+            let at = a.trim();
+            if !qt.is_empty() && !at.is_empty() && (qt.ends_with('?') || qt.chars().count() <= 160)
+            {
+                out.push((qt.to_string(), at.to_string()));
+                continue;
+            }
+        }
+        if let Some((first_line, rest)) = block.split_once('\n') {
+            let qt = first_line.trim();
+            let at = rest.trim();
+            if !qt.is_empty() && !at.is_empty() {
+                out.push((qt.to_string(), at.to_string()));
+                continue;
+            }
+        }
+        let preview: String = block.chars().take(72).collect();
+        let title = if block.chars().count() > 72 {
+            format!("{preview}…")
+        } else {
+            preview
+        };
+        out.push((title, block.to_string()));
+    }
+    out
+}
+
+/// Splits `stage_sections["equipment"]` lines into logical blocks, tagging each
+/// block with an optional matched Act number (`1..=6`) when its heading names an Act.
+fn split_equipment_act_blocks(raw: &str, current_act: u8) -> Vec<(Option<u8>, bool, Vec<String>)> {
+    let mut blocks: Vec<(Option<u8>, bool, Vec<String>)> = Vec::new();
+    let mut cur_act: Option<u8> = None;
+    let mut cur_lines: Vec<String> = Vec::new();
+
+    for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let low = line.to_ascii_lowercase();
+        let detected_act = detect_act_heading_line(&low);
+        if let Some(act_num) = detected_act {
+            if !cur_lines.is_empty() {
+                let is_cur = cur_act == Some(current_act);
+                blocks.push((cur_act, is_cur, std::mem::take(&mut cur_lines)));
+            }
+            cur_act = Some(act_num);
+            cur_lines.push(line.to_string());
+        } else {
+            cur_lines.push(line.to_string());
+        }
+    }
+    if !cur_lines.is_empty() {
+        let is_cur = cur_act == Some(current_act);
+        blocks.push((cur_act, is_cur, cur_lines));
+    }
+    blocks
+}
+
+fn detect_act_heading_line(lower_line: &str) -> Option<u8> {
+    // Only treat reasonably short lines or explicit `act N` prefixes as Act headings.
+    for act in 1u8..=6u8 {
+        let prefix = format!("act {act}");
+        if let Some(after) = lower_line.strip_prefix(&prefix)
+            && (after.is_empty()
+                || after.starts_with(':')
+                || after.starts_with(' ')
+                || after.starts_with('-')
+                || after.starts_with('–')
+                || after.starts_with('—'))
+        {
+            return Some(act);
+        }
+    }
+    if lower_line.len() <= 48 && lower_line.starts_with("cruel") {
+        return Some(4);
+    }
+    None
+}
+
+/// Renders the `440px` right-docked `Guide Notes` slide-over drawer (`M2`–`M7`),
+/// matching `render_campaign_bonuses_drawer` surface, border, backdrop-dismiss,
+/// and mutual exclusion semantics.
+pub fn render_guide_notes_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
+    if !app.guide_drawer_open {
+        return;
+    }
+
+    let Some(build) = app.session.active_build().cloned() else {
+        app.guide_drawer_open = false;
+        return;
+    };
+    let bracket = build.brackets.get(app.selected_bracket_idx).cloned();
+    let current_act = app.session.active_display_act(bracket.as_ref());
+
+    let screen = ctx.content_rect();
+    let drawer_w = 440.0_f32.min((screen.width() - 32.0).max(320.0));
+    let drawer_rect = Rect::from_min_max(pos2(screen.right() - drawer_w, screen.top()), screen.max);
+
+    let mut close_req = false;
+    let mut open_url_req: Option<String> = None;
+    let mut toggle_faq_req: Option<usize> = None;
+    let mut toggle_overview_req = false;
+
+    let validated_source_url = build
+        .source_url
+        .as_deref()
+        .and_then(validate_maxroll_source_url);
+
+    // 1. Neutral dark backdrop covering the full screen; clicking outside drawer dismisses it.
+    egui::Area::new(egui::Id::unique("v057_guide_drawer_backdrop"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 152));
+            if resp.clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+                && !drawer_rect.contains(pos)
+            {
+                close_req = true;
+            }
+        });
+
+    // 2. Right-docked slide-over drawer panel (`#111111` rail surface, crisp `1px #424242` left divider).
+    egui::Area::new(egui::Id::unique("v057_guide_drawer_panel"))
+        .order(Order::Foreground)
+        .fixed_pos(drawer_rect.min)
+        .show(ctx, |ui| {
+            let panel_resp = Frame::new()
+                .fill(BG_TOPBAR)
+                .stroke(Stroke::NONE)
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    let inner_w = drawer_w.max(280.0);
+                    let inner_h = screen.height().max(240.0);
+                    ui.set_min_size(vec2(inner_w, inner_h));
+                    ui.set_max_size(vec2(inner_w, inner_h));
+                    ui.spacing_mut().item_spacing.y = 0.0;
+
+                    // Drawer Header: Title + Close, Build name + Author + validated "Open on Maxroll ↗".
+                    let hdr_resp = Frame::new()
+                        .fill(BG_TOPBAR)
+                        .inner_margin(Margin::symmetric(18, 14))
+                        .show(ui, |ui| {
+                            let hw = (inner_w - 36.0).max(200.0);
+                            ui.set_width(hw);
+                            ui.set_max_width(hw);
+                            ui.spacing_mut().item_spacing.y = 5.0;
+
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Guide Notes")
+                                        .font(display(15.0))
+                                        .color(INK),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if theme::obsidian_button(ui, "Close", 28.0, true).clicked()
+                                        {
+                                            close_req = true;
+                                        }
+                                        if let Some(ref url) = validated_source_url {
+                                            let link_btn = egui::Button::new(
+                                                RichText::new("Open on Maxroll ↗")
+                                                    .font(semi(12.0))
+                                                    .color(BRONZE),
+                                            )
+                                            .fill(BG_INPUT)
+                                            .stroke(Stroke::new(1.0, BORDER_STRONG))
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(vec2(0.0, 28.0));
+                                            if ui
+                                                .add(link_btn)
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .on_hover_text(url.as_str())
+                                                .clicked()
+                                            {
+                                                open_url_req = Some(url.clone());
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
+                                ui.label(
+                                    RichText::new(build.name.trim())
+                                        .font(semi(13.0))
+                                        .color(INK_BODY),
+                                );
+                                if !build.author.trim().is_empty() {
+                                    ui.label(
+                                        RichText::new(format!("by {}", build.author.trim()))
+                                            .font(body(12.0))
+                                            .color(INK_MUTED),
+                                    );
+                                }
+                            });
+                        })
+                        .response;
+
+                    let (h_div, _) = ui.allocate_exact_size(vec2(inner_w, 1.0), Sense::hover());
+                    ui.painter().rect_filled(h_div, 0.0, BORDER);
+
+                    // Drawer Scrollable Body.
+                    let hdr_h = hdr_resp.rect.height() + 1.0;
+                    Frame::new()
+                        .fill(BG_TOPBAR)
+                        .inner_margin(Margin::symmetric(18, 12))
+                        .show(ui, |ui| {
+                            let body_w = (inner_w - 36.0).max(200.0);
+                            let body_h = (inner_h - hdr_h - 24.0).max(160.0);
+                            ui.set_min_size(vec2(body_w, body_h));
+                            ui.set_max_size(vec2(body_w, body_h));
+
+                            ScrollArea::vertical()
+                                .id_salt("v057_guide_drawer_scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let sw = (body_w - 14.0).max(180.0);
+                                    ui.set_width(sw);
+                                    ui.set_max_width(sw);
+                                    ui.spacing_mut().item_spacing.y = 10.0;
+
+                                    let mut rendered_any = false;
+
+                                    // M2: Skills & Mechanics (`stage_sections["skills"]` + `skillPriority`).
+                                    let skills_text = bracket
+                                        .as_ref()
+                                        .and_then(|b| b.stage_sections.get("skills"))
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty());
+                                    let priority_text = bracket
+                                        .as_ref()
+                                        .and_then(|b| b.stage_sections.get("skillPriority"))
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty());
+                                    if skills_text.is_some() || priority_text.is_some() {
+                                        rendered_any = true;
+                                        render_guide_section_card(
+                                            ui,
+                                            sw,
+                                            "SKILLS & MECHANICS",
+                                            |ui, cw| {
+                                                if let Some(sk) = skills_text {
+                                                    render_guide_prose_lines(ui, cw, sk);
+                                                }
+                                                if let Some(pr) = priority_text {
+                                                    if skills_text.is_some() {
+                                                        ui.add_space(4.0);
+                                                        let (d, _) = ui.allocate_exact_size(
+                                                            vec2(cw, 1.0),
+                                                            Sense::hover(),
+                                                        );
+                                                        ui.painter()
+                                                            .rect_filled(d, 0.0, BORDER_SUBTLE);
+                                                        ui.add_space(4.0);
+                                                    }
+                                                    ui.label(
+                                                        RichText::new("Skill Cutting Priority")
+                                                            .font(semi(12.0))
+                                                            .color(BRONZE),
+                                                    );
+                                                    render_guide_prose_lines(ui, cw, pr);
+                                                }
+                                            },
+                                        );
+                                    }
+
+                                    // M3: Gear & Act Progression (`stage_sections["equipment"]` with current Act highlight).
+                                    if let Some(equip) = bracket
+                                        .as_ref()
+                                        .and_then(|b| b.stage_sections.get("equipment"))
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        rendered_any = true;
+                                        render_guide_section_card(
+                                            ui,
+                                            sw,
+                                            "GEAR & ACT PROGRESSION",
+                                            |ui, cw| {
+                                                let blocks =
+                                                    split_equipment_act_blocks(equip, current_act);
+                                                for (act_opt, is_cur, lines) in blocks {
+                                                    if is_cur {
+                                                        let card_resp = Frame::new()
+                                                            .fill(BRAND_SOFT)
+                                                            .stroke(Stroke::new(1.0, BRAND))
+                                                            .corner_radius(CornerRadius::same(6))
+                                                            .inner_margin(Margin {
+                                                                left: 12,
+                                                                right: 10,
+                                                                top: 8,
+                                                                bottom: 8,
+                                                            })
+                                                            .show(ui, |ui| {
+                                                                let bw = (cw - 24.0).max(120.0);
+                                                                ui.set_width(bw);
+                                                                ui.spacing_mut().item_spacing.y =
+                                                                    4.0;
+                                                                ui.horizontal(|ui| {
+                                                                    theme::tag_badge(
+                                                                        ui,
+                                                                        &format!(
+                                                                            "ACT {} · CURRENT",
+                                                                            act_opt
+                                                                                .unwrap_or(
+                                                                                    current_act
+                                                                                )
+                                                                        ),
+                                                                        BRAND_TEXT_LIGHT,
+                                                                        BG_WELL,
+                                                                        BRAND,
+                                                                    );
+                                                                });
+                                                                for line in &lines {
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            RichText::new(line)
+                                                                                .font(body(13.0))
+                                                                                .color(INK),
+                                                                        )
+                                                                        .wrap(),
+                                                                    );
+                                                                }
+                                                            })
+                                                            .response;
+                                                        let r = card_resp.rect;
+                                                        ui.painter().rect_filled(
+                                                            Rect::from_min_max(
+                                                                pos2(r.left(), r.top() + 3.0),
+                                                                pos2(
+                                                                    r.left() + 3.0,
+                                                                    r.bottom() - 3.0,
+                                                                ),
+                                                            ),
+                                                            CornerRadius::same(2),
+                                                            BRAND,
+                                                        );
+                                                    } else {
+                                                        for (idx, line) in lines.iter().enumerate()
+                                                        {
+                                                            let is_heading =
+                                                                idx == 0 && act_opt.is_some();
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(line)
+                                                                        .font(if is_heading {
+                                                                            semi(13.0)
+                                                                        } else {
+                                                                            body(13.0)
+                                                                        })
+                                                                        .color(if is_heading {
+                                                                            INK
+                                                                        } else {
+                                                                            INK_BODY
+                                                                        }),
+                                                                )
+                                                                .wrap(),
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    }
+
+                                    // M4: FAQs & Troubleshooting (`guide_notes["faqs"]` collapsible Q&A accordion).
+                                    if let Some(faqs_raw) = build
+                                        .guide_notes
+                                        .get("faqs")
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        rendered_any = true;
+                                        let faq_entries = parse_faq_entries(faqs_raw);
+                                        render_guide_section_card(
+                                            ui,
+                                            sw,
+                                            "FAQS & TROUBLESHOOTING",
+                                            |ui, cw| {
+                                                for (idx, (question, answer)) in
+                                                    faq_entries.iter().enumerate()
+                                                {
+                                                    let is_open = app
+                                                        .guide_drawer_open_faqs
+                                                        .contains(&idx);
+                                                    let chev = if is_open { "▾" } else { "▸" };
+                                                    let q_resp = Frame::new()
+                                                        .fill(BG_INPUT)
+                                                        .stroke(Stroke::new(
+                                                            1.0,
+                                                            if is_open {
+                                                                BORDER_STRONG
+                                                            } else {
+                                                                BORDER_SUBTLE
+                                                            },
+                                                        ))
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .inner_margin(Margin::symmetric(10, 7))
+                                                        .show(ui, |ui| {
+                                                            let qw = (cw - 22.0).max(120.0);
+                                                            ui.set_width(qw);
+                                                            ui.spacing_mut().item_spacing.y = 5.0;
+                                                            let h_resp = ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(format!(
+                                                                        "{chev} {question}"
+                                                                    ))
+                                                                    .font(semi(13.0))
+                                                                    .color(INK),
+                                                                )
+                                                                .wrap()
+                                                                .selectable(false),
+                                                            );
+                                                            if is_open {
+                                                                ui.add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(answer)
+                                                                            .font(body(13.0))
+                                                                            .color(INK_BODY),
+                                                                    )
+                                                                    .wrap(),
+                                                                );
+                                                            }
+                                                            h_resp
+                                                        });
+                                                    let interact = ui.interact(
+                                                        q_resp.inner.rect.union(
+                                                            Rect::from_min_size(
+                                                                q_resp.response.rect.min,
+                                                                vec2(
+                                                                    q_resp.response.rect.width(),
+                                                                    (q_resp.inner.rect.height()
+                                                                        + 14.0)
+                                                                        .min(
+                                                                            q_resp
+                                                                                .response
+                                                                                .rect
+                                                                                .height(),
+                                                                        ),
+                                                                ),
+                                                            ),
+                                                        ),
+                                                        ui.scope_id().with(("m4_faq_row", idx)),
+                                                        Sense::click(),
+                                                    );
+                                                    if interact
+                                                        .on_hover_cursor(
+                                                            egui::CursorIcon::PointingHand,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        toggle_faq_req = Some(idx);
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    }
+
+                                    // M5: Ascendancy Order & Respec Notes (`stage_sections["ascendancy"]`).
+                                    if let Some(asc) = bracket
+                                        .as_ref()
+                                        .and_then(|b| b.stage_sections.get("ascendancy"))
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        rendered_any = true;
+                                        render_guide_section_card(
+                                            ui,
+                                            sw,
+                                            "ASCENDANCY ORDER & RESPEC NOTES",
+                                            |ui, cw| {
+                                                render_guide_prose_lines(ui, cw, asc);
+                                            },
+                                        );
+                                    }
+
+                                    // M6: Passive & Anoint Notes (`stage_sections["passives"]`).
+                                    if let Some(passives) = bracket
+                                        .as_ref()
+                                        .and_then(|b| b.stage_sections.get("passives"))
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        rendered_any = true;
+                                        render_guide_section_card(
+                                            ui,
+                                            sw,
+                                            "PASSIVE & ANOINT NOTES",
+                                            |ui, cw| {
+                                                render_guide_prose_lines(ui, cw, passives);
+                                            },
+                                        );
+                                    }
+
+                                    // M7: Collapsible Overview & Pros/Cons (`guide_notes["intro"]` + `summary`).
+                                    let intro_text = build
+                                        .guide_notes
+                                        .get("intro")
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty());
+                                    let summary_text = build
+                                        .guide_notes
+                                        .get("summary")
+                                        .map(String::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty());
+                                    if intro_text.is_some() || summary_text.is_some() {
+                                        rendered_any = true;
+                                        let expanded = app.guide_drawer_overview_expanded;
+                                        let chev = if expanded { "▾" } else { "▸" };
+                                        Frame::new()
+                                            .fill(BG_ELEVATED)
+                                            .stroke(Stroke::new(
+                                                1.0,
+                                                if expanded {
+                                                    BORDER_STRONG
+                                                } else {
+                                                    BORDER_SUBTLE
+                                                },
+                                            ))
+                                            .corner_radius(CornerRadius::same(8))
+                                            .inner_margin(Margin::symmetric(12, 10))
+                                            .show(ui, |ui| {
+                                                let cw = (sw - 26.0).max(140.0);
+                                                ui.set_width(cw);
+                                                ui.spacing_mut().item_spacing.y = 6.0;
+                                                let hdr = ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(format!(
+                                                            "{chev} OVERVIEW & PROS/CONS"
+                                                        ))
+                                                        .font(semi(12.0))
+                                                        .color(BRONZE),
+                                                    )
+                                                    .selectable(false),
+                                                );
+                                                let click_r = Rect::from_min_size(
+                                                    hdr.rect.min,
+                                                    vec2(cw, hdr.rect.height().max(20.0)),
+                                                );
+                                                if ui
+                                                    .interact(
+                                                        click_r,
+                                                        ui.scope_id().with("m7_overview_toggle"),
+                                                        Sense::click(),
+                                                    )
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .clicked()
+                                                {
+                                                    toggle_overview_req = true;
+                                                }
+
+                                                if expanded {
+                                                    if let Some(sum) = summary_text {
+                                                        render_guide_prose_lines(ui, cw, sum);
+                                                    }
+                                                    if let Some(intro) = intro_text {
+                                                        if summary_text.is_some() {
+                                                            ui.add_space(4.0);
+                                                        }
+                                                        render_intro_with_pros_cons(ui, cw, intro);
+                                                    }
+                                                }
+                                            });
+                                    }
+
+                                    if !rendered_any {
+                                        ui.label(
+                                            RichText::new(
+                                                "No detailed guide notes available for this build stage.",
+                                            )
+                                            .font(body(13.0))
+                                            .color(INK_MUTED),
+                                        );
+                                    }
+                                });
+                        });
+                })
+                .response;
+
+            // Crisp 1px `#424242` left divider strictly inside viewport.
+            ui.painter().rect_filled(
+                Rect::from_min_max(
+                    pos2(panel_resp.rect.left(), panel_resp.rect.top()),
+                    pos2(panel_resp.rect.left() + 1.0, panel_resp.rect.bottom()),
+                ),
+                0.0,
+                BORDER_STRONG,
+            );
+        });
+
+    if let Some(idx) = toggle_faq_req
+        && !app.guide_drawer_open_faqs.remove(&idx)
+    {
+        app.guide_drawer_open_faqs.insert(idx);
+    }
+    if toggle_overview_req {
+        app.guide_drawer_overview_expanded = !app.guide_drawer_overview_expanded;
+    }
+    if let Some(url) = open_url_req {
+        app.open_external_url(&url);
+    }
+    if close_req {
+        app.guide_drawer_open = false;
+    }
+}
+
+fn render_guide_section_card(
+    ui: &mut egui::Ui,
+    width: f32,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui, f32),
+) {
+    Frame::new()
+        .fill(BG_ELEVATED)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            let cw = (width - 26.0).max(140.0);
+            ui.set_width(cw);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            theme::section_accent_title(ui, title, 12.0);
+            add_contents(ui, cw);
+        });
+}
+
+fn render_guide_prose_lines(ui: &mut egui::Ui, _cw: f32, text: &str) {
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let is_rot_line = line.starts_with("Opener:") || line.starts_with("Loop:");
+        ui.add(
+            egui::Label::new(
+                RichText::new(line)
+                    .font(if is_rot_line { semi(13.0) } else { body(13.0) })
+                    .color(if is_rot_line {
+                        BRAND_TEXT_LIGHT
+                    } else {
+                        INK_BODY
+                    }),
+            )
+            .wrap(),
+        );
+    }
+}
+
+fn render_intro_with_pros_cons(ui: &mut egui::Ui, _cw: f32, intro: &str) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Intro,
+        Pros,
+        Cons,
+    }
+    let mut mode = Mode::Intro;
+    for line in intro.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.eq_ignore_ascii_case("Pros:") {
+            mode = Mode::Pros;
+            ui.add_space(2.0);
+            ui.label(RichText::new("Pros").font(semi(12.0)).color(GREEN_TXT));
+            continue;
+        }
+        if line.eq_ignore_ascii_case("Cons:") {
+            mode = Mode::Cons;
+            ui.add_space(2.0);
+            ui.label(RichText::new("Cons").font(semi(12.0)).color(RED));
+            continue;
+        }
+        match mode {
+            Mode::Intro => {
+                ui.add(
+                    egui::Label::new(RichText::new(line).font(body(13.0)).color(INK_BODY)).wrap(),
+                );
+            }
+            Mode::Pros => {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(RichText::new("+").font(semi(13.0)).color(GREEN_TXT));
+                    ui.add(
+                        egui::Label::new(RichText::new(line).font(body(13.0)).color(INK_BODY))
+                            .wrap(),
+                    );
+                });
+            }
+            Mode::Cons => {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(RichText::new("−").font(semi(13.0)).color(RED));
+                    ui.add(
+                        egui::Label::new(RichText::new(line).font(body(13.0)).color(INK_BODY))
+                            .wrap(),
+                    );
+                });
+            }
+        }
     }
 }
 

@@ -1019,6 +1019,7 @@ pub fn render_left_command_rail(app: &mut CompanionApp, ui: &mut Ui, rail_w: f32
     if toggle_bonuses_req {
         app.bonus_drawer_open = !app.bonus_drawer_open;
         if app.bonus_drawer_open {
+            app.guide_drawer_open = false;
             app.close_settings_popover();
         }
     }
@@ -1103,6 +1104,10 @@ fn render_collapsed_icon_rail(app: &mut CompanionApp, ui: &mut Ui, rail_w: f32, 
     }
     if toggle_bonuses_req {
         app.bonus_drawer_open = !app.bonus_drawer_open;
+        if app.bonus_drawer_open {
+            app.guide_drawer_open = false;
+            app.close_settings_popover();
+        }
     }
 }
 

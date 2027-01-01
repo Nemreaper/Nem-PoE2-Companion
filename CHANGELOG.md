@@ -2,6 +2,14 @@
 
 All notable changes to Nem PoE2 Companion are documented in this file.
 
+## [0.5.7] - 2027-01-01
+
+### Maxroll Learning Bundle (`B1`–`B5`, `M1`, `M2`–`M7`, `M9`)
+- **Maxroll Parser Fixes (`B1`–`B5`):** Fixed `lootfilterLinks` relative GGG slug mapping (`poe-item-filter/<id>` and `poe-account/<rest>` -> `https://www.pathofexile.com/...`) with strict HTTPS host allowlist and unsafe-scheme rejection, added Lexical `rotation` node parsing (`Opener:` / `Loop:` skill chains and hints), added newline breaks for `checklist-item` nodes, separated `pros-cons-column` blocks into explicit `Pros:` and `Cons:` sections, and preserved repeated casts (`x3`) while deduplicating redundant gem hints in `skillRotations`.
+- **Inline Collapsible Combos & Rotation Strip (`M1`):** Added a compact collapsible `Combos & Rotation` strip at the top of Tab 1's Left Panel (hidden when empty, collapsed to a 1-line summary chip by default, expandable inline to show `Clear` / `Single Target` chains and hints).
+- **Right-Docked Guide Notes Slide-Over Drawer (`M2`–`M7`):** Added a `440px` right-docked `Guide Notes` slide-over drawer triggered by a quiet `Guide` header button or clicking the `Act N Tip` footer (mutually exclusive with `Campaign Permanent Bonuses`, Escape/backdrop dismissible), surfacing Skills & Mechanics, Gear & Act Progression with current-Act highlight, collapsible FAQs & Troubleshooting accordion, Ascendancy Order & Respec Notes, Passive & Anoint Notes, collapsible Overview & Pros/Cons, and a validated `Open on Maxroll ↗` link.
+- **Secondary Author Filter Chip (`M9`):** Added a compact `Author Filter ↗` chip in Tab 3's pinned NeverSink footer whenever the active build carries a validated `https://` loot filter link.
+
 ## [0.5.6] - 2027-01-01
 
 ### Per-Build Armor Defense Archetype Filter for PoE 2 Trade2

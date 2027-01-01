@@ -955,6 +955,24 @@ pub fn open_filterblade_url() {
     open_validated_url_in_os_browser(nem_poe2_core::FILTERBLADE_POE2_URL);
 }
 
+/// Validate and open an allowlisted external HTTPS URL (Maxroll guide/planner
+/// or GGG/FilterBlade loot filter link) in the default browser on explicit user
+/// click without spawning a shell.
+pub fn open_validated_external_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        return Err("External link must be a validated HTTPS URL.".to_string());
+    }
+    let safe = nem_poe2_core::validate_maxroll_source_url(trimmed)
+        .or_else(|| nem_poe2_core::normalize_and_validate_loot_filter_url(trimmed))
+        .ok_or_else(|| format!("Blocked unallowlisted or unsafe external URL: {trimmed}"))?;
+    open_validated_url_in_os_browser(&safe);
+    Ok(())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum FetchError {
     Network,

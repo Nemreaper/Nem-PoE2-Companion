@@ -566,6 +566,7 @@ fn render_v05_merged_topbar(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Con
         app.loadout_action_modal = Some(modal);
         app.close_settings_popover();
         app.bonus_drawer_open = false;
+        app.guide_drawer_open = false;
     }
     if duplicate_req {
         app.duplicate_active_build();
@@ -585,6 +586,7 @@ fn render_v05_merged_topbar(app: &mut CompanionApp, ui: &mut Ui, ctx: &egui::Con
         } else {
             app.settings_popover_open = true;
             app.bonus_drawer_open = false;
+            app.guide_drawer_open = false;
             app.offset_popover_open = false;
         }
     }
@@ -979,6 +981,12 @@ fn render_tab1_skills_panel(
     let now = &lookahead.now;
     let eval_lv = now.evaluated_level;
     let display_act = app.session.active_display_act(Some(bracket));
+    let has_guide_notes = app
+        .session
+        .active_build()
+        .is_some_and(|b| crate::modals::build_has_guide_notes(b, bracket));
+    let mut toggle_guide_drawer = false;
+    let mut open_guide_drawer = false;
 
     let has_deficit = tally.is_some_and(|t| {
         t.strength < now.str_req as i32
@@ -1054,21 +1062,73 @@ fn render_tab1_skills_panel(
                 BORDER,
             );
             let h_inner = hdr_rect.shrink2(vec2(14.0, 0.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(h_inner), |ui| {
-                ui.set_clip_rect(hdr_rect.intersect(ui.clip_rect()));
+            let title = format!(
+                "SKILL & SPIRIT GEMS (LV {}–{} · {})",
+                bracket.min_level,
+                bracket.max_level,
+                act_tag.to_uppercase()
+            );
+            let right_controls_w = if has_guide_notes { 150.0 } else { 88.0 };
+            let title_max_x = (h_inner.right() - right_controls_w - 8.0).max(h_inner.left() + 40.0);
+            let title_rect = Rect::from_min_max(h_inner.min, pos2(title_max_x, h_inner.bottom()));
+            let controls_rect = Rect::from_min_max(
+                pos2((h_inner.right() - right_controls_w).max(h_inner.left()), h_inner.top()),
+                h_inner.max,
+            );
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(title_rect), |ui| {
+                ui.set_clip_rect(title_rect.intersect(ui.clip_rect()));
                 ui.horizontal_centered(|ui| {
-                    let title = format!(
-                        "SKILL & SPIRIT GEMS (LV {}–{} · {})",
-                        bracket.min_level,
-                        bracket.max_level,
-                        act_tag.to_uppercase()
-                    );
-                    theme::section_accent_title(ui, &title, 13.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::obsidian_button(ui, "Edit Stage", 28.0, true).clicked() {
-                            *open_edit_stage = true;
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let (bar_r, _) = ui.allocate_exact_size(vec2(3.0, 13.0), Sense::hover());
+                    ui.painter()
+                        .rect_filled(bar_r, CornerRadius::same(1), BRAND);
+                    ui.add(
+                        egui::Label::new(RichText::new(&title).font(semi(13.0)).color(INK))
+                            .truncate(),
+                    )
+                    .on_hover_text(&title);
+                });
+            });
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(controls_rect), |ui| {
+                ui.set_clip_rect(controls_rect.intersect(ui.clip_rect()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if theme::obsidian_button(ui, "Edit Stage", 28.0, true).clicked() {
+                        *open_edit_stage = true;
+                    }
+                    if has_guide_notes {
+                        let guide_active = app.guide_drawer_open;
+                        let guide_btn = egui::Button::new(
+                            RichText::new("Guide").font(semi(12.0)).color(if guide_active {
+                                BRAND_TEXT_LIGHT
+                            } else {
+                                INK_BODY
+                            }),
+                        )
+                        .fill(if guide_active {
+                            BRAND_SOFT
+                        } else {
+                            BG_ELEVATED
+                        })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if guide_active { BRAND } else { BORDER_STRONG },
+                        ))
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(vec2(56.0, 28.0));
+                        if ui
+                            .add(guide_btn)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(
+                                "Open Guide Notes drawer (Skills, Gear, FAQs, Ascendancy & Overview)",
+                            )
+                            .clicked()
+                        {
+                            toggle_guide_drawer = true;
                         }
-                    });
+                    }
                 });
             });
 
@@ -1178,6 +1238,17 @@ fn render_tab1_skills_panel(
                                 })
                                 .response;
                             floor_resp.on_hover_text(&floor_tooltip);
+
+                            // M1: Inline collapsible "Combos & Rotation" strip (hidden when empty).
+                            if let Some(raw_rot) = bracket
+                                .stage_sections
+                                .get("rotations")
+                                .map(String::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                render_combos_rotation_strip(app, ui, cw, raw_rot);
+                            }
 
                             // Active Skill Gem Cards (`#1E1E1E` + neutral `#282828` support chips + `6px` STR/DEX/INT dots + `2px` nesting rail).
                             if bracket.skill_links.is_empty() {
@@ -1414,7 +1485,7 @@ fn render_tab1_skills_panel(
 
                     if has_tip {
                         let mut job = egui::text::LayoutJob::default();
-                        job.wrap.max_width = fw;
+                        job.wrap.max_width = (fw - 12.0).max(120.0);
                         job.append(
                             &format!("Act {display_act} Tip: "),
                             0.0,
@@ -1433,10 +1504,167 @@ fn render_tab1_skills_panel(
                                 ..Default::default()
                             },
                         );
-                        ui.label(job);
+                        let tip_frame = Frame::new()
+                            .fill(Color32::TRANSPARENT)
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(6, 3))
+                            .show(ui, |ui| {
+                                ui.set_width((fw - 12.0).max(120.0));
+                                ui.add(egui::Label::new(job).selectable(false))
+                            });
+                        let tip_resp = ui.interact(
+                            tip_frame.response.rect,
+                            ui.scope_id().with("tab1_act_tip_open_guide"),
+                            Sense::click(),
+                        );
+                        if tip_resp.hovered() {
+                            ui.painter().rect_stroke(
+                                tip_frame.response.rect,
+                                CornerRadius::same(6),
+                                Stroke::new(1.0, BORDER_STRONG),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        if tip_resp
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Click to open Guide Notes drawer")
+                            .clicked()
+                        {
+                            open_guide_drawer = true;
+                        }
                     }
                 });
         });
+
+    if toggle_guide_drawer {
+        app.toggle_guide_drawer();
+    } else if open_guide_drawer {
+        app.open_guide_drawer();
+    }
+}
+
+/// Parses `stage_sections["rotations"]` lines into `(name, chain)` pairs.
+fn parse_rotation_entries(raw: &str) -> Vec<(&str, &str)> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|line| {
+            if let Some((name, chain)) = line.split_once(':') {
+                let n = name.trim();
+                let c = chain.trim();
+                if !n.is_empty() && !c.is_empty() {
+                    return (n, c);
+                }
+            }
+            ("Rotation", line)
+        })
+        .collect()
+}
+
+/// M1: Inline collapsible "Combos & Rotation" strip above Tab 1 Skill Cards.
+/// Collapsed by default to a compact 1-line summary chip; expands inline on click.
+fn render_combos_rotation_strip(app: &mut CompanionApp, ui: &mut Ui, width: f32, raw_rot: &str) {
+    let entries = parse_rotation_entries(raw_rot);
+    if entries.is_empty() {
+        return;
+    }
+
+    let expanded = app.rotations_strip_expanded;
+    let mut toggle_req = false;
+
+    Frame::new()
+        .fill(BG_ELEVATED)
+        .stroke(Stroke::new(
+            1.0,
+            if expanded {
+                BORDER_STRONG
+            } else {
+                BORDER_SUBTLE
+            },
+        ))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            let iw = (width - 26.0).max(150.0);
+            ui.set_width(iw);
+            ui.set_max_width(iw);
+            ui.spacing_mut().item_spacing.y = 6.0;
+
+            let (first_name, first_chain) = entries[0];
+            let extra_count = entries.len().saturating_sub(1);
+            let chevron = if expanded { "▾" } else { "▸" };
+
+            let hdr_resp = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(
+                        RichText::new(format!("{chevron} COMBOS & ROTATION"))
+                            .font(semi(12.0))
+                            .color(BRONZE),
+                    );
+                    if !expanded {
+                        let summary_budget = ((iw - 190.0) / 6.8).clamp(18.0, 56.0) as usize;
+                        let primary_preview =
+                            truncate_label(&format!("{first_name}: {first_chain}"), summary_budget);
+                        let summary_text = if extra_count > 0 {
+                            format!("· {primary_preview} · +{extra_count}")
+                        } else {
+                            format!("· {primary_preview}")
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(summary_text).font(body(12.0)).color(INK_BODY),
+                            )
+                            .truncate()
+                            .selectable(false),
+                        );
+                    }
+                })
+                .response;
+
+            let click_rect = hdr_resp.rect.union(Rect::from_min_size(
+                hdr_resp.rect.min,
+                vec2(iw, hdr_resp.rect.height()),
+            ));
+            let interact = ui.interact(
+                click_rect,
+                ui.scope_id().with("m1_combos_rotation_toggle"),
+                Sense::click(),
+            );
+            if interact
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(if expanded {
+                    "Collapse skill rotations"
+                } else {
+                    "Expand skill rotations & combo steps"
+                })
+                .clicked()
+            {
+                toggle_req = true;
+            }
+
+            if expanded {
+                let (div, _) = ui.allocate_exact_size(vec2(iw, 1.0), Sense::hover());
+                ui.painter().rect_filled(div, 0.0, BORDER_SUBTLE);
+
+                for (name, chain) in &entries {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
+                        theme::tag_badge(ui, name, BRAND_TEXT_LIGHT, BRAND_SOFT, BRAND);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(*chain).font(body(13.0)).color(INK_BODY),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
+            }
+        });
+
+    if toggle_req {
+        app.rotations_strip_expanded = !app.rotations_strip_expanded;
+    }
 }
 
 fn build_floor_metrics_job(
