@@ -13,7 +13,9 @@ use std::time::Duration;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 use nem_poe2_core::{AppPaths, parse_maxroll_planner_json_with_warnings};
 use nem_poe2_window::app::{AppTab, CompanionApp};
-use nem_poe2_window::modals::{render_campaign_bonuses_drawer, render_guide_notes_drawer};
+use nem_poe2_window::modals::{
+    render_campaign_bonuses_drawer, render_edit_stage_drawer, render_guide_notes_drawer,
+};
 use nem_poe2_window::tabs::render_full_shell;
 
 static LAUNCHED_URLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -72,6 +74,7 @@ fn run_frame_with_input(
         render_full_shell(app, ui);
         render_campaign_bonuses_drawer(app, &c);
         render_guide_notes_drawer(app, &c);
+        render_edit_stage_drawer(app, &c);
     });
     out.textures_delta.clear();
     let mut boxes = Vec::new();
@@ -155,6 +158,26 @@ fn build_rich_maxroll_env(with_rotations: bool, with_filter: bool) -> serde_json
         serde_json::json!([])
     };
 
+    let mut skills_children = vec![serde_json::json!({
+        "type": "paragraph",
+        "children": [{ "type": "text", "text": "Keep Herald of Thunder active at all times." }]
+    })];
+    if with_rotations {
+        skills_children.push(serde_json::json!({
+            "type": "rotation-container",
+            "children": [
+                { "type": "rotation-title", "children": [{ "type": "text", "text": "Boss Opener" }] },
+                {
+                    "type": "rotation",
+                    "data": {
+                        "opener": [{ "entity": { "name": "Sniper's Mark" }, "hint": "Pre-cast" }],
+                        "loop": [{ "entity": { "name": "Explosive Spear" } }]
+                    }
+                }
+            ]
+        }));
+    }
+
     let data = serde_json::json!({
         "activeProfile": 0,
         "globalNotes": {
@@ -212,22 +235,7 @@ fn build_rich_maxroll_env(with_rotations: bool, with_filter: bool) -> serde_json
             "widgetNotes": {
                 "skills": {
                     "root": {
-                        "children": [
-                            { "type": "paragraph", "children": [{ "type": "text", "text": "Keep Herald of Thunder active at all times." }] },
-                            {
-                                "type": "rotation-container",
-                                "children": [
-                                    { "type": "rotation-title", "children": [{ "type": "text", "text": "Boss Opener" }] },
-                                    {
-                                        "type": "rotation",
-                                        "data": {
-                                            "opener": [{ "entity": { "name": "Sniper's Mark" }, "hint": "Pre-cast" }],
-                                            "loop": [{ "entity": { "name": "Explosive Spear" } }]
-                                        }
-                                    }
-                                ]
-                            }
-                        ]
+                        "children": skills_children
                     }
                 },
                 "skillPriority": {
@@ -315,41 +323,57 @@ fn m1_combos_rotation_strip_hidden_when_empty_collapsed_by_default_and_expands_o
         "M1: Combos & Rotation strip must be hidden when bracket has no rotation data"
     );
 
-    // 2. Build WITH rotations -> collapsed 1-line chip by default, expands inline on click.
+    // 2. Build WITH rotations -> expanded by default (`V060`), collapses on click and persists per build.
     let rot_env = build_rich_maxroll_env(true, false);
     let parsed_rot =
         parse_maxroll_planner_json_with_warnings(&rot_env.to_string(), None, None).unwrap();
     let (rot_id, _) = app.session.register_imported_build(parsed_rot.pack, false);
-    app.select_build_and_sync(rot_id);
-    assert!(!app.rotations_strip_expanded);
+    app.select_build_and_sync(rot_id.clone());
+    assert!(
+        app.rotations_strip_expanded,
+        "M1 (V060): Combos & Rotation strip must default to expanded when rotations exist"
+    );
 
     let _ = run_frame_with_input(&ctx, &mut app, size, vec![]);
-    let boxes_collapsed = run_frame_with_input(&ctx, &mut app, size, vec![]);
-    let chip_rect = boxes_collapsed
+    let boxes_expanded = run_frame_with_input(&ctx, &mut app, size, vec![]);
+    let chip_rect = boxes_expanded
         .iter()
         .find(|(t, _)| t.contains("COMBOS & ROTATION"))
         .map(|(_, r)| *r)
-        .expect("M1: collapsed Combos & Rotation chip must render when rotations exist");
-    assert!(
-        boxes_collapsed.iter().any(|(t, _)| t.contains("+1")),
-        "M1: collapsed chip should summarize extra rotations (+1)"
-    );
-    assert!(
-        !boxes_collapsed
-            .iter()
-            .any(|(t, _)| t.contains("Storm Lance (Apply Shock)")),
-        "M1: expanded rotation details must stay hidden while collapsed"
-    );
-
-    // Click to expand inline.
-    let boxes_expanded = click_at(&ctx, &mut app, size, chip_rect.center());
-    assert!(app.rotations_strip_expanded);
+        .expect("M1: expanded Combos & Rotation header must render when rotations exist");
     assert!(
         boxes_expanded
             .iter()
             .any(|(t, _)| t.contains("Storm Lance (Apply Shock) -> Explosive Spear x3")),
-        "M1: clicking strip must expand inline to show Single Target chain with x3 and hint, got: {:?}",
+        "M1: expanded strip must immediately show Single Target chain with x3 and hint, got: {:?}",
         boxes_expanded.iter().map(|(t, _)| t).collect::<Vec<_>>()
+    );
+    assert!(
+        boxes_expanded
+            .iter()
+            .any(|(t, _)| t.contains("Boss Opener (Opener)")),
+        "M1: expanded strip must include Lexical rotation-container canonical Opener entry"
+    );
+
+    // Click to collapse inline and verify collapse persists in session.
+    let boxes_collapsed = click_at(&ctx, &mut app, size, chip_rect.center());
+    assert!(!app.rotations_strip_expanded);
+    assert!(app.session.is_rotations_strip_collapsed(&rot_id));
+    assert!(
+        !boxes_collapsed
+            .iter()
+            .any(|(t, _)| t.contains("Storm Lance (Apply Shock)")),
+        "M1: rotation details must stay hidden after user collapses strip"
+    );
+
+    // Click again to re-expand inline.
+    let boxes_reexpanded = click_at(&ctx, &mut app, size, chip_rect.center());
+    assert!(app.rotations_strip_expanded);
+    assert!(!app.session.is_rotations_strip_collapsed(&rot_id));
+    assert!(
+        boxes_reexpanded
+            .iter()
+            .any(|(t, _)| t.contains("Storm Lance (Apply Shock) -> Explosive Spear x3"))
     );
 }
 
@@ -659,14 +683,15 @@ fn ad1_switching_builds_resets_guide_drawer_and_rotation_strip_state() {
         parse_maxroll_planner_json_with_warnings(&env_b.to_string(), None, None).unwrap();
     let (id_b, _) = app.session.register_imported_build(parsed_b.pack, false);
 
-    app.select_build_and_sync(id_a);
+    app.select_build_and_sync(id_a.clone());
     app.guide_drawer_open = true;
     app.guide_drawer_overview_expanded = true;
     app.guide_drawer_open_faqs.insert(0);
     app.guide_drawer_open_faqs.insert(1);
     app.rotations_strip_expanded = true;
 
-    app.select_build_and_sync(id_b);
+    // Switching to fresh build B (which has rotations and no persisted collapse) -> expanded == true!
+    app.select_build_and_sync(id_b.clone());
 
     assert!(
         !app.guide_drawer_open,
@@ -681,8 +706,87 @@ fn ad1_switching_builds_resets_guide_drawer_and_rotation_strip_state() {
         "AD1: guide_drawer_open_faqs must clear on build switch"
     );
     assert!(
+        app.rotations_strip_expanded,
+        "AD1 (V060 R2): fresh build B with rotations must default to rotations_strip_expanded == true"
+    );
+
+    // Explicitly collapse build B, switch away to A, then switch back to B -> stays collapsed (`false`)!
+    app.toggle_rotations_strip_expanded();
+    assert!(!app.rotations_strip_expanded);
+    app.select_build_and_sync(id_a);
+    assert!(app.rotations_strip_expanded);
+    app.select_build_and_sync(id_b);
+    assert!(
         !app.rotations_strip_expanded,
-        "AD1: rotations_strip_expanded must reset on build switch"
+        "AD1 (V060 R2): explicitly collapsed build B must remain collapsed when switching back"
+    );
+}
+
+#[test]
+fn v058_ticket03_bundled_starters_rotations_guide_button_and_edit_stage_save() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (ctx, mut app) = build_isolated_app(&temp);
+    let size = Vec2::new(1280.0, 820.0);
+
+    // 1. All 3 bundled starters render expanded COMBOS & ROTATION immediately on Tab 1.
+    for starter_id in [
+        "eclipse_blade_assassin",
+        "ice_shot_deadeye",
+        "minion_army_spirit_walker",
+    ] {
+        app.select_build_and_sync(starter_id.to_string());
+        app.active_tab = AppTab::LevelingGuide;
+        assert!(
+            app.rotations_strip_expanded,
+            "bundled starter {starter_id} must start with rotations strip expanded"
+        );
+        let _ = run_frame_with_input(&ctx, &mut app, size, vec![]);
+        let boxes = run_frame_with_input(&ctx, &mut app, size, vec![]);
+        assert!(
+            boxes.iter().any(|(t, _)| t.contains("COMBOS & ROTATION")),
+            "bundled starter {starter_id} must render COMBOS & ROTATION on Tab 1"
+        );
+    }
+
+    // 2. Rotations-only build shows Guide Notes button (`build_has_guide_notes == true`) and non-blank drawer.
+    let (blank_id, _) =
+        app.session
+            .create_blank_loadout("Rotations Only", "Ranger", Some("Deadeye"), None);
+    app.select_build_and_sync(blank_id.clone());
+    assert!(!nem_poe2_window::modals::build_has_guide_notes(
+        app.session.active_build().unwrap(),
+        &app.session.active_build().unwrap().brackets[0]
+    ));
+
+    // Open Edit Stage, populate rotations, click Save Stage -> immediately updates Tab 1 and Guide button!
+    app.open_edit_stage_drawer(0);
+    app.edit_stage_draft
+        .as_mut()
+        .unwrap()
+        .stage_sections
+        .insert(
+            "rotations".to_string(),
+            "Clear: Ice Shot -> Escape Shot\nBoss: Freezing Mark -> Snipe".to_string(),
+        );
+    let _ = run_frame_with_input(&ctx, &mut app, size, vec![]);
+    let drawer_boxes = run_frame_with_input(&ctx, &mut app, size, vec![]);
+    let save_rect = drawer_boxes
+        .iter()
+        .find(|(t, _)| t == "Save Stage")
+        .map(|(_, r)| *r)
+        .expect("Edit Stage must show Save Stage button");
+    let after_save = click_at(&ctx, &mut app, size, save_rect.center());
+    assert!(!app.edit_stage_drawer_open);
+    let saved_build = app.session.active_build().unwrap();
+    assert!(nem_poe2_window::modals::build_has_guide_notes(
+        saved_build,
+        &saved_build.brackets[0]
+    ));
+    assert!(app.rotations_strip_expanded);
+    assert!(
+        after_save
+            .iter()
+            .any(|(t, _)| t.contains("Ice Shot -> Escape Shot"))
     );
 }
 

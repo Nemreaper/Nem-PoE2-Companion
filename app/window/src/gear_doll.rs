@@ -20,12 +20,15 @@ use eframe::egui::{
     Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2,
 };
 use nem_poe2_core::{
-    ArmorDefenseArchetype, EquippedGearTotals, EquippedItem, EquippedSlot, EquippedSlotEvaluation,
-    GearEvaluationSummary, GearSlotPriority, ItemRarity, LevelBracket, NeverSinkStrictness,
-    ResistanceKind, SlotUpgradeGrade, Trade2Status, WeaponSet,
+    AffixAvailability, ArmorDefenseArchetype, EquippedGearTotals, EquippedItem, EquippedSlot,
+    EquippedSlotEvaluation, GearEvaluationSummary, GearSlotPriority, GoodToHaveCandidate,
+    ItemRarity, LevelBracket, LevelBracketTier, MAX_BUILD_PRIORITY_STATS, MAX_GOOD_TO_HAVE_STATS,
+    MAX_TRADE2_STATS_PER_QUERY, NeverSinkStrictness, ResistanceKind, SlotUpgradeGrade,
+    Trade2CountMatchRule, Trade2SlotUserPrefs, Trade2Status, WeaponSet,
     aggregate_equipped_totals_for_weapon_set, default_armor_defense_archetype_for_build,
-    effective_armor_defense_archetype, is_generic_elemental_resistance_priority,
-    normalize_stat_phrase, resolve_trade2_stat_id,
+    effective_armor_defense_archetype, evaluate_affix, format_affix_range, format_scaled_roll,
+    is_generic_elemental_resistance_priority, is_min_prefill_exempt, normalize_stat_phrase,
+    parse_scaled_roll_input, resolve_auto_count_min, resolve_trade2_stat_id,
 };
 
 use crate::app::{CompanionApp, now_unix_ms};
@@ -240,6 +243,7 @@ pub fn render_gear_and_trade_tab(
     let mut toggle_instant_buyout_req = false;
     let mut toggle_stat_use_req: Option<(EquippedSlot, usize, usize)> = None;
     let mut set_armor_defense_req: Option<Option<ArmorDefenseArchetype>> = None;
+    let mut v060_actions = Trade2V060Actions::default();
 
     let flex_target = app.active_resistance_flex_target();
     let has_pob2_gear = app
@@ -466,6 +470,7 @@ pub fn render_gear_and_trade_tab(
                         &mut toggle_instant_buyout_req,
                         &mut toggle_stat_use_req,
                         &mut set_armor_defense_req,
+                        &mut v060_actions,
                     );
                 },
             );
@@ -520,6 +525,7 @@ pub fn render_gear_and_trade_tab(
                     &mut toggle_instant_buyout_req,
                     &mut toggle_stat_use_req,
                     &mut set_armor_defense_req,
+                    &mut v060_actions,
                 );
             });
     }
@@ -538,6 +544,24 @@ pub fn render_gear_and_trade_tab(
     }
     if let Some((slot, rank_idx, total)) = toggle_stat_use_req {
         app.toggle_trade2_stat_included(slot, rank_idx, total);
+    }
+    if let Some((slot, disabled)) = v060_actions.set_level_gate {
+        app.set_trade2_level_gate_disabled(slot, disabled);
+    }
+    if let Some((slot, rule)) = v060_actions.set_match_rule {
+        app.set_trade2_count_match_rule(slot, rule);
+    }
+    if let Some((slot, phrase)) = v060_actions.toggle_gth_phrase {
+        app.toggle_trade2_good_to_have(slot, &phrase);
+    }
+    if let Some(slot) = v060_actions.swap_gth_slot {
+        app.swap_locked_priority_for_good_to_have(slot);
+    }
+    if let Some((slot, currently_expanded)) = v060_actions.toggle_gth_expand {
+        app.toggle_trade2_gth_expanded(slot, currently_expanded);
+    }
+    for (slot, stat_id, val) in v060_actions.min_overrides {
+        app.set_trade2_stat_min_override(slot, &stat_id, val);
     }
     if let Some((raw, target)) = do_drawer_parse {
         app.sync_selected_paper_doll_slot_to_active_weapon_set();
@@ -1182,6 +1206,16 @@ fn doll_tile_label(slot: EquippedSlot) -> &'static str {
     }
 }
 
+#[derive(Default)]
+struct Trade2V060Actions {
+    set_level_gate: Option<(EquippedSlot, bool)>,
+    set_match_rule: Option<(EquippedSlot, Trade2CountMatchRule)>,
+    toggle_gth_phrase: Option<(EquippedSlot, String)>,
+    swap_gth_slot: Option<EquippedSlot>,
+    toggle_gth_expand: Option<(EquippedSlot, bool)>,
+    min_overrides: Vec<(EquippedSlot, String, Option<i32>)>,
+}
+
 // ---------------------------------------------------------------------------
 // 3. Right Pane: Equal-Height Slot Inspector & Trade2 + Pinned NeverSink Footer
 // ---------------------------------------------------------------------------
@@ -1217,6 +1251,7 @@ fn render_selected_slot_inspector(
     toggle_instant_buyout_req: &mut bool,
     toggle_stat_use_req: &mut Option<(EquippedSlot, usize, usize)>,
     set_armor_defense_req: &mut Option<Option<ArmorDefenseArchetype>>,
+    v060_actions: &mut Trade2V060Actions,
 ) {
     let slot = app.selected_paper_doll_slot;
     let equipped = equipped_map.get(&slot);
@@ -1662,13 +1697,12 @@ fn render_selected_slot_inspector(
                                 });
                             }
 
-                            // 3. Single Wrapping Dynamic Trade2 Query-Parameter Chip Bar (100% synced with 5-stat query cap!).
+                            // 3. Single Wrapping Dynamic Trade2 Query-Parameter Chip Bar (6+6=12 pool!).
                             let plan = app.build_trade2_plan_for_equipped_slot(slot);
-                            let total_stat_cnt =
-                                priority.map(|gp| gp.ranked_stats.len().min(6)).unwrap_or(0);
-                            let checked_stat_cnt = priority
-                                .map(|gp| app.effective_trade2_stat_indices(slot, gp).len())
-                                .unwrap_or(0);
+                            let prefs = app.trade2_slot_prefs_or_default(slot);
+                            let checked_total = plan.mapped_stats.len();
+                            let clvl = plan.affix_eval_level;
+                            let tier_label = LevelBracketTier::from_level(clvl).display_label();
 
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
@@ -1683,106 +1717,300 @@ fn render_selected_slot_inspector(
                                 if let Some(defense) = plan.armor_defense {
                                     query_param_chip(ui, Some("Defense:"), defense.short_label());
                                 }
-                                if let Some(base) = priority.and_then(|gp| gp.recommended_base.as_deref()) {
-                                    let clean_base = base
-                                        .split('(')
-                                        .next()
-                                        .unwrap_or(base)
-                                        .trim();
+                                if let Some(base) =
+                                    priority.and_then(|gp| gp.recommended_base.as_deref())
+                                {
+                                    let clean_base =
+                                        base.split('(').next().unwrap_or(base).trim();
                                     if !clean_base.is_empty() {
                                         query_param_chip(ui, Some("Base:"), clean_base);
                                     }
                                 }
-                                if let Some(lvl) = plan.req_level_max {
+                                if prefs.level_gate_disabled {
+                                    query_param_chip(ui, None, "Lv: Any (Show All)");
+                                } else if let Some(lvl) = plan.req_level_max {
                                     query_param_chip(ui, None, &format!("Lv ≤ {lvl}"));
                                 }
+                                query_param_chip(ui, Some("Tier:"), tier_label);
                                 if let Some(fee) = plan.gold_fee_max {
                                     query_param_chip(ui, Some("Fee:"), &format!("≤ {fee}"));
                                 }
-                                if total_stat_cnt > 0 {
-                                    query_param_chip(
-                                        ui,
-                                        Some("Stats:"),
-                                        &format!("{checked_stat_cnt}/{total_stat_cnt} checked"),
-                                    );
-                                }
+                                query_param_chip(
+                                    ui,
+                                    Some("Stats:"),
+                                    &format!("{checked_total}/{MAX_TRADE2_STATS_PER_QUERY}"),
+                                );
                             });
 
-                            // 3b. Compact Per-Build Armor Defense Archetype selector (`v0.5.6`).
-                            if let Some(pack) = app.session.active_build() {
-                                let class_default =
-                                    default_armor_defense_archetype_for_build(pack);
-                                let effective = effective_armor_defense_archetype(pack);
-                                let is_overridden = pack.armor_defense_archetype.is_some();
-                                let combo_w = (body_w - 150.0).clamp(150.0, 250.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                                    ui.label(
-                                        RichText::new("Build Armor:")
-                                            .font(semi(12.0))
-                                            .color(INK_MUTED),
-                                    );
-                                    let selected_label = if effective == class_default {
-                                        format!("{} (Default)", effective.display_label())
-                                    } else {
-                                        effective.display_label().to_string()
-                                    };
-                                    let mut chosen = effective;
-                                    egui::ComboBox::from_id_salt("v056_build_armor_archetype_combo")
-                                        .selected_text(
-                                            RichText::new(selected_label).font(body(12.0)).color(INK),
-                                        )
-                                        .width(combo_w)
-                                        .show_ui(ui, |ui| {
-                                            for &arch in &ArmorDefenseArchetype::ALL {
-                                                let lbl = if arch == class_default {
-                                                    format!("{} (Default)", arch.display_label())
-                                                } else {
-                                                    arch.display_label().to_string()
-                                                };
-                                                ui.selectable_value(&mut chosen, arch, lbl);
+                            // 3b. Consolidated Query Controls Strip (`Build Armor` + `Match rule` + `Level Gate`).
+                            Frame::new()
+                                .fill(Color32::from_rgb(0x14, 0x14, 0x14))
+                                .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                                .corner_radius(CornerRadius::same(7))
+                                .inner_margin(Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    let ctrl_w = (body_w - 18.0).max(160.0);
+                                    ui.set_width(ctrl_w);
+                                    ui.set_max_width(ctrl_w);
+                                    ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+
+                                    let auto_k =
+                                        resolve_auto_count_min(checked_total, clvl).unwrap_or(1);
+                                    let current_rule = prefs.count_match_rule;
+
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+
+                                        if let Some(pack) = app.session.active_build() {
+                                            let class_default =
+                                                default_armor_defense_archetype_for_build(pack);
+                                            let effective = effective_armor_defense_archetype(pack);
+                                            let is_overridden =
+                                                pack.armor_defense_archetype.is_some();
+                                            let combo_w = (ctrl_w - 160.0).clamp(130.0, 185.0);
+                                            ui.label(
+                                                RichText::new("Build Armor:")
+                                                    .font(semi(12.0))
+                                                    .color(INK_MUTED),
+                                            );
+                                            let selected_label = if effective == class_default {
+                                                format!("{} (Default)", effective.display_label())
+                                            } else {
+                                                effective.display_label().to_string()
+                                            };
+                                            let mut chosen = effective;
+                                            egui::ComboBox::from_id_salt(
+                                                "v056_build_armor_archetype_combo",
+                                            )
+                                            .selected_text(
+                                                RichText::new(selected_label)
+                                                    .font(body(12.0))
+                                                    .color(INK),
+                                            )
+                                            .width(combo_w)
+                                            .show_ui(ui, |ui| {
+                                                for &arch in &ArmorDefenseArchetype::ALL {
+                                                    let lbl = if arch == class_default {
+                                                        format!(
+                                                            "{} (Default)",
+                                                            arch.display_label()
+                                                        )
+                                                    } else {
+                                                        arch.display_label().to_string()
+                                                    };
+                                                    ui.selectable_value(&mut chosen, arch, lbl);
+                                                }
+                                            });
+                                            if chosen != effective {
+                                                *set_armor_defense_req = Some(Some(chosen));
                                             }
-                                        });
-                                    if chosen != effective {
-                                        *set_armor_defense_req = Some(Some(chosen));
-                                    }
-                                    if is_overridden {
-                                        let reset_btn = egui::Button::new(
-                                            RichText::new("Reset")
+                                            if is_overridden {
+                                                let reset_btn = egui::Button::new(
+                                                    RichText::new("Reset")
+                                                        .font(semi(12.0))
+                                                        .color(INK_BODY),
+                                                )
+                                                .fill(BG_ELEVATED)
+                                                .stroke(Stroke::new(1.0, BORDER_STRONG))
+                                                .corner_radius(CornerRadius::same(4))
+                                                .min_size(vec2(0.0, 22.0));
+                                                if ui
+                                                    .add(reset_btn)
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .on_hover_text(format!(
+                                                        "Restore class default ({})",
+                                                        class_default.display_label()
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    *set_armor_defense_req = Some(None);
+                                                }
+                                            } else {
+                                                let auto_galley = ui.fonts_mut(|f| {
+                                                    f.layout_no_wrap(
+                                                        "Auto".to_string(),
+                                                        semi(12.0),
+                                                        INK_MUTED,
+                                                    )
+                                                });
+                                                let (ar, _) = ui.allocate_exact_size(
+                                                    vec2(auto_galley.size().x + 12.0, 22.0),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().rect_filled(
+                                                    ar,
+                                                    CornerRadius::same(4),
+                                                    BG_ELEVATED,
+                                                );
+                                                ui.painter().rect_stroke(
+                                                    ar,
+                                                    CornerRadius::same(4),
+                                                    Stroke::new(1.0, BORDER),
+                                                    StrokeKind::Inside,
+                                                );
+                                                ui.painter().galley(
+                                                    pos2(
+                                                        ar.left() + 6.0,
+                                                        ar.center().y - auto_galley.size().y * 0.5,
+                                                    ),
+                                                    auto_galley,
+                                                    INK_MUTED,
+                                                );
+                                            }
+                                        }
+
+                                        // Match rule ComboBox (`Auto (At least K)`, `At least 1..N`, `Strict AND`).
+                                        let rule_label = match current_rule {
+                                            Trade2CountMatchRule::Auto => {
+                                                format!("Auto (At least {auto_k})")
+                                            }
+                                            Trade2CountMatchRule::AtLeast(k) => {
+                                                let clamped = (k as usize)
+                                                    .clamp(1, checked_total.max(1));
+                                                format!("At least {clamped}")
+                                            }
+                                            Trade2CountMatchRule::StrictAnd => {
+                                                "Strict AND".to_string()
+                                            }
+                                        };
+                                        ui.label(
+                                            RichText::new("Match rule:")
                                                 .font(semi(12.0))
-                                                .color(INK_BODY),
+                                                .color(INK_MUTED),
+                                        );
+                                        let mut chosen_rule = current_rule;
+                                        egui::ComboBox::from_id_salt("v058_trade2_match_rule_combo")
+                                            .selected_text(
+                                                RichText::new(rule_label)
+                                                    .font(body(12.0))
+                                                    .color(INK),
+                                            )
+                                            .width(126.0)
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut chosen_rule,
+                                                    Trade2CountMatchRule::Auto,
+                                                    format!("Auto (At least {auto_k})"),
+                                                );
+                                                let max_k = checked_total
+                                                    .clamp(1, MAX_TRADE2_STATS_PER_QUERY)
+                                                    as u8;
+                                                for k in 1..=max_k {
+                                                    ui.selectable_value(
+                                                        &mut chosen_rule,
+                                                        Trade2CountMatchRule::AtLeast(k),
+                                                        format!("At least {k}"),
+                                                    );
+                                                }
+                                                ui.selectable_value(
+                                                    &mut chosen_rule,
+                                                    Trade2CountMatchRule::StrictAnd,
+                                                    "Strict AND (All)",
+                                                );
+                                            });
+                                        if chosen_rule != current_rule {
+                                            v060_actions.set_match_rule = Some((slot, chosen_rule));
+                                        }
+
+                                        // Level Gate segmented toggle (`Auto | Show All`) — direct buttons so `horizontal_wrapped` wraps cleanly without Frame overflow.
+                                        ui.label(
+                                            RichText::new("Level Gate:")
+                                                .font(semi(12.0))
+                                                .color(INK_MUTED),
+                                        );
+                                        let gate_auto_on = !prefs.level_gate_disabled;
+                                        let auto_btn = egui::Button::new(
+                                            RichText::new("Auto")
+                                                .font(semi(12.0))
+                                                .color(if gate_auto_on {
+                                                    BRONZE
+                                                } else {
+                                                    INK_MUTED
+                                                }),
                                         )
-                                        .fill(BG_ELEVATED)
-                                        .stroke(Stroke::new(1.0, BORDER_STRONG))
-                                        .corner_radius(CornerRadius::same(4))
+                                        .fill(if gate_auto_on { BRAND_SOFT } else { BG_VOID })
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if gate_auto_on { BRAND_BORDER } else { BORDER },
+                                        ))
+                                        .corner_radius(CornerRadius {
+                                            nw: 4,
+                                            sw: 4,
+                                            ne: 0,
+                                            se: 0,
+                                        })
                                         .min_size(vec2(0.0, 22.0));
                                         if ui
-                                            .add(reset_btn)
+                                            .add(auto_btn)
                                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .on_hover_text(format!(
-                                                "Restore class default ({})",
-                                                class_default.display_label()
-                                            ))
+                                            .on_hover_text(
+                                                "Filter Trade2 by equippable level and hide unrollable affixes",
+                                            )
                                             .clicked()
+                                            && !gate_auto_on
                                         {
-                                            *set_armor_defense_req = Some(None);
+                                            v060_actions.set_level_gate = Some((slot, false));
                                         }
-                                    } else {
+
+                                        let all_btn = egui::Button::new(
+                                            RichText::new("Show All")
+                                                .font(semi(12.0))
+                                                .color(if !gate_auto_on {
+                                                    BRONZE
+                                                } else {
+                                                    INK_MUTED
+                                                }),
+                                        )
+                                        .fill(if !gate_auto_on { BRAND_SOFT } else { BG_VOID })
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if !gate_auto_on { BRAND_BORDER } else { BORDER },
+                                        ))
+                                        .corner_radius(CornerRadius {
+                                            nw: 0,
+                                            sw: 0,
+                                            ne: 4,
+                                            se: 4,
+                                        })
+                                        .min_size(vec2(0.0, 22.0));
+                                        if ui
+                                            .add(all_btn)
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(
+                                                "Pre-shop future upgrades (omits level cap and unlocks all affixes)",
+                                            )
+                                            .clicked()
+                                            && gate_auto_on
+                                        {
+                                            v060_actions.set_level_gate = Some((slot, true));
+                                        }
+                                    });
+
+                                    if current_rule == Trade2CountMatchRule::StrictAnd
+                                        && checked_total >= 4
+                                    {
                                         Frame::new()
-                                            .fill(BG_ELEVATED)
-                                            .stroke(Stroke::new(1.0, BORDER))
+                                            .fill(GOLD_SOFT)
+                                            .stroke(Stroke::new(
+                                                1.0,
+                                                Color32::from_rgb(0x59, 0x46, 0x18),
+                                            ))
                                             .corner_radius(CornerRadius::same(4))
                                             .inner_margin(Margin::symmetric(6, 2))
                                             .show(ui, |ui| {
-                                                ui.label(
-                                                    RichText::new("Auto")
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(
+                                                            "Strict AND with 4+ stats may return 0 listings",
+                                                        )
                                                         .font(semi(12.0))
-                                                        .color(INK_MUTED),
+                                                        .color(GOLD_TXT),
+                                                    )
+                                                    .wrap(),
                                                 );
                                             });
                                     }
                                 });
-                            }
 
                             // Optional Gold Unique CTA when active bracket lists a leveling unique.
                             if let Some(uniq) = priority.and_then(|gp| gp.leveling_unique.as_ref()) {
@@ -1951,9 +2179,10 @@ fn render_selected_slot_inspector(
                                 render_inline_paste_box_drawer(app, ui, body_w, do_drawer_parse);
                             }
 
-                            // 5. Uniform `#1`–`#6` Build Stat Priorities Card (all 6 equal brightness/size + `USE` checkboxes + `YOURS` + `TARGET`/`NICE`).
+                            // 5. Uniform `#1`–`#6` Build Stat Priorities Card + Collapsible `GOOD TO HAVES (OPTIONAL)` Card (`V060`).
+                            let mut any_priority_locked = false;
                             if let Some(gp) = priority {
-                                render_build_priorities_card(
+                                any_priority_locked = render_build_priorities_card(
                                     app,
                                     ui,
                                     body_w,
@@ -1963,12 +2192,35 @@ fn render_selected_slot_inspector(
                                     equipped.is_some(),
                                     eval,
                                     flex_target,
+                                    plan.category_option,
+                                    clvl,
+                                    &prefs,
                                     do_trade_unique,
                                     open_edit_ladder_req,
                                     toggle_stat_use_req,
+                                    v060_actions,
                                 );
                             } else if slot.is_flask_or_charm() {
                                 render_flask_charm_tips_card(ui, body_w, slot);
+                            }
+
+                            let gth_candidates =
+                                app.effective_good_to_have_candidates(slot, priority);
+                            if !gth_candidates.is_empty() {
+                                render_good_to_haves_card(
+                                    app,
+                                    ui,
+                                    body_w,
+                                    compact_insp,
+                                    slot,
+                                    priority,
+                                    &gth_candidates,
+                                    any_priority_locked,
+                                    plan.category_option,
+                                    clvl,
+                                    &prefs,
+                                    v060_actions,
+                                );
                             }
 
                             // 6. Compact Top Upgrades quick-jump strip when stale slots exist.
@@ -2767,12 +3019,207 @@ pub fn mod_matches_any_priority(mod_line: &str, priority: Option<&GearSlotPriori
     false
 }
 
-/// Uniform `#1`–`#6` Build Stat Priorities card:
-/// - ALL 6 rows identical brightness & size (`15px` at 1080p, `13px` at `1280×820`)
-/// - Interactive `USE` checkboxes (`16×16` orange-checked), `YOURS` column, `TARGET`/`NICE` tags
+/// Fixed width for the inline `Min:` input / `Any` pill so all 6 rows align vertically (`Click 2 P4`).
+const MIN_CTRL_W: f32 = 56.0;
+/// Fixed width for far-right status pills (`MATCHED` / `TARGET` / `NICE` / `BONUS`) so `Min:` aligns across all rows (`Click 2 P4`).
+const STATUS_PILL_W: f32 = 68.0;
+/// Fixed width for the `YOURS` (`✓` / `—`) indicator column (`Click 2 P4`).
+const YOURS_COL_W: f32 = 16.0;
+
+fn format_range_readout(
+    stat_id: &str,
+    avail: &AffixAvailability,
+    level_gate_disabled: bool,
+) -> (Option<String>, Option<String>) {
+    match avail {
+        AffixAvailability::Available {
+            available_min_x100,
+            available_max_x100,
+            next_tier_min_x100,
+            next_tier_max_x100,
+            next_tier_req_lvl,
+            ..
+        } => {
+            let range_str = format!(
+                "Range: {}",
+                format_affix_range(stat_id, *available_min_x100, *available_max_x100)
+            );
+            let next_tip = match (next_tier_min_x100, next_tier_max_x100, next_tier_req_lvl) {
+                (Some(nmin), Some(nmax), Some(nlvl)) => Some(format!(
+                    "Next tier unlocks at Lv {nlvl}: {}",
+                    format_affix_range(stat_id, *nmin, *nmax)
+                )),
+                _ => None,
+            };
+            (Some(range_str), next_tip)
+        }
+        AffixAvailability::Locked {
+            min_req_lvl,
+            first_tier_min_x100,
+            first_tier_max_x100,
+            ..
+        } => {
+            // Click 2 P1: NEVER emit a dangling/blank "Range: " under Show All!
+            if level_gate_disabled {
+                let first_range =
+                    format_affix_range(stat_id, *first_tier_min_x100, *first_tier_max_x100);
+                (
+                    Some(format!("Range: {first_range} (Lv {min_req_lvl}+)")),
+                    Some(format!("First tier unlocks at Lv {min_req_lvl}")),
+                )
+            } else {
+                (None, None)
+            }
+        }
+        AffixAvailability::Unknown => (None, None),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_inline_min_control(
+    app: &mut CompanionApp,
+    ui: &mut Ui,
+    slot: EquippedSlot,
+    row_scope: (u8, usize),
+    stat_id: Option<&'static str>,
+    avail: &AffixAvailability,
+    prefs: &Trade2SlotUserPrefs,
+    v060_actions: &mut Trade2V060Actions,
+) {
+    let Some(id) = stat_id else {
+        render_fixed_any_pill(ui, "Unmapped Trade2 stat");
+        return;
+    };
+
+    let explicit_override = prefs.min_overrides_x100.get(id).copied();
+    let default_rec = avail.recommended_min_x100();
+
+    let is_exempt = is_min_prefill_exempt(id)
+        || matches!(
+            avail,
+            AffixAvailability::Available {
+                unlocked_tier_count,
+                ..
+            } if *unlocked_tier_count <= 1
+        )
+        || matches!(
+            avail,
+            AffixAvailability::Locked { .. } | AffixAvailability::Unknown
+        );
+
+    if is_exempt && explicit_override.is_none() {
+        let tip = if is_min_prefill_exempt(id) {
+            "Resistances and flat added damage default to Any (no forced minimum)"
+        } else if let AffixAvailability::Locked { min_req_lvl, .. } = avail {
+            return render_fixed_any_pill(
+                ui,
+                &format!("Unlocks at Lv {min_req_lvl}; defaults to Any under Show All"),
+            );
+        } else {
+            "Only 1 tier available at this level; defaults to Any"
+        };
+        render_fixed_any_pill(ui, tip);
+        return;
+    }
+
+    let effective_min = match explicit_override {
+        Some(ov) => ov,
+        None => default_rec,
+    };
+
+    let (section_id, row_idx) = row_scope;
+    let build_id = app.session.active_build_id.clone();
+    let bracket_id = app.active_bracket_id().unwrap_or_default();
+    let buf_key = (
+        build_id,
+        bracket_id,
+        slot,
+        section_id,
+        row_idx,
+        id.to_string(),
+    );
+    let expected_text = effective_min.map(format_scaled_roll).unwrap_or_default();
+
+    let buf = app
+        .trade2_min_edit_buffers
+        .entry(buf_key)
+        .or_insert_with(|| expected_text.clone());
+
+    let edit_id = ui
+        .scope_id()
+        .with(("v058_min_input", slot, section_id, row_idx, id));
+    let has_focus = ui.memory(|m| m.has_focus(edit_id));
+    if !has_focus && *buf != expected_text {
+        *buf = expected_text;
+    }
+
+    let resp = ui.add_sized(
+        vec2(MIN_CTRL_W, 22.0),
+        egui::TextEdit::singleline(buf)
+            .id(edit_id)
+            .hint_text("Any")
+            .font(mono(12.0))
+            .margin(Margin::symmetric(4, 2))
+            .align(egui::Align2::CENTER_CENTER),
+    );
+    if resp.changed() {
+        let trimmed = buf.trim();
+        if trimmed.is_empty() {
+            v060_actions
+                .min_overrides
+                .push((slot, id.to_string(), None));
+        } else if let Some(parsed) = parse_scaled_roll_input(trimmed) {
+            v060_actions
+                .min_overrides
+                .push((slot, id.to_string(), Some(parsed)));
+        }
+    }
+    resp.on_hover_text("Minimum roll value sent to Trade2 (clear to leave as Any)");
+}
+
+fn render_fixed_any_pill(ui: &mut Ui, tooltip: &str) {
+    let (r, resp) = ui.allocate_exact_size(vec2(MIN_CTRL_W, 22.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(4), BG_SURFACE);
+    p.rect_stroke(
+        r,
+        CornerRadius::same(4),
+        Stroke::new(1.0, BORDER),
+        StrokeKind::Inside,
+    );
+    p.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        "Any",
+        mono(12.0),
+        INK_MUTED,
+    );
+    resp.on_hover_text(tooltip);
+}
+
+fn render_requires_lv_badge(ui: &mut Ui, min_req_lvl: u8) {
+    Frame::new()
+        .fill(RED_SOFT)
+        .stroke(Stroke::new(1.0, Color32::from_rgb(0x63, 0x28, 0x2D)))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("Requires Lv {min_req_lvl}"))
+                    .font(monob(12.0))
+                    .color(RED),
+            );
+        });
+}
+
+/// Uniform `#1`–`#6` Build Stat Priorities card (`V060` with Click 2 `P1`–`P4` polish):
+/// - Wide (`cw >= 580px`): single-line row (`min_h = 38px`) with far-right anchored status pills & fixed `56px` Min column.
+/// - Compact (`cw < 580px`, `1280×820` `cw = 442px`): clean 2-line row with zero horizontal overflow.
+///
+/// Returns `true` if any priority stat in `#1`–`#6` is currently level-locked under `Auto` gate.
 #[allow(clippy::too_many_arguments)]
 fn render_build_priorities_card(
-    app: &CompanionApp,
+    app: &mut CompanionApp,
     ui: &mut Ui,
     body_w: f32,
     compact: bool,
@@ -2781,25 +3228,28 @@ fn render_build_priorities_card(
     has_equipped_item: bool,
     eval: Option<&EquippedSlotEvaluation>,
     flex_target: Option<ResistanceKind>,
+    category_slug: Option<&'static str>,
+    clvl: u8,
+    prefs: &Trade2SlotUserPrefs,
     do_trade_unique: &mut Option<String>,
     open_edit_ladder_req: &mut bool,
     toggle_stat_use_req: &mut Option<(EquippedSlot, usize, usize)>,
-) {
-    let total_stats = gp.ranked_stats.len().min(6);
+    v060_actions: &mut Trade2V060Actions,
+) -> bool {
+    let total_stats = gp.ranked_stats.len().min(MAX_BUILD_PRIORITY_STATS);
+    let mut any_locked_gated = false;
 
     Frame::new()
         .fill(BG_ELEVATED)
         .stroke(Stroke::new(1.0, BORDER_SUBTLE))
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(12, if compact { 6 } else { 12 }))
+        .inner_margin(Margin::symmetric(12, if compact { 8 } else { 10 }))
         .show(ui, |ui| {
             let cw = (body_w - 26.0).max(160.0);
+            let wide_row = cw >= 580.0;
             ui.set_width(cw);
             ui.set_max_width(cw);
-            ui.spacing_mut().item_spacing.y = if compact { 3.0 } else { 7.0 };
-            if compact {
-                ui.spacing_mut().interact_size.y = 18.0;
-            }
+            ui.spacing_mut().item_spacing.y = if wide_row { 5.0 } else { 4.0 };
 
             // Card header: `| BUILD STAT PRIORITIES (#1–#6)` + `Edit Ladder`.
             ui.horizontal(|ui| {
@@ -2880,7 +3330,7 @@ fn render_build_priorities_card(
                 });
             }
 
-            // Column headers: `USE | PRIORITY STAT | YOURS | TIER`.
+            // Column headers.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(RichText::new("USE").font(semi(12.0)).color(INK_MUTED));
@@ -2890,7 +3340,7 @@ fn render_build_priorities_card(
                         .color(INK_MUTED),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 18.0;
+                    ui.spacing_mut().item_spacing.x = 14.0;
                     ui.label(RichText::new("TIER").font(semi(12.0)).color(INK_MUTED));
                     ui.label(RichText::new("YOURS").font(semi(12.0)).color(INK_MUTED));
                 });
@@ -2899,19 +3349,21 @@ fn render_build_priorities_card(
             let (hdr_sep, _) = ui.allocate_exact_size(vec2(cw, 1.0), Sense::hover());
             ui.painter().rect_filled(hdr_sep, 0.0, PANEL_BORDER);
 
-            // Uniform `#1`–`#6` rows (`15px` at 1080p, `13px` at `1280×820`, ALL 6 identical brightness!).
-            let row_font_sz = if compact { 13.0 } else { 15.0 };
-            let row_min_h: f32 = if compact { 22.0 } else { 44.0 };
             let equipped_item = app
                 .session
                 .active_equipped_gear()
-                .and_then(|m| m.get(&slot));
+                .and_then(|m| m.get(&slot))
+                .cloned();
             let slot_uses_priority =
-                nem_poe2_core::trade2_slot_uses_priority_stats(slot, gp, equipped_item);
+                nem_poe2_core::trade2_slot_uses_priority_stats(slot, gp, equipped_item.as_ref());
             let checked_set = app.effective_trade2_stat_indices(slot, gp);
-            let at_stat_cap = checked_set.len() >= nem_poe2_core::MAX_TRADE2_STATS_PER_QUERY;
 
-            for (idx, stat) in gp.ranked_stats.iter().take(6).enumerate() {
+            for (idx, stat) in gp
+                .ranked_stats
+                .iter()
+                .take(MAX_BUILD_PRIORITY_STATS)
+                .enumerate()
+            {
                 let is_primary = idx < 3;
                 let rank_color = if is_primary {
                     Color32::from_rgb(0xFF, 0x8A, 0x33)
@@ -2920,140 +3372,679 @@ fn render_build_priorities_card(
                 };
                 let matched = eval.is_some_and(|e| e.matched_stats.iter().any(|m| m == stat));
                 let is_checked = checked_set.contains(&idx);
-                let is_mappable = app.trade2_stat_id_for_priority_stat(stat).is_some();
-                let disabled_reason: Option<&'static str> = if !slot_uses_priority {
+                let stat_id = app.trade2_stat_id_for_priority_stat(stat);
+                let avail = stat_id
+                    .and_then(|id| category_slug.map(|cat| evaluate_affix(id, cat, clvl)))
+                    .unwrap_or(AffixAvailability::Unknown);
+                let locked_req_lvl = match avail {
+                    AffixAvailability::Locked { min_req_lvl, .. } => Some(min_req_lvl),
+                    _ => None,
+                };
+                let is_locked_gated = !prefs.level_gate_disabled && locked_req_lvl.is_some();
+                if is_locked_gated {
+                    any_locked_gated = true;
+                }
+
+                let disabled_reason: Option<String> = if !slot_uses_priority {
                     Some(
-                        "Weapon Set II holds a different item category than Set I — Set I priority stats are omitted from Trade2",
+                        "Weapon Set II holds a different item category than Set I — Set I priority stats are omitted from Trade2".to_string(),
                     )
-                } else if !is_checked && !is_mappable {
-                    Some("This priority note has no direct PoE 2 Trade2 stat filter")
-                } else if !is_checked && at_stat_cap {
-                    Some(
-                        "PoE 2 Trade2 queries cap at 5 priority stats — uncheck another stat first",
-                    )
+                } else if is_locked_gated {
+                    Some(format!(
+                        "Cannot roll on an equippable item until Lv {} (switch Level Gate to Show All to pre-shop)",
+                        locked_req_lvl.unwrap_or(1)
+                    ))
+                } else if !is_checked && stat_id.is_none() {
+                    Some("This priority note has no direct PoE 2 Trade2 stat filter".to_string())
                 } else {
                     None
                 };
 
+                let display_stat = nem_poe2_core::humanize_stat_priority_label(stat);
+                let flex_suffix = if let Some(target) = flex_target
+                    && is_generic_elemental_resistance_priority(stat)
+                {
+                    format!(" (→ {})", target.short_label())
+                } else {
+                    String::new()
+                };
+                let row_text = format!("{display_stat}{flex_suffix}");
+                let (range_text, next_tip) = stat_id
+                    .map(|id| format_range_readout(id, &avail, prefs.level_gate_disabled))
+                    .unwrap_or((None, None));
+
+                let row_stroke = if is_locked_gated {
+                    Stroke::new(1.0, Color32::from_rgb(0x36, 0x2A, 0x1B))
+                } else {
+                    Stroke::new(1.0, BORDER_SUBTLE)
+                };
+
                 Frame::new()
                     .fill(Color32::from_rgb(0x15, 0x15, 0x15))
-                    .stroke(Stroke::NONE)
+                    .stroke(row_stroke)
                     .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(10, if compact { 2 } else { 8 }))
+                    .inner_margin(Margin::symmetric(8, if wide_row { 5 } else { 3 }))
                     .show(ui, |ui| {
-                        let rw = (cw - 20.0).max(140.0);
-                        ui.set_min_size(vec2(rw, (row_min_h - 4.0).max(16.0)));
+                        let rw = (cw - 18.0).max(140.0);
+                        ui.set_min_size(vec2(rw, if wide_row { 28.0 } else { 40.0 }));
                         ui.set_max_width(rw);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
 
-                            // Interactive `16×16` USE checkbox (strictly capped at MAX_TRADE2_STATS_PER_QUERY = 5).
-                            let sense = if disabled_reason.is_some() {
-                                Sense::hover()
-                            } else {
-                                Sense::click()
-                            };
-                            let (chk_r, chk_resp) =
-                                ui.allocate_exact_size(vec2(16.0, 16.0), sense);
-                            if let Some(reason) = disabled_reason {
-                                let p = ui.painter();
-                                p.rect_filled(chk_r, CornerRadius::same(4), BG_INPUT);
-                                p.rect_stroke(
-                                    chk_r,
-                                    CornerRadius::same(4),
-                                    Stroke::new(1.0, BORDER_SUBTLE),
-                                    StrokeKind::Inside,
-                                );
-                                chk_resp.on_hover_text(reason);
-                            } else {
-                                theme::paint_obsidian_checkbox(
-                                    ui.painter(),
-                                    chk_r,
+                        if wide_row {
+                            // Wide 1-line row (`cw >= 580px`): far-right status pill + fixed 56px Min column (`Click 2 P4`).
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 7.0;
+                                render_priority_checkbox(
+                                    ui,
                                     is_checked,
-                                    chk_resp.hovered(),
+                                    disabled_reason.as_deref(),
+                                    slot,
+                                    idx,
+                                    total_stats,
+                                    toggle_stat_use_req,
                                 );
-                                if chk_resp
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text("Include this priority stat in Trade2 search (max 5)")
-                                    .clicked()
-                                {
-                                    *toggle_stat_use_req = Some((slot, idx, total_stats));
-                                }
-                            }
-
-                            // Rank `#1`–`#6` + identical brightness/size stat text (`#F3F3F3`).
-                            ui.label(
-                                RichText::new(format!("#{}", idx + 1))
-                                    .font(monob(if compact { 12.5 } else { 13.5 }))
-                                    .color(rank_color),
-                            );
-                            let display_stat = nem_poe2_core::humanize_stat_priority_label(stat);
-                            let flex_suffix = if let Some(target) = flex_target
-                                && is_generic_elemental_resistance_priority(stat)
-                            {
-                                format!(" (→ {})", target.short_label())
-                            } else {
-                                String::new()
-                            };
-                            let row_text = format!("{display_stat}{flex_suffix}");
-                            let max_stat_chars = if compact { 34 } else { 44 };
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(truncate_chars(&row_text, max_stat_chars))
-                                        .font(semi(row_font_sz))
-                                        .color(INK),
+                                ui.label(
+                                    RichText::new(format!("#{}", idx + 1))
+                                        .font(monob(12.5))
+                                        .color(rank_color),
+                                );
+                                let max_chars = if cw >= 700.0 {
+                                    26
+                                } else if cw >= 620.0 {
+                                    20
+                                } else {
+                                    16
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(truncate_chars(&row_text, max_chars))
+                                            .font(semi(13.0))
+                                            .color(if is_locked_gated {
+                                                INK_SECONDARY
+                                            } else {
+                                                INK
+                                            }),
+                                    )
+                                    .truncate(),
                                 )
-                                .truncate(),
-                            )
-                            .on_hover_text(stat);
+                                .on_hover_text(stat);
 
-                            // Right side: `YOURS` column + `TIER` badge (`TARGET` / `NICE` / `MATCHED`).
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 14.0;
-                                    if has_equipped_item && matched {
-                                        tier_pill(ui, "MATCHED", GREEN_TXT, GREEN_SOFT);
-                                    } else if is_primary {
-                                        tier_pill(
-                                            ui,
-                                            "TARGET",
-                                            Color32::from_rgb(0xFF, 0xB7, 0x77),
-                                            BRAND_SOFT,
-                                        );
-                                    } else {
-                                        tier_pill(ui, "NICE", INK_BODY, BG_SURFACE);
-                                    }
-
-                                    let yours_txt = if has_equipped_item && matched {
-                                        "✓"
-                                    } else {
-                                        "—"
-                                    };
-                                    ui.label(RichText::new(yours_txt).font(monob(12.5)).color(
-                                        if has_equipped_item && matched {
-                                            GREEN_TXT
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if let Some(req_lv) =
+                                            locked_req_lvl.filter(|_| is_locked_gated)
+                                        {
+                                            // Click 2 P2: single red Requires Lv X badge (no duplicate LOCKED pill)
+                                            // + plain-English "Swap for Good-to-Have" button.
+                                            render_requires_lv_badge(ui, req_lv);
+                                            let swap_btn = egui::Button::new(
+                                                RichText::new("Swap for Good-to-Have")
+                                                    .font(semi(12.0))
+                                                    .color(BRAND_TEXT_LIGHT),
+                                            )
+                                            .fill(BRAND_SOFT)
+                                            .stroke(Stroke::new(1.0, BRAND_BORDER))
+                                            .corner_radius(CornerRadius::same(4))
+                                            .min_size(vec2(0.0, 22.0));
+                                            if ui
+                                                .add(swap_btn)
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .on_hover_text(
+                                                    "Expand Good-to-Haves and check the first unlocked fallback stat",
+                                                )
+                                                .clicked()
+                                            {
+                                                v060_actions.swap_gth_slot = Some(slot);
+                                            }
                                         } else {
-                                            INK_DIM
+                                            render_status_and_yours_rtl(
+                                                ui,
+                                                has_equipped_item,
+                                                matched,
+                                                is_primary,
+                                            );
+                                            render_inline_min_control(
+                                                app,
+                                                ui,
+                                                slot,
+                                                (0, idx),
+                                                stat_id,
+                                                &avail,
+                                                prefs,
+                                                v060_actions,
+                                            );
+                                            ui.label(
+                                                RichText::new("Min:")
+                                                    .font(mono(12.0))
+                                                    .color(INK_MUTED),
+                                            );
+                                            if let Some(rtxt) = &range_text {
+                                                let lbl = ui.label(
+                                                    RichText::new(rtxt)
+                                                        .font(mono(12.0))
+                                                        .color(INK_SECONDARY),
+                                                );
+                                                if let Some(tip) = &next_tip {
+                                                    lbl.on_hover_text(tip);
+                                                }
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                        } else {
+                            // Compact 2-line row (`cw < 580px`, `1280×820` `cw = 442px`): zero horizontal overflow!
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            // Line 1: checkbox + #N + stat name ... right-aligned YOURS + status pill / Requires Lv X.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                render_priority_checkbox(
+                                    ui,
+                                    is_checked,
+                                    disabled_reason.as_deref(),
+                                    slot,
+                                    idx,
+                                    total_stats,
+                                    toggle_stat_use_req,
+                                );
+                                ui.label(
+                                    RichText::new(format!("#{}", idx + 1))
+                                        .font(monob(12.0))
+                                        .color(rank_color),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(truncate_chars(&row_text, 24))
+                                            .font(semi(13.0))
+                                            .color(if is_locked_gated {
+                                                INK_SECONDARY
+                                            } else {
+                                                INK
+                                            }),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(stat);
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if let Some(req_lv) =
+                                            locked_req_lvl.filter(|_| is_locked_gated)
+                                        {
+                                            render_requires_lv_badge(ui, req_lv);
+                                        } else {
+                                            render_status_and_yours_rtl(
+                                                ui,
+                                                has_equipped_item,
+                                                matched,
+                                                is_primary,
+                                            );
+                                        }
+                                    },
+                                );
+                            });
+
+                            // Line 2 (indented 24px): Range + Min control OR plain-English "Swap Good-to-Have" button.
+                            ui.horizontal(|ui| {
+                                ui.add_space(24.0);
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if is_locked_gated {
+                                    // Click 2 P2: plain-English "Swap Good-to-Have" (no "GTH" jargon).
+                                    let swap_btn = egui::Button::new(
+                                        RichText::new("Swap Good-to-Have")
+                                            .font(semi(12.0))
+                                            .color(BRAND_TEXT_LIGHT),
+                                    )
+                                    .fill(BRAND_SOFT)
+                                    .stroke(Stroke::new(1.0, BRAND_BORDER))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .min_size(vec2(0.0, 22.0));
+                                    if ui
+                                        .add(swap_btn)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(
+                                            "Expand Good-to-Haves and check the first unlocked fallback stat",
+                                        )
+                                        .clicked()
+                                    {
+                                        v060_actions.swap_gth_slot = Some(slot);
+                                    }
+                                } else {
+                                    if let Some(rtxt) = &range_text {
+                                        let lbl = ui.label(
+                                            RichText::new(rtxt)
+                                                .font(mono(12.0))
+                                                .color(INK_SECONDARY),
+                                        );
+                                        if let Some(tip) = &next_tip {
+                                            lbl.on_hover_text(tip);
+                                        }
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            render_inline_min_control(
+                                                app,
+                                                ui,
+                                                slot,
+                                                (0, idx),
+                                                stat_id,
+                                                &avail,
+                                                prefs,
+                                                v060_actions,
+                                            );
+                                            ui.label(
+                                                RichText::new("Min:")
+                                                    .font(mono(12.0))
+                                                    .color(INK_MUTED),
+                                            );
                                         },
-                                    ));
-                                },
-                            );
-                        });
+                                    );
+                                }
+                            });
+                        }
+                    });
+            }
+        });
+
+    any_locked_gated
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_priority_checkbox(
+    ui: &mut Ui,
+    is_checked: bool,
+    disabled_reason: Option<&str>,
+    slot: EquippedSlot,
+    idx: usize,
+    total_stats: usize,
+    toggle_stat_use_req: &mut Option<(EquippedSlot, usize, usize)>,
+) {
+    let sense = if disabled_reason.is_some() {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let (chk_r, chk_resp) = ui.allocate_exact_size(vec2(16.0, 16.0), sense);
+    if let Some(reason) = disabled_reason {
+        let p = ui.painter();
+        p.rect_filled(chk_r, CornerRadius::same(4), BG_INPUT);
+        p.rect_stroke(
+            chk_r,
+            CornerRadius::same(4),
+            Stroke::new(1.0, BORDER_SUBTLE),
+            StrokeKind::Inside,
+        );
+        chk_resp.on_hover_text(reason);
+    } else {
+        theme::paint_obsidian_checkbox(ui.painter(), chk_r, is_checked, chk_resp.hovered());
+        if chk_resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Include this priority stat in Trade2 search (up to 6 build priorities)")
+            .clicked()
+        {
+            *toggle_stat_use_req = Some((slot, idx, total_stats));
+        }
+    }
+}
+
+fn render_status_and_yours_rtl(
+    ui: &mut Ui,
+    has_equipped_item: bool,
+    matched: bool,
+    is_primary: bool,
+) {
+    if has_equipped_item && matched {
+        tier_pill(ui, "MATCHED", GREEN_TXT, GREEN_SOFT);
+    } else if is_primary {
+        tier_pill(
+            ui,
+            "TARGET",
+            Color32::from_rgb(0xFF, 0xB7, 0x77),
+            BRAND_SOFT,
+        );
+    } else {
+        tier_pill(ui, "NICE", INK_BODY, BG_SURFACE);
+    }
+
+    let yours_txt = if has_equipped_item && matched {
+        "✓"
+    } else {
+        "—"
+    };
+    ui.add_sized(
+        vec2(YOURS_COL_W, 18.0),
+        egui::Label::new(RichText::new(yours_txt).font(monob(12.5)).color(
+            if has_equipped_item && matched {
+                GREEN_TXT
+            } else {
+                INK_DIM
+            },
+        )),
+    );
+}
+
+/// Collapsible `GOOD TO HAVES (OPTIONAL)` fallback card (`V060`, Click 2 `P3` single-line header guard).
+#[allow(clippy::too_many_arguments)]
+fn render_good_to_haves_card(
+    app: &mut CompanionApp,
+    ui: &mut Ui,
+    body_w: f32,
+    compact: bool,
+    slot: EquippedSlot,
+    priority: Option<&GearSlotPriority>,
+    candidates: &[GoodToHaveCandidate],
+    any_priority_locked: bool,
+    category_slug: Option<&'static str>,
+    clvl: u8,
+    prefs: &Trade2SlotUserPrefs,
+    v060_actions: &mut Trade2V060Actions,
+) {
+    let active_gth = app.effective_selected_good_to_haves(slot, priority);
+    let selected_ids: std::collections::HashSet<&'static str> = active_gth
+        .iter()
+        .filter_map(|s| app.trade2_stat_id_for_priority_stat(s))
+        .collect();
+    let selected_count = selected_ids.len().min(MAX_GOOD_TO_HAVE_STATS);
+    let expanded = app.is_trade2_gth_expanded(slot, any_priority_locked, selected_count > 0);
+
+    Frame::new()
+        .fill(BG_ELEVATED)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, if compact { 8 } else { 10 }))
+        .show(ui, |ui| {
+            let cw = (body_w - 26.0).max(160.0);
+            let wide_row = cw >= 580.0;
+            ui.set_width(cw);
+            ui.set_max_width(cw);
+            ui.spacing_mut().item_spacing.y = 5.0;
+
+            let chevron = if expanded { "▾" } else { "▸" };
+            // Click 2 P3: shorten header at cw < 580px (1280x820) so it stays strictly 1 line!
+            let left_title = if wide_row {
+                format!("{chevron} GOOD TO HAVES (OPTIONAL) ({})", candidates.len())
+            } else {
+                format!("{chevron} GOOD TO HAVES ({})", candidates.len())
+            };
+            let right_hint = if any_priority_locked && expanded {
+                "Auto-expanded".to_string()
+            } else if selected_count > 0 {
+                format!("{selected_count} selected")
+            } else if wide_row {
+                "Optional fallback stats".to_string()
+            } else if expanded {
+                "Hide".to_string()
+            } else {
+                "Show".to_string()
+            };
+
+            let hdr_resp = ui
+                .horizontal(|ui| {
+                    theme::section_accent_title(ui, &left_title, 12.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(right_hint).font(body(12.0)).color(
+                            if any_priority_locked && expanded {
+                                BRONZE
+                            } else {
+                                INK_MUTED
+                            },
+                        ));
+                    });
+                })
+                .response;
+
+            let click_rect = hdr_resp.rect.union(Rect::from_min_size(
+                hdr_resp.rect.min,
+                vec2(cw, hdr_resp.rect.height()),
+            ));
+            let hdr_click = ui.interact(
+                click_rect,
+                ui.scope_id().with(("v058_gth_header_toggle", slot)),
+                Sense::click(),
+            );
+            if hdr_click
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Toggle optional Good-to-Have fallback stats (up to 6)")
+                .clicked()
+            {
+                v060_actions.toggle_gth_expand = Some((slot, expanded));
+            }
+
+            if !expanded {
+                return;
+            }
+
+            let (sep, _) = ui.allocate_exact_size(vec2(cw, 1.0), Sense::hover());
+            ui.painter().rect_filled(sep, 0.0, PANEL_BORDER);
+
+            for (gth_idx, cand) in candidates.iter().enumerate() {
+                let is_checked = selected_ids.contains(cand.stat_id);
+                let avail = category_slug
+                    .map(|cat| evaluate_affix(cand.stat_id, cat, clvl))
+                    .unwrap_or_else(|| cand.availability.clone());
+                let locked_req_lvl = match avail {
+                    AffixAvailability::Locked { min_req_lvl, .. } => Some(min_req_lvl),
+                    _ => None,
+                };
+                let is_locked_gated = !prefs.level_gate_disabled && locked_req_lvl.is_some();
+                let at_gth_cap = selected_count >= MAX_GOOD_TO_HAVE_STATS;
+                let disabled_reason: Option<String> = if is_locked_gated {
+                    Some(format!(
+                        "Cannot roll until Lv {} (switch Level Gate to Show All to pre-shop)",
+                        locked_req_lvl.unwrap_or(1)
+                    ))
+                } else if !is_checked && at_gth_cap {
+                    Some("Up to 6 Good-to-Have stats can be included per search".to_string())
+                } else {
+                    None
+                };
+
+                let label = nem_poe2_core::humanize_stat_priority_label(cand.raw_phrase);
+                let (range_text, next_tip) =
+                    format_range_readout(cand.stat_id, &avail, prefs.level_gate_disabled);
+
+                Frame::new()
+                    .fill(Color32::from_rgb(0x15, 0x15, 0x15))
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(8, if wide_row { 5 } else { 4 }))
+                    .show(ui, |ui| {
+                        let rw = (cw - 18.0).max(140.0);
+                        ui.set_min_size(vec2(rw, if wide_row { 28.0 } else { 40.0 }));
+                        ui.set_max_width(rw);
+
+                        if wide_row {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 7.0;
+                                render_gth_checkbox(
+                                    ui,
+                                    is_checked,
+                                    disabled_reason.as_deref(),
+                                    slot,
+                                    cand.raw_phrase,
+                                    v060_actions,
+                                );
+                                let max_chars = if cw >= 700.0 { 28 } else { 22 };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(truncate_chars(&label, max_chars))
+                                            .font(semi(13.0))
+                                            .color(if is_locked_gated {
+                                                INK_SECONDARY
+                                            } else {
+                                                INK_BODY
+                                            }),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(cand.raw_phrase);
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if let Some(req_lv) =
+                                            locked_req_lvl.filter(|_| is_locked_gated)
+                                        {
+                                            render_requires_lv_badge(ui, req_lv);
+                                        } else {
+                                            tier_pill(ui, "BONUS", INK_BODY, BG_SURFACE);
+                                            render_inline_min_control(
+                                                app,
+                                                ui,
+                                                slot,
+                                                (1, gth_idx),
+                                                Some(cand.stat_id),
+                                                &avail,
+                                                prefs,
+                                                v060_actions,
+                                            );
+                                            ui.label(
+                                                RichText::new("Min:")
+                                                    .font(mono(12.0))
+                                                    .color(INK_MUTED),
+                                            );
+                                            if let Some(rtxt) = &range_text {
+                                                let lbl = ui.label(
+                                                    RichText::new(rtxt)
+                                                        .font(mono(12.0))
+                                                        .color(INK_SECONDARY),
+                                                );
+                                                if let Some(tip) = &next_tip {
+                                                    lbl.on_hover_text(tip);
+                                                }
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                        } else {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                render_gth_checkbox(
+                                    ui,
+                                    is_checked,
+                                    disabled_reason.as_deref(),
+                                    slot,
+                                    cand.raw_phrase,
+                                    v060_actions,
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(truncate_chars(&label, 24))
+                                            .font(semi(13.0))
+                                            .color(if is_locked_gated {
+                                                INK_SECONDARY
+                                            } else {
+                                                INK_BODY
+                                            }),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(cand.raw_phrase);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(req_lv) =
+                                            locked_req_lvl.filter(|_| is_locked_gated)
+                                        {
+                                            render_requires_lv_badge(ui, req_lv);
+                                        } else {
+                                            tier_pill(ui, "BONUS", INK_BODY, BG_SURFACE);
+                                        }
+                                    },
+                                );
+                            });
+                            if !is_locked_gated {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(24.0);
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if let Some(rtxt) = &range_text {
+                                        let lbl = ui.label(
+                                            RichText::new(rtxt)
+                                                .font(mono(12.0))
+                                                .color(INK_SECONDARY),
+                                        );
+                                        if let Some(tip) = &next_tip {
+                                            lbl.on_hover_text(tip);
+                                        }
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            render_inline_min_control(
+                                                app,
+                                                ui,
+                                                slot,
+                                                (1, gth_idx),
+                                                Some(cand.stat_id),
+                                                &avail,
+                                                prefs,
+                                                v060_actions,
+                                            );
+                                            ui.label(
+                                                RichText::new("Min:")
+                                                    .font(mono(12.0))
+                                                    .color(INK_MUTED),
+                                            );
+                                        },
+                                    );
+                                });
+                            }
+                        }
                     });
             }
         });
 }
 
+fn render_gth_checkbox(
+    ui: &mut Ui,
+    is_checked: bool,
+    disabled_reason: Option<&str>,
+    slot: EquippedSlot,
+    raw_phrase: &'static str,
+    v060_actions: &mut Trade2V060Actions,
+) {
+    let sense = if disabled_reason.is_some() {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let (chk_r, chk_resp) = ui.allocate_exact_size(vec2(16.0, 16.0), sense);
+    if let Some(reason) = disabled_reason {
+        let p = ui.painter();
+        p.rect_filled(chk_r, CornerRadius::same(4), BG_INPUT);
+        p.rect_stroke(
+            chk_r,
+            CornerRadius::same(4),
+            Stroke::new(1.0, BORDER_SUBTLE),
+            StrokeKind::Inside,
+        );
+        chk_resp.on_hover_text(reason);
+    } else {
+        theme::paint_obsidian_checkbox(ui.painter(), chk_r, is_checked, chk_resp.hovered());
+        if chk_resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Include this Good-to-Have fallback stat in Trade2 search (up to 6)")
+            .clicked()
+        {
+            v060_actions.toggle_gth_phrase = Some((slot, raw_phrase.to_string()));
+        }
+    }
+}
+
 fn tier_pill(ui: &mut Ui, label: &str, fg: Color32, bg: Color32) {
-    Frame::new()
-        .fill(bg)
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).font(monob(12.0)).color(fg));
-        });
+    let (r, _) = ui.allocate_exact_size(vec2(STATUS_PILL_W, 20.0), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::same(4), bg);
+    ui.painter()
+        .text(r.center(), Align2::CENTER_CENTER, label, monob(12.0), fg);
 }
 
 fn status_pill(ui: &mut Ui, label: &str, fg: Color32, bg: Color32, border: Color32) {

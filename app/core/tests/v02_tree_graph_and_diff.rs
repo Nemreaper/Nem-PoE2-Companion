@@ -223,6 +223,8 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
             passive_node_ids: Vec::new(),
             pob2_reference_gear: BTreeMap::new(),
             stage_sections: BTreeMap::new(),
+            pob2_spec_ordinal: None,
+            pob2_skill_set_id: None,
         }],
         raw_ggg_doc: None,
         source_url: None,
@@ -257,6 +259,7 @@ fn cumulative_step_diff_tracks_previous_new_removed_bfs_order_and_live_halo() {
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
         armor_defense_archetype: None,
+        raw_pob2_xml_b64_gz: None,
     };
 
     let mut live = BTreeSet::new();

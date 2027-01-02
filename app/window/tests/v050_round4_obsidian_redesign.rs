@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, Pos2, RawInput, Rect, Vec2};
 use nem_poe2_core::{
-    AppPaths, EquippedSlot, GearSlot, GearSlotPriority, MAX_TRADE2_STATS_PER_QUERY, Trade2Status,
+    AppPaths, EquippedSlot, GearSlot, GearSlotPriority, MAX_BUILD_PRIORITY_STATS, Trade2Status,
 };
 use nem_poe2_window::app::{AppTab, CompanionApp};
 use nem_poe2_window::gear_doll::{PAPER_DOLL_STAGE_BG, compute_paper_doll_layout};
@@ -846,7 +846,7 @@ fn f6_trade2_use_checkboxes_strictly_agree_with_5_stat_query_cap() {
     let slot = EquippedSlot::Weapon;
     let effective = app.effective_trade2_stat_indices(slot, &gp_all);
     let plan = app.build_trade2_plan_for_equipped_slot(slot);
-    assert_eq!(effective.len(), MAX_TRADE2_STATS_PER_QUERY);
+    assert_eq!(effective.len(), MAX_BUILD_PRIORITY_STATS);
     assert_eq!(
         plan.mapped_stats.len(),
         effective.len(),
@@ -855,28 +855,66 @@ fn f6_trade2_use_checkboxes_strictly_agree_with_5_stat_query_cap() {
         plan.mapped_stats.len()
     );
     assert!(
-        !app.is_trade2_stat_included(slot, 5),
-        "F6: 6th priority stat must start unchecked when top 5 are already capped at 5"
+        app.is_trade2_stat_included(slot, 5),
+        "F6: 6th priority stat must be selectable under MAX_BUILD_PRIORITY_STATS = 6"
     );
 
-    // Attempting to check #6 while 5 are checked must NOT exceed the 5-stat cap.
-    app.toggle_trade2_stat_included(slot, 5, 6);
-    let after_blocked = app.effective_trade2_stat_indices(slot, &gp_all);
-    assert_eq!(after_blocked.len(), MAX_TRADE2_STATS_PER_QUERY);
-    assert!(!after_blocked.contains(&5));
-
-    // Uncheck #1, then check #6 -> count stays 5 and #6 is now in Trade2 URL plan!
+    // Uncheck #1 -> 5 checked; re-check #1 -> 6 checked and matches Trade2 plan.
     app.toggle_trade2_stat_included(slot, 0, 6);
-    assert_eq!(app.effective_trade2_stat_indices(slot, &gp_all).len(), 4);
-    app.toggle_trade2_stat_included(slot, 5, 6);
-    let after_swap = app.effective_trade2_stat_indices(slot, &gp_all);
-    assert_eq!(after_swap.len(), MAX_TRADE2_STATS_PER_QUERY);
-    assert!(!after_swap.contains(&0) && after_swap.contains(&5));
-    let swapped_plan = app.build_trade2_plan_for_equipped_slot(slot);
-    assert_eq!(swapped_plan.mapped_stats.len(), MAX_TRADE2_STATS_PER_QUERY);
+    assert_eq!(app.effective_trade2_stat_indices(slot, &gp_all).len(), 5);
+    assert!(!app.is_trade2_stat_included(slot, 0));
+    app.toggle_trade2_stat_included(slot, 0, 6);
+    let after_recheck = app.effective_trade2_stat_indices(slot, &gp_all);
+    assert_eq!(after_recheck.len(), MAX_BUILD_PRIORITY_STATS);
+    assert!(after_recheck.contains(&0) && after_recheck.contains(&5));
+    let rechecked_plan = app.build_trade2_plan_for_equipped_slot(slot);
+    assert_eq!(rechecked_plan.mapped_stats.len(), MAX_BUILD_PRIORITY_STATS);
+
+    // V060 F6 extension (`F12`): adding up to 6 Good-to-Have fallbacks reaches
+    // `MAX_TRADE2_STATS_PER_QUERY = 12` (6 build priorities + 6 Good-to-Haves) and stays
+    // 100% aligned with `plan.mapped_stats.len()`, capping strictly at 6 Good-to-Haves
+    // and blocking non-rendered ghost stats (`B2`).
+    let gth_candidates = app.effective_good_to_have_candidates(slot, Some(&gp_all));
+    let unlocked_gth: Vec<&'static str> = gth_candidates
+        .iter()
+        .filter(|c| !c.availability.is_locked())
+        .map(|c| c.raw_phrase)
+        .collect();
+    assert_eq!(
+        unlocked_gth.len(),
+        nem_poe2_core::MAX_GOOD_TO_HAVE_STATS,
+        "F6: weapon.bow Good-to-Have catalog must expose 6 unlocked fallback candidates"
+    );
+    for phrase in &unlocked_gth {
+        app.toggle_trade2_good_to_have(slot, phrase);
+    }
+    // Attempting to add an extra non-rendered stat must be blocked (`B2` + 6-cap).
+    app.toggle_trade2_good_to_have(slot, "+# to maximum Life");
+    let selected_gth = app.effective_selected_good_to_haves(slot, Some(&gp_all));
+    assert_eq!(
+        selected_gth.len(),
+        nem_poe2_core::MAX_GOOD_TO_HAVE_STATS,
+        "F6: Good-to-Haves must cap strictly at MAX_GOOD_TO_HAVE_STATS (6)"
+    );
+    let plan_12 = app.build_trade2_plan_for_equipped_slot(slot);
+    assert_eq!(
+        plan_12.mapped_stats.len(),
+        nem_poe2_core::MAX_TRADE2_STATS_PER_QUERY,
+        "F6: 6 build priorities + 6 Good-to-Haves must reach MAX_TRADE2_STATS_PER_QUERY (12)"
+    );
+    // Clean up Good-to-Haves so subsequent assertions test the pure 6-priority baseline.
+    for phrase in &selected_gth {
+        app.toggle_trade2_good_to_have(slot, phrase);
+    }
+    assert_eq!(
+        app.build_trade2_plan_for_equipped_slot(slot)
+            .mapped_stats
+            .len(),
+        MAX_BUILD_PRIORITY_STATS
+    );
 
     // Also test a stage with an unmapped stat at rank #2: default checkboxes must skip #2 and
-    // automatically pick #6 so checkboxes and URL agree 100%.
+    // include the remaining 5 mappable stats so checkboxes and URL agree 100%.
     app.select_bracket_and_sync_step(3);
     let gp_with_unmapped = GearSlotPriority {
         slot: GearSlot::Weapon,
@@ -906,15 +944,15 @@ fn f6_trade2_use_checkboxes_strictly_agree_with_5_stat_query_cap() {
     }
     let eff_unmapped = app.effective_trade2_stat_indices(slot, &gp_with_unmapped);
     let plan_unmapped = app.build_trade2_plan_for_equipped_slot(slot);
-    assert_eq!(eff_unmapped.len(), MAX_TRADE2_STATS_PER_QUERY);
+    assert_eq!(eff_unmapped.len(), 5);
     assert!(!eff_unmapped.contains(&1));
     assert!(eff_unmapped.contains(&5));
     assert_eq!(plan_unmapped.mapped_stats.len(), eff_unmapped.len());
 
     // F6 residual: attempting to check an unmapped stat must be rejected so checked count and
     // Trade2 URL mapped_stats stay 100% aligned.
-    app.toggle_trade2_stat_included(slot, 0, 6); // uncheck #1 so room opens (< 5)
-    app.toggle_trade2_stat_included(slot, 1, 6); // try checking unmapped #2
+    app.toggle_trade2_stat_included(slot, 0, 6);
+    app.toggle_trade2_stat_included(slot, 1, 6);
     assert!(
         !app.is_trade2_stat_included(slot, 1),
         "F6 residual: unmapped stat must not become checked"
@@ -951,18 +989,18 @@ fn f6_trade2_use_checkboxes_strictly_agree_with_5_stat_query_cap() {
         "F6 residual: toggling USE on category-mismatched Weapon2 must stay empty"
     );
 
-    // Equipping a matching Bow in Weapon2 restores full 5/5 alignment.
+    // Equipping a matching Bow in Weapon2 restores full 6/6 alignment.
     let bow_raw = "Item Class: Bows\nRarity: Rare\nWind Splitter\nDualstring Bow\n--------\nPhysical Damage: 50-90\n--------\nRequires: Level 32\n--------\nItem Level: 35\n--------\n80% increased Physical Damage\n";
     let _ = app.paste_equipped_gear_from_text(bow_raw.to_string(), Some(EquippedSlot::Weapon2));
     assert_eq!(
         app.effective_trade2_stat_indices(w2, &gp_all).len(),
-        MAX_TRADE2_STATS_PER_QUERY
+        MAX_BUILD_PRIORITY_STATS
     );
     assert_eq!(
         app.build_trade2_plan_for_equipped_slot(w2)
             .mapped_stats
             .len(),
-        MAX_TRADE2_STATS_PER_QUERY
+        MAX_BUILD_PRIORITY_STATS
     );
 
     app.release_background_workers();

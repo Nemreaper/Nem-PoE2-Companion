@@ -431,6 +431,7 @@ pub fn build_has_guide_notes(build: &BuildPack, bracket: &LevelBracket) -> bool 
         "equipment",
         "ascendancy",
         "passives",
+        "rotations",
     ]
     .iter()
     .any(|k| {
@@ -1042,12 +1043,19 @@ pub fn render_guide_notes_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                     }
 
                                     if !rendered_any {
+                                        let has_rotations = bracket
+                                            .as_ref()
+                                            .and_then(|b| b.stage_sections.get("rotations"))
+                                            .is_some_and(|r| !r.trim().is_empty());
+                                        let empty_hint = if has_rotations {
+                                            "No prose guide notes for this stage beyond the Tab 1 Combos & Rotation strip."
+                                        } else {
+                                            "No detailed guide notes available for this build stage."
+                                        };
                                         ui.label(
-                                            RichText::new(
-                                                "No detailed guide notes available for this build stage.",
-                                            )
-                                            .font(body(13.0))
-                                            .color(INK_MUTED),
+                                            RichText::new(empty_hint)
+                                                .font(body(13.0))
+                                                .color(INK_MUTED),
                                         );
                                     }
                                 });
@@ -3261,6 +3269,45 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
                                             .desired_width(body_w - 16.0),
                                     );
 
+                                    ui.label(
+                                        RichText::new("Rotations (one per line: Name: Skill A -> Skill B):")
+                                            .strong()
+                                            .size(12.0)
+                                            .color(INK_MUTED),
+                                    );
+                                    let mut rotations_buf = draft
+                                        .stage_sections
+                                        .get("rotations")
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let rot_resp = ui.add(
+                                        egui::TextEdit::multiline(&mut rotations_buf)
+                                            .desired_rows(4)
+                                            .hint_text("Clear: Skill A -> Skill B\nBoss: Buff -> Main Skill")
+                                            .desired_width(body_w - 16.0),
+                                    );
+                                    if rot_resp.changed() {
+                                        if rotations_buf.trim().is_empty() {
+                                            draft.stage_sections.remove("rotations");
+                                        } else {
+                                            draft
+                                                .stage_sections
+                                                .insert("rotations".to_string(), rotations_buf.clone());
+                                        }
+                                    }
+                                    let parsed_rot_preview =
+                                        crate::tabs::parse_rotation_entries(&rotations_buf);
+                                    if !parsed_rot_preview.is_empty() {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} rotation chain(s) parsed for Tab 1",
+                                                parsed_rot_preview.len()
+                                            ))
+                                            .size(12.0)
+                                            .color(BRONZE),
+                                        );
+                                    }
+
                                     ui.separator();
                                     ui.label(
                                         RichText::new("STAGE STRUCTURE (SPLIT / MERGE)")
@@ -3327,6 +3374,16 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
         for gp in &mut draft.gear_priorities {
             gp.ranked_stats.retain(|s| !s.trim().is_empty());
         }
+        if let Some(rot) = draft.stage_sections.get("rotations").cloned() {
+            let trimmed = rot.trim();
+            if trimmed.is_empty() {
+                draft.stage_sections.remove("rotations");
+            } else {
+                draft
+                    .stage_sections
+                    .insert("rotations".to_string(), trimmed.to_string());
+            }
+        }
         app.dispatch_session_event(SessionEvent::UpdateStage {
             build_id,
             stage_idx,
@@ -3334,6 +3391,7 @@ pub fn render_edit_stage_drawer(app: &mut CompanionApp, ctx: &egui::Context) {
         });
         app.sync_edit_buffers_from_selected_bracket();
         app.refresh_slot_regex_builder_for_current_bracket(false);
+        app.sync_rotations_strip_expanded();
         app.set_toast("Saved stage changes.", false);
         app.edit_stage_drawer_open = false;
         app.edit_stage_draft = None;

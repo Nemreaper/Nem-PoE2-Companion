@@ -185,7 +185,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Act 1 opener: Escape Shot, Lightning Arrow, and Frost Bomb through Lv 5."
+      "notes": "Act 1 opener: Escape Shot, Lightning Arrow, and Frost Bomb through Lv 5.",
+      "stage_sections": {
+        "rotations": "Clear: Lightning Arrow -> Escape Shot (Freeze / reposition)\nBoss: Frost Bomb -> Escape Shot -> Lightning Arrow"
+      }
     },
     {
       "id": "ice_shot_deadeye_b2",
@@ -413,7 +416,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Lv 6-14 Lightning Arrow setup with Freezing Salvo, Herald of Ice, and Snipe; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
+      "notes": "Lv 6-14 Lightning Arrow setup with Freezing Salvo, Herald of Ice, and Snipe; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit).",
+      "stage_sections": {
+        "rotations": "Clear: Lightning Arrow -> Escape Shot -> Herald of Ice (Shatter)\nBoss (Opener): Stormcaller Arrow -> Ice-Tipped Arrows -> Freezing Salvo\nBoss (Loop): Lightning Arrow -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b2_swap",
@@ -633,7 +639,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Act 1 Lv 15 Ice Shot swap carrying all 18 Act 1 main passives; pair Ice Shot with Herald of Ice and Freezing Salvo before entering Act 2."
+      "notes": "Act 1 Lv 15 Ice Shot swap carrying all 18 Act 1 main passives; pair Ice Shot with Herald of Ice and Freezing Salvo before entering Act 2.",
+      "stage_sections": {
+        "rotations": "Clear: Ice Shot -> Escape Shot (Freeze / reposition)\nBoss (Opener): Frost Bomb -> Freezing Salvo\nBoss (Loop): Ice Shot -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b3",
@@ -894,7 +903,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Ice Shot core unlocks alongside Barrage, Freezing Mark, and 1st Trial (Gathering Winds)."
+      "notes": "Ice Shot core unlocks alongside Barrage, Freezing Mark, and 1st Trial (Gathering Winds).",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Escape Shot -> Freezing Salvo\nBoss (Opener): Freezing Mark -> Barrage -> Freezing Salvo\nBoss (Loop): Ice-Tipped Arrows -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b4",
@@ -1180,7 +1192,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Azak Bog (+30 Spirit) brings Wind Dancer online; 2nd Trial unlocks Mirage Deadeye."
+      "notes": "Azak Bog (+30 Spirit) brings Wind Dancer online; 2nd Trial unlocks Mirage Deadeye.",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Ice Shot\nBoss (Opener): Freezing Mark -> Barrage -> Ice-Tipped Arrows\nBoss (Loop): Ice Shot -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b5",
@@ -1480,7 +1495,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Upgrade supports to Tier II (Rapid Attacks II, Elemental Armament II); 3rd Trial adds Projectile Proximity Specialisation."
+      "notes": "Upgrade supports to Tier II (Rapid Attacks II, Elemental Armament II); 3rd Trial adds Projectile Proximity Specialisation.",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Ice Shot\nBoss (Opener): Freezing Mark -> Barrage -> Ice-Tipped Arrows\nBoss (Loop): Ice Shot -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b6",
@@ -1806,7 +1824,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Tornado Shot unlocks; claim Blighted Crypt (+40 Spirit) to run Projected Mirage alongside Wind Dancer and Herald of Ice."
+      "notes": "Tornado Shot unlocks; claim Blighted Crypt (+40 Spirit) to run Projected Mirage alongside Wind Dancer and Herald of Ice.",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Ice Shot\nBoss (Opener): Freezing Mark -> Tornado Shot -> Barrage\nBoss (Loop): Ice-Tipped Arrows -> Ice Shot -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b7",
@@ -2141,7 +2162,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Final campaign setup (88 main + 6 asc); cap 75% elemental resists and claim Ziggurat (+4 WS Passives) before Mapping."
+      "notes": "Final campaign setup (88 main + 6 asc); cap 75% elemental resists and claim Ziggurat (+4 WS Passives) before Mapping.",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Ice Shot\nBoss (Opener): Freezing Mark -> Tornado Shot -> Barrage\nBoss (Loop): Ice-Tipped Arrows -> Ice Shot -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b8",
@@ -2531,7 +2555,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Transitions into Hyrri's Ire, Guardian Bow, and Volant Quiver."
+      "notes": "Transitions into Hyrri's Ire, Guardian Bow, and Volant Quiver.",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Ice Shot\nBoss (Opener): Freezing Mark -> Tornado Shot -> Barrage\nBoss (Loop): Ice-Tipped Arrows -> Ice Shot -> Snipe (On Frozen boss)"
+      }
     },
     {
       "id": "ice_shot_deadeye_b9",
@@ -2924,7 +2951,10 @@
           "base_implicit_advice": "Rawhide or Fine Belt for Life/Flask recovery; watch for extra Charm slot rolls."
         }
       ],
-      "notes": "Final Warmonger Bow, Cadiro's Gambit, and Rakiata's Flow setup."
+      "notes": "Final Warmonger Bow, Cadiro's Gambit, and Rakiata's Flow setup.",
+      "stage_sections": {
+        "rotations": "Clear: Ice-Tipped Arrows -> Ice Shot\nBoss (Opener): Freezing Mark -> Tornado Shot -> Barrage\nBoss (Loop): Ice-Tipped Arrows -> Ice Shot -> Snipe (On Frozen boss)"
+      }
     }
   ],
   "recommended_quest_choices": {

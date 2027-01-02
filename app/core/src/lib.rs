@@ -5,6 +5,7 @@
 //! user-initiated official NeverSink PoE 2 filter quick-deploy, and atomic
 //! `state.json` persistence).
 
+pub mod affix_thresholds;
 pub mod bonuses;
 pub mod bundled_packs;
 pub mod character_stats;
@@ -24,6 +25,13 @@ pub mod trade_search;
 pub mod tree_diff;
 pub mod tree_graph;
 
+pub use affix_thresholds::{
+    AffixAvailability, AffixSlotTiers, AffixStatEntry, AffixThresholdCatalog, AffixTier,
+    AffixValueKind, GoodToHaveCandidate, LevelBracketTier, MAX_GOOD_TO_HAVE_CANDIDATES,
+    ROLL_VALUE_SCALE, evaluate_affix, format_affix_range, format_scaled_roll,
+    good_to_have_catalog_for_slot, is_min_prefill_exempt, is_percentage_trade2_stat,
+    load_embedded_affix_thresholds, min_req_lvl_for_ilvl, parse_scaled_roll_input,
+};
 pub use bonuses::{
     ActSource, BONUS_CATALOG, BonusCatalogRow, BonusRewardSummary, CAMPAIGN_QUEST_CHOICES,
     CampaignQuestChoiceDef, CampaignQuestOptionDef, QuestStatDelta, ResistancePenaltyStage,
@@ -47,8 +55,9 @@ pub use gear_paste::{
     GearEvaluationSummary, ItemDefenseStats, ItemRarity, MAX_GEAR_PASTE_BYTES, ParsedClipboardItem,
     PasteParseResult, SlotUpgradeGrade, WeaponSet, aggregate_equipped_totals,
     aggregate_equipped_totals_for_weapon_set, evaluate_equipped_gear,
-    evaluate_equipped_gear_for_weapon_set, is_weapon_item_class, parse_poe2_clipboard_items,
-    resolve_target_slot, resolve_target_slot_in_set,
+    evaluate_equipped_gear_for_weapon_set, evaluate_equipped_gear_for_weapon_set_at_level,
+    is_weapon_item_class, parse_poe2_clipboard_items, resolve_target_slot,
+    resolve_target_slot_in_set,
 };
 pub use gem_catalog::{
     GemAttribute, GemAttributeCounts, GemCatalog, GemCatalogEntry, GemFloorLookahead,
@@ -59,10 +68,11 @@ pub use gem_catalog::{
 pub use importers::{
     BuildExportReceipt, BuildImportInput, DiscoveredBuildFile, ExportError, GggBuildExport,
     ImportError, MANAGED_BY_KEY, MANAGED_BY_VALUE, MAX_GGG_BUILD_BYTES,
-    MAX_POB2_DECOMPRESSED_BYTES, derive_pob2_item_class, export_ggg_build, import_build,
+    MAX_POB2_COMPRESSED_XML_BYTES, MAX_POB2_DECOMPRESSED_BYTES, decode_sanitized_pob2_xml_b64_gz,
+    derive_pob2_item_class, encode_sanitized_pob2_xml_b64_gz, export_ggg_build, import_build,
     partition_act_window_evenly, realistic_campaign_ascendancy_budget,
-    realistic_campaign_main_passive_budget, resolve_pob2_mod_line, scan_build_planner_dir,
-    write_ggg_build_export,
+    realistic_campaign_main_passive_budget, resolve_pob2_mod_line, sanitize_pob2_xml_strip_import,
+    scan_build_planner_dir, write_ggg_build_export,
 };
 pub use log_parser::{LogEvent, is_ignored_scene_name, parse_client_log_line};
 pub use log_tailer::{DEFAULT_TAIL_POLL_INTERVAL, LogTailer, MAX_SEED_TAIL_BYTES, TailerEvent};
@@ -72,11 +82,12 @@ pub use maxroll::{
     MAXROLL_USER_AGENT, MaxrollError, MaxrollHttpResponse, MaxrollImportReceipt,
     MaxrollParsedBuild, MaxrollStaticCatalog, MaxrollStaticDataReceipt, MaxrollTransport,
     MaxrollUrlKind, UreqMaxrollTransport, build_maxroll_http_agent, extract_lexical_plain_text,
-    extract_maxroll_guide_remix_profile, extract_maxroll_quest_mods,
-    extract_validated_loot_filter_link, import_maxroll_url, import_maxroll_url_with,
-    load_or_fetch_maxroll_static_data_with, load_or_fetch_maxroll_uniques_with, map_maxroll_class,
-    map_maxroll_stat_id, normalize_and_validate_loot_filter_url, parse_cache_control_ttl_secs,
-    parse_maxroll_guide_html, parse_maxroll_guide_html_with_warnings, parse_maxroll_planner_json,
+    extract_lexical_rotation_lines, extract_maxroll_guide_remix_profile,
+    extract_maxroll_quest_mods, extract_validated_loot_filter_link, import_maxroll_url,
+    import_maxroll_url_with, load_or_fetch_maxroll_static_data_with,
+    load_or_fetch_maxroll_uniques_with, map_maxroll_class, map_maxroll_stat_id,
+    normalize_and_validate_loot_filter_url, parse_cache_control_ttl_secs, parse_maxroll_guide_html,
+    parse_maxroll_guide_html_with_warnings, parse_maxroll_planner_json,
     parse_maxroll_planner_json_with_warnings, parse_maxroll_planner_value,
     parse_maxroll_planner_value_with_warnings, parse_maxroll_poe2_url, validate_maxroll_fetch_url,
     validate_maxroll_source_url,
@@ -122,15 +133,17 @@ pub use storage::{
     save_session_atomic_with_warning,
 };
 pub use trade_search::{
-    DEFAULT_TRADE2_LEAGUE, MAX_TRADE2_STATS_PER_QUERY, MappedTrade2Stat, TRADE2_SEARCH_URL_PREFIX,
-    Trade2AttrCaps, Trade2Currency, Trade2QueryOptions, Trade2SearchPlan, Trade2Settings,
-    Trade2Status, VERIFIED_TRADE2_LEAGUES, VERIFIED_TRADE2_STAT_TABLE,
-    build_trade2_equipped_slot_search, build_trade2_equipped_slot_search_with_flex,
-    build_trade2_equipped_slot_search_with_options,
+    DEFAULT_TRADE2_LEAGUE, MAX_BUILD_PRIORITY_STATS, MAX_GOOD_TO_HAVE_STATS,
+    MAX_TRADE2_STATS_PER_QUERY, MappedTrade2Stat, TRADE2_SEARCH_URL_PREFIX, Trade2AttrCaps,
+    Trade2CountMatchRule, Trade2Currency, Trade2MinValue, Trade2QueryOptions, Trade2SearchPlan,
+    Trade2Settings, Trade2SlotUserPrefs, Trade2Status, VERIFIED_TRADE2_LEAGUES,
+    VERIFIED_TRADE2_STAT_TABLE, build_trade2_equipped_slot_search,
+    build_trade2_equipped_slot_search_with_flex, build_trade2_equipped_slot_search_with_options,
     build_trade2_equipped_slot_search_with_query_options, build_trade2_slot_search,
     build_trade2_slot_search_with_flex, build_trade2_slot_search_with_options,
     build_trade2_slot_search_with_query_options, build_trade2_unique_search,
     humanize_stat_priority_label, is_generic_elemental_resistance_priority, normalize_stat_phrase,
+    resolve_affix_and_gear_level, resolve_auto_count_min, resolve_req_level_max_from_effective,
     resolve_trade2_category, resolve_trade2_category_for_equipped_slot,
     resolve_trade2_category_from_item_class, resolve_trade2_stat_id, rfc3986_percent_encode,
     trade2_slot_uses_priority_stats,

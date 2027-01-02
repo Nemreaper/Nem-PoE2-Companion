@@ -231,7 +231,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Early Game Act 1 opener links; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
+      "notes": "Early Game Act 1 opener links; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit).",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault (Dash through pack)\nBoss: Shroud -> Viper Strike -> Blade of Night -> Ethereal Knives"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b2",
@@ -487,7 +490,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Early Game Act 2 links with Bloodstalker and 1st Trial (First Blood); cap Lightning Res."
+      "notes": "Early Game Act 2 links with Bloodstalker and 1st Trial (First Blood); cap Lightning Res.",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault (Gap close)\nBoss (Opener): Shroud -> Bloodstalker -> Viper Strike\nBoss (Loop): Blade of Night -> Ethereal Knives -> Shadow Assault"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b3",
@@ -759,7 +765,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "2nd Trial unlocks Reaper's Touch; claim Azak Bog (+30 Spirit) and Jiquani's Machinarium (+10% Fire Res)."
+      "notes": "2nd Trial unlocks Reaper's Touch; claim Azak Bog (+30 Spirit) and Jiquani's Machinarium (+10% Fire Res).",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault (Gap close)\nBoss (Opener): Shroud -> Bloodstalker -> Viper Strike\nBoss (Loop): Blade of Night -> Ethereal Knives -> Shadow Assault"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b4",
@@ -1043,7 +1052,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Upgrade supports to Tier II (Crescendo II, Swift Affliction II, Retreat II); prepare for Lv 52 Nightmare and Eclipse."
+      "notes": "Upgrade supports to Tier II (Crescendo II, Swift Affliction II, Retreat II); prepare for Lv 52 Nightmare and Eclipse.",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault (Gap close)\nBoss (Opener): Shroud -> Bloodstalker -> Viper Strike\nBoss (Loop): Blade of Night -> Ethereal Knives -> Shadow Assault"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b5",
@@ -1360,7 +1372,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Nightmare and Eclipse come online; claim Blighted Crypt (+40 Spirit) for Grim Bargain + Jagged Edge and The Cistern (+5% Max Life)."
+      "notes": "Nightmare and Eclipse come online; claim Blighted Crypt (+40 Spirit) for Grim Bargain + Jagged Edge and The Cistern (+5% Max Life).",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault (Gap close)\nBoss (Opener): Shroud -> Bloodstalker -> Viper Strike\nBoss (Loop): Blade of Night -> Ethereal Knives -> Shadow Assault"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b6",
@@ -1684,7 +1699,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Full Early Game campaign tree (86 main + 4 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping."
+      "notes": "Full Early Game campaign tree (86 main + 4 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping.",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault (Gap close)\nBoss (Opener): Shroud -> Bloodstalker -> Viper Strike\nBoss (Loop): Blade of Night -> Ethereal Knives -> Shadow Assault"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b7",
@@ -2058,7 +2076,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Full Midgame tree (123 nodes)."
+      "notes": "Full Midgame tree (123 nodes).",
+      "stage_sections": {
+        "rotations": "Clear: Blade of Night -> Shadow Assault -> Nightmare\nBoss (Opener): Shroud -> Bloodstalker -> Eclipse\nBoss (Loop): Blade of Night -> Shadow Assault -> Nightmare"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b8",
@@ -2445,7 +2466,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Full Endgame tree (130 nodes)."
+      "notes": "Full Endgame tree (130 nodes).",
+      "stage_sections": {
+        "rotations": "Clear: Shadow Assault -> Blade of Night -> Into The Shadows\nBoss (Opener): Shroud -> Bloodstalker -> Eclipse\nBoss (Loop): Shadow Assault -> Blade of Night -> Into The Shadows"
+      }
     },
     {
       "id": "eclipse_blade_assassin_b9",
@@ -2836,7 +2860,10 @@
           "base_implicit_advice": "Rawhide or Plate Belt for flat Life, Strength coverage, and elemental resistances."
         }
       ],
-      "notes": "Full Aspirational tree (128 nodes) including Weapon2 swap Runic Shortsword."
+      "notes": "Full Aspirational tree (128 nodes) including Weapon2 swap Runic Shortsword.",
+      "stage_sections": {
+        "rotations": "Clear: Batwing Brume -> Sandblast -> Shadow Assault\nBoss (Opener): Bloodstalker -> Eclipse -> Batwing Brume\nBoss (Loop): Blade of Night -> Sandblast -> Shadow Assault"
+      }
     }
   ],
   "recommended_quest_choices": {

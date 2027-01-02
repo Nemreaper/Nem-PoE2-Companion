@@ -222,6 +222,8 @@ Used when you start Bleeding (implicit)\n\
         passive_node_ids: Vec::new(),
         pob2_reference_gear: BTreeMap::new(),
         stage_sections: BTreeMap::new(),
+        pob2_spec_ordinal: None,
+        pob2_skill_set_id: None,
     };
     let mut status = PlayerStatus::new();
     status.level = 24;
@@ -272,6 +274,7 @@ fn build_loadout_json_envelope_enforces_schema_2mib_cap_plan_only_and_no_duplica
             socketed_items: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 0,
+            raw_clipboard_text: None,
         },
     );
 
@@ -405,6 +408,8 @@ fn gem_attribute_floor_golden_vectors_support_5x_max_active_and_unknown_flagging
         passive_node_ids: Vec::new(),
         pob2_reference_gear: BTreeMap::new(),
         stage_sections: BTreeMap::new(),
+        pob2_spec_ordinal: None,
+        pob2_skill_set_id: None,
     };
 
     let floor_l12 = evaluate_bracket_gem_floor(&bracket, 12);

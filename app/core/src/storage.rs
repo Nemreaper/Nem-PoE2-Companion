@@ -36,6 +36,8 @@ pub enum StorageError {
     Json(#[from] serde_json::Error),
     #[error("unsupported state.json schema_version {found} (expected {expected})")]
     UnsupportedSchemaVersion { found: u32, expected: u32 },
+    #[error("invalid or oversized persisted PoB2 XML payload: {0}")]
+    InvalidPob2Payload(String),
 }
 
 fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -101,12 +103,21 @@ pub fn atomic_write_with_backup(
 }
 
 fn parse_and_validate_session(bytes: &[u8]) -> Result<CompanionSession, StorageError> {
-    let session: CompanionSession = serde_json::from_slice(bytes)?;
+    let mut session: CompanionSession = serde_json::from_slice(bytes)?;
     if session.schema_version != STATE_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedSchemaVersion {
             found: session.schema_version,
             expected: STATE_SCHEMA_VERSION,
         });
+    }
+    for pack in &mut session.builds {
+        if let Some(ref b64_gz) = pack.raw_pob2_xml_b64_gz {
+            let sanitized_xml = crate::importers::decode_sanitized_pob2_xml_b64_gz(b64_gz)
+                .map_err(|e| StorageError::InvalidPob2Payload(e.to_string()))?;
+            let reencoded = crate::importers::encode_sanitized_pob2_xml_b64_gz(&sanitized_xml)
+                .map_err(|e| StorageError::InvalidPob2Payload(e.to_string()))?;
+            pack.raw_pob2_xml_b64_gz = Some(reencoded);
+        }
     }
     Ok(session)
 }

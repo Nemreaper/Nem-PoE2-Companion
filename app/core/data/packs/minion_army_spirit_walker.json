@@ -228,7 +228,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Campaign Crossbow Act 1 opener through Lv 15; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit)."
+      "notes": "Campaign Crossbow Act 1 opener through Lv 15; claim Clearfell (+10% Cold Res) and Freythorn (+30 Spirit).",
+      "stage_sections": {
+        "rotations": "Clear: Permafrost Bolts -> Explosive Grenade\nBoss: Flash Grenade -> Explosive Grenade -> Permafrost Bolts -> Crossbow Shot"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b2",
@@ -459,7 +462,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Full Campaign Crossbow tree (28 nodes) right before the Lv 22 Minions swap."
+      "notes": "Full Campaign Crossbow tree (28 nodes) right before the Lv 22 Minions swap.",
+      "stage_sections": {
+        "rotations": "Clear: Permafrost Bolts -> Explosive Grenade\nBoss (Opener): Freezing Mark -> Flash Grenade -> Explosive Grenade\nBoss (Loop): Permafrost Bolts -> Explosive Grenade -> Crossbow Shot"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b3",
@@ -715,7 +721,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Lv 22 Minions swap with Enfolding Dawn and 1st Trial (Wild Protector); Weapon2 holds swap club."
+      "notes": "Lv 22 Minions swap with Enfolding Dawn and 1st Trial (Wild Protector); Weapon2 holds swap club.",
+      "stage_sections": {
+        "rotations": "Clear: Skeletal Warrior + Skeletal Sniper -> Pain Offering\nBoss: Despair -> Freezing Mark -> Pain Offering -> Skeletal Sniper (Command)"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b4",
@@ -1028,7 +1037,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "2nd Trial adds The Natural Order; Azak Bog (+30 Spirit) brings Tame Beast (Companion) and Wolf Pack online."
+      "notes": "2nd Trial adds The Natural Order; Azak Bog (+30 Spirit) brings Tame Beast (Companion) and Wolf Pack online.",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Wolf Pack -> Pain Offering\nBoss: Despair -> Freezing Mark -> Pain Offering -> Keep Companion Presence"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b5",
@@ -1344,7 +1356,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "3rd Trial unlocks The Mórrigan's Balance; upgrade minion supports to Tier II (Meat Shield II, Rapid Attacks II, Hulking Minions)."
+      "notes": "3rd Trial unlocks The Mórrigan's Balance; upgrade minion supports to Tier II (Meat Shield II, Rapid Attacks II, Hulking Minions).",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Wolf Pack -> Pain Offering\nBoss: Despair -> Freezing Mark -> Pain Offering -> Keep Companion Presence"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b6",
@@ -1677,7 +1692,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Swap to Sniper's Mark, Skeletal Cleric, and Rage III; claim Blighted Crypt (+40 Spirit) and The Cistern (+5% Max Life)."
+      "notes": "Swap to Sniper's Mark, Skeletal Cleric, and Rage III; claim Blighted Crypt (+40 Spirit) and The Cistern (+5% Max Life).",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Tame Beast (Companion) -> Pain Offering\nBoss (Opener): Despair -> Sniper's Mark -> Pain Offering\nBoss (Loop): Maintain Pain Offering -> Keep Boss Cursed with Despair"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b7",
@@ -2019,7 +2037,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Final campaign setup (88 main + 6 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping."
+      "notes": "Final campaign setup (88 main + 6 asc); cap 75% resists and claim Ziggurat (+4 WS Passives) before Mapping.",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Tame Beast (Companion) -> Pain Offering\nBoss (Opener): Despair -> Sniper's Mark -> Pain Offering\nBoss (Loop): Maintain Pain Offering -> Keep Boss Cursed with Despair"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b8",
@@ -2404,7 +2425,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Full 116-node Early Mapping tree with Tyranny's Grip and Rattling Sceptre."
+      "notes": "Full 116-node Early Mapping tree with Tyranny's Grip and Rattling Sceptre.",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Tame Beast (Companion) -> Pain Offering\nBoss (Opener): Despair -> Sniper's Mark -> Pain Offering\nBoss (Loop): Maintain Pain Offering -> Keep Boss Cursed with Despair"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b9",
@@ -2812,7 +2836,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Full 132-node CI transition tree (note: Mid CI file tags skills/gear [90,100] with passives [85,100])."
+      "notes": "Full 132-node CI transition tree (note: Mid CI file tags skills/gear [90,100] with passives [85,100]).",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Tame Beast (Companion) -> Pain Offering\nBoss (Opener): Despair -> Sniper's Mark -> Pain Offering\nBoss (Loop): Maintain Pain Offering -> Keep Boss Cursed with Despair"
+      }
     },
     {
       "id": "minion_army_spirit_walker_b10",
@@ -3221,7 +3248,10 @@
           "base_implicit_advice": "Rawhide or Heavy Belt (+Strength implicit) to satisfy Red support and Shield Str floors."
         }
       ],
-      "notes": "Uses [92,100] Min-Max links/gear and full 132-node Late tree (file also includes [90,91] Late step)."
+      "notes": "Uses [92,100] Min-Max links/gear and full 132-node Late tree (file also includes [90,91] Late step).",
+      "stage_sections": {
+        "rotations": "Clear: Wild Protector + Tame Beast (Companion) -> Pain Offering\nBoss (Opener): Despair -> Sniper's Mark -> Pain Offering\nBoss (Loop): Maintain Pain Offering -> Keep Boss Cursed with Despair"
+      }
     }
   ],
   "recommended_quest_choices": {

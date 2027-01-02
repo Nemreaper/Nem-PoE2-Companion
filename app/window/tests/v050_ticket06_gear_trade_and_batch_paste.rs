@@ -222,6 +222,7 @@ fn batch_paste_controller_baseline_dedupe_ring_routing_caps_idle_and_tab_leave()
         defenses: Default::default(),
         is_unidentified: false,
         pasted_at_ms: 1,
+        raw_clipboard_text: None,
     };
     assert_eq!(
         resolve_batch_paste_ring_target(&eq, EquippedSlot::Weapon),
@@ -317,8 +318,45 @@ fn tab3_three_zone_width_scale_uncapped_mods_implicits_auto_flex_and_edit_ladder
         "v0.4.0 4-mod truncation cap must be removed"
     );
     assert!(texts.iter().any(|(t, _)| t == "#1"));
-    assert!(texts.iter().any(|(t, _)| t == "#4"));
     assert!(texts.iter().any(|(t, _)| t == "Edit Ladder"));
+    // Scroll the Inspector body slightly at 1280x820 so rows #4-#6 (which sit below the
+    // 8-mod equipped Boots card + V060 2-line priority rows) enter the visible clip rect.
+    let scrolled_capture = {
+        let hover_pos = Pos2::new(1000.0, 620.0);
+        let _ = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_1280)),
+                events: vec![egui::Event::PointerMoved(hover_pos)],
+                ..Default::default()
+            },
+            |ui| nem_poe2_window::tabs::render_full_shell(&mut app, ui),
+        );
+        for _ in 0..4 {
+            let _ = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_1280)),
+                    events: vec![
+                        egui::Event::PointerMoved(hover_pos),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: Vec2::new(0.0, -180.0),
+                            modifiers: egui::Modifiers::NONE,
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Wheel,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| nem_poe2_window::tabs::render_full_shell(&mut app, ui),
+            );
+        }
+        render_all(&ctx, &mut app, size_1280)
+    };
+    assert!(
+        texts.iter().any(|(t, _)| t == "#4")
+            || scrolled_capture.texts.iter().any(|(t, _)| t == "#4"),
+        "expected #4 priority row to render inside Tab 3 Inspector"
+    );
     assert!(
         texts
             .iter()

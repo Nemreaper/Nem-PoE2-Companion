@@ -12,11 +12,10 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use nem_poe2_core::{
     BuildImportInput, CompanionSession, EquippedItem, EquippedSlot, GearSlot, GearSlotPriority,
-    ItemRarity, LevelBracket, MAX_TRADE2_STATS_PER_QUERY, PlayerStatus, ResistanceKind,
-    SessionEvent, TRADE2_SEARCH_URL_PREFIX, Trade2Settings,
-    build_trade2_equipped_slot_search_with_flex, build_trade2_slot_search_with_flex, import_build,
-    is_generic_elemental_resistance_priority, parse_poe2_clipboard_items, rank_resistance_flex,
-    resolve_pob2_reference_gear_for_stage,
+    ItemRarity, LevelBracket, MAX_BUILD_PRIORITY_STATS, PlayerStatus, ResistanceKind, SessionEvent,
+    TRADE2_SEARCH_URL_PREFIX, Trade2Settings, build_trade2_equipped_slot_search_with_flex,
+    build_trade2_slot_search_with_flex, import_build, is_generic_elemental_resistance_priority,
+    parse_poe2_clipboard_items, rank_resistance_flex, resolve_pob2_reference_gear_for_stage,
 };
 
 fn encode_pob2_xml(xml: &str) -> String {
@@ -84,6 +83,8 @@ fn trade2_auto_flex_targets_lowest_uncapped_resist_promotes_chaos_and_caps_at_5_
         vendor_regex: String::new(),
         notes: String::new(),
         stage_sections: BTreeMap::new(),
+        pob2_spec_ordinal: None,
+        pob2_skill_set_id: None,
     };
     let status = PlayerStatus {
         level: 28,
@@ -102,7 +103,7 @@ fn trade2_auto_flex_targets_lowest_uncapped_resist_promotes_chaos_and_caps_at_5_
         low_cold.primary_target,
     );
     assert!(plan_cold.url.starts_with(TRADE2_SEARCH_URL_PREFIX));
-    assert_eq!(plan_cold.mapped_stats.len(), MAX_TRADE2_STATS_PER_QUERY);
+    assert_eq!(plan_cold.mapped_stats.len(), MAX_BUILD_PRIORITY_STATS);
     assert!(
         plan_cold
             .mapped_stats
@@ -133,7 +134,7 @@ fn trade2_auto_flex_targets_lowest_uncapped_resist_promotes_chaos_and_caps_at_5_
         ele_capped.primary_target,
     );
     assert!(plan_chaos.url.starts_with(TRADE2_SEARCH_URL_PREFIX));
-    assert_eq!(plan_chaos.mapped_stats.len(), MAX_TRADE2_STATS_PER_QUERY);
+    assert_eq!(plan_chaos.mapped_stats.len(), MAX_BUILD_PRIORITY_STATS);
     assert!(
         plan_chaos
             .mapped_stats
@@ -258,6 +259,7 @@ Implicits: 0
         defenses: Default::default(),
         is_unidentified: false,
         pasted_at_ms: 1_000,
+        raw_clipboard_text: None,
     };
     session
         .equipped_gear

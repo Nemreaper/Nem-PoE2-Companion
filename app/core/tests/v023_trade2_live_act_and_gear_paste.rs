@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use nem_poe2_core::{
     ActSource, CompanionSession, DEFAULT_TRADE2_LEAGUE, EquippedItem, EquippedSlot, GearSlot,
-    GearSlotPriority, ItemRarity, LogEvent, PlayerStatus, STATE_SCHEMA_VERSION, SessionEffect,
-    SessionEvent, SlotUpgradeGrade, TRADE2_SEARCH_URL_PREFIX, Trade2Currency, Trade2Settings,
-    Trade2Status, VERIFIED_TRADE2_LEAGUES, VERIFIED_TRADE2_STAT_TABLE, build_trade2_slot_search,
-    build_trade2_unique_search, bundled_build_pack_by_id, bundled_build_packs,
-    evaluate_equipped_gear, infer_act_from_bracket, infer_live_act, load_session,
-    normalize_stat_phrase, parse_act_from_hint, parse_poe2_clipboard_items, resolve_display_act,
-    resolve_target_slot, resolve_trade2_category, resolve_trade2_stat_id, rfc3986_percent_encode,
-    save_session_atomic,
+    GearSlotPriority, ItemRarity, LogEvent, MAX_BUILD_PRIORITY_STATS, PlayerStatus,
+    STATE_SCHEMA_VERSION, SessionEffect, SessionEvent, SlotUpgradeGrade, TRADE2_SEARCH_URL_PREFIX,
+    Trade2Currency, Trade2Settings, Trade2Status, VERIFIED_TRADE2_LEAGUES,
+    VERIFIED_TRADE2_STAT_TABLE, build_trade2_slot_search, build_trade2_unique_search,
+    bundled_build_pack_by_id, bundled_build_packs, evaluate_equipped_gear, infer_act_from_bracket,
+    infer_live_act, load_session, normalize_stat_phrase, parse_act_from_hint,
+    parse_poe2_clipboard_items, resolve_auto_count_min, resolve_display_act, resolve_target_slot,
+    resolve_trade2_category, resolve_trade2_stat_id, rfc3986_percent_encode, save_session_atomic,
 };
 
 // ============================================================================
@@ -189,7 +189,7 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
                 }
                 let plan = build_trade2_slot_search(gp, bracket, &status, &settings);
                 assert!(plan.url.starts_with(TRADE2_SEARCH_URL_PREFIX));
-                assert!(plan.mapped_stats.len() <= 5);
+                assert!(plan.mapped_stats.len() <= MAX_BUILD_PRIORITY_STATS);
                 let parsed: serde_json::Value =
                     serde_json::from_str(&plan.payload_json).expect("valid Trade2 JSON");
                 if plan.mapped_stats.is_empty() {
@@ -200,7 +200,9 @@ fn trade2_stat_table_covers_exact_bundled_pack_occurrences_and_omits_empty_stats
                 } else {
                     let group = &parsed["query"]["stats"][0];
                     assert_eq!(group["type"], "count");
-                    let expected_min = if plan.mapped_stats.len() >= 3 { 2 } else { 1 };
+                    let eval_level = bracket.max_level.clamp(1, 100);
+                    let expected_min = resolve_auto_count_min(plan.mapped_stats.len(), eval_level)
+                        .expect("non-empty mapped_stats has auto count min");
                     assert_eq!(group["value"]["min"], expected_min);
                     assert_eq!(
                         group["filters"].as_array().unwrap().len(),

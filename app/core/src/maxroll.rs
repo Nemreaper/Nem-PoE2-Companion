@@ -1841,6 +1841,8 @@ fn parse_maxroll_planner_value_internal(
             vendor_regex,
             notes: stage.notes,
             stage_sections: stage.stage_sections,
+            pob2_spec_ordinal: None,
+            pob2_skill_set_id: None,
         };
         if bk.act_hint.trim().is_empty() {
             let act = infer_act_from_bracket(&bk);
@@ -1998,6 +2000,7 @@ fn parse_maxroll_planner_value_internal(
         guide_notes,
         loot_filter_links,
         armor_defense_archetype: None,
+        raw_pob2_xml_b64_gz: None,
     })
 }
 
@@ -2269,8 +2272,14 @@ fn extract_profile_sections(
         }
     }
 
+    let lexical_rotations = profile
+        .get("widgetNotes")
+        .and_then(|wn| wn.get("skills"))
+        .map(extract_lexical_rotation_lines)
+        .unwrap_or_default();
+
+    let mut legacy_rotations = Vec::new();
     if let Some(rotations) = profile.get("skillRotations").and_then(Value::as_array) {
-        let mut rot_lines = Vec::new();
         for rot in rotations {
             let rot_name = rot
                 .get("name")
@@ -2340,12 +2349,14 @@ fn extract_profile_sections(
                 }
             }
             if !steps.is_empty() {
-                rot_lines.push(format!("{rot_name}: {}", steps.join(" -> ")));
+                legacy_rotations.push(format!("{rot_name}: {}", steps.join(" -> ")));
             }
         }
-        if !rot_lines.is_empty() {
-            sections.insert("rotations".to_string(), rot_lines.join("\n"));
-        }
+    }
+
+    let merged_rotations = merge_lexical_and_legacy_rotations(lexical_rotations, legacy_rotations);
+    if !merged_rotations.is_empty() {
+        sections.insert("rotations".to_string(), merged_rotations.join("\n"));
     }
 
     sections
@@ -4002,6 +4013,7 @@ fn parse_maxroll_item(
         socketed_items,
         is_unidentified: false,
         pasted_at_ms: 0,
+        raw_clipboard_text: None,
     })
 }
 
@@ -4567,6 +4579,202 @@ fn format_lexical_rotation_entries(entries: &[Value]) -> Vec<String> {
         }
     }
     steps
+}
+
+fn emit_canonical_rotation_pair(
+    title: &str,
+    opener: &[String],
+    loop_steps: &[String],
+    out: &mut Vec<String>,
+) {
+    let clean_title = title.trim();
+    match (!opener.is_empty(), !loop_steps.is_empty()) {
+        (true, true) => {
+            if clean_title.is_empty() {
+                out.push(format!("Opener: {}", opener.join(" -> ")));
+                out.push(format!("Loop: {}", loop_steps.join(" -> ")));
+            } else {
+                out.push(format!("{clean_title} (Opener): {}", opener.join(" -> ")));
+                out.push(format!("{clean_title} (Loop): {}", loop_steps.join(" -> ")));
+            }
+        }
+        (true, false) => {
+            if clean_title.is_empty() {
+                out.push(format!("Opener: {}", opener.join(" -> ")));
+            } else {
+                out.push(format!("{clean_title}: {}", opener.join(" -> ")));
+            }
+        }
+        (false, true) => {
+            if clean_title.is_empty() {
+                out.push(format!("Loop: {}", loop_steps.join(" -> ")));
+            } else {
+                out.push(format!("{clean_title}: {}", loop_steps.join(" -> ")));
+            }
+        }
+        (false, false) => {}
+    }
+}
+
+fn collect_lexical_rotations(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Array(arr) => {
+            for item in arr {
+                collect_lexical_rotations(item, out);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(root) = map.get("root") {
+                collect_lexical_rotations(root, out);
+                return;
+            }
+            let node_type = map.get("type").and_then(Value::as_str).unwrap_or_default();
+            if node_type == "rotation-container" {
+                let mut title = String::new();
+                let mut opener: Vec<String> = Vec::new();
+                let mut loop_steps: Vec<String> = Vec::new();
+                if let Some(children) = map.get("children").and_then(Value::as_array) {
+                    for child in children {
+                        let ctype = child
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if ctype == "rotation-title" {
+                            let t = normalize_prose_text(&extract_lexical_plain_text(child));
+                            if !t.is_empty() {
+                                title = t;
+                            }
+                        } else if ctype == "rotation"
+                            && let Some(data) = child.get("data").and_then(Value::as_object)
+                        {
+                            if let Some(arr) = data.get("opener").and_then(Value::as_array) {
+                                opener.extend(format_lexical_rotation_entries(arr));
+                            }
+                            if let Some(arr) = data.get("loop").and_then(Value::as_array) {
+                                loop_steps.extend(format_lexical_rotation_entries(arr));
+                            }
+                        }
+                    }
+                }
+                emit_canonical_rotation_pair(&title, &opener, &loop_steps, out);
+                return;
+            }
+            if node_type == "rotation" {
+                if let Some(data) = map.get("data").and_then(Value::as_object) {
+                    let opener = data
+                        .get("opener")
+                        .and_then(Value::as_array)
+                        .map(|a| format_lexical_rotation_entries(a))
+                        .unwrap_or_default();
+                    let loop_steps = data
+                        .get("loop")
+                        .and_then(Value::as_array)
+                        .map(|a| format_lexical_rotation_entries(a))
+                        .unwrap_or_default();
+                    emit_canonical_rotation_pair("", &opener, &loop_steps, out);
+                }
+                return;
+            }
+            if let Some(children) = map.get("children") {
+                collect_lexical_rotations(children, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts Maxroll `notesVersion 4` Lexical `rotation-container` / `rotation`
+/// nodes into canonical `stage_sections["rotations"]` lines (`V060 N1`).
+pub fn extract_lexical_rotation_lines(node: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_lexical_rotations(node, &mut out);
+    out
+}
+
+fn strip_balanced_parens_local(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut depth = 0usize;
+    for ch in raw.chars() {
+        match ch {
+            '(' => depth = depth.saturating_add(1),
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn strip_trailing_repeat_suffix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(pos) = trimmed.rfind(" x").or_else(|| trimmed.rfind(" X")) {
+        let suffix = &trimmed[pos + 2..];
+        if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
+            return trimmed[..pos].trim_end();
+        }
+    }
+    trimmed
+}
+
+fn canonical_rotation_dedup_key(line: &str) -> (String, Vec<String>) {
+    let (raw_title, raw_chain) = line
+        .split_once(':')
+        .map(|(t, c)| (t.trim(), c.trim()))
+        .unwrap_or(("Rotation", line.trim()));
+    let mut base_title = raw_title.to_ascii_lowercase();
+    for suffix in [" (opener)", " (loop)"] {
+        if let Some(stripped) = base_title.strip_suffix(suffix) {
+            base_title = stripped.trim().to_string();
+            break;
+        }
+    }
+    let mut gems = Vec::new();
+    for step in raw_chain.split("->") {
+        for part in step.split('+') {
+            let no_parens = strip_balanced_parens_local(part);
+            let no_count = strip_trailing_repeat_suffix(&no_parens);
+            let norm = no_count
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if !norm.is_empty() {
+                gems.push(norm);
+            }
+        }
+    }
+    (base_title, gems)
+}
+
+fn merge_lexical_and_legacy_rotations(
+    lexical_lines: Vec<String>,
+    legacy_lines: Vec<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen_exact_lexical: HashSet<(String, Vec<String>)> = HashSet::new();
+    let mut seen_base_keys: HashSet<(String, Vec<String>)> = HashSet::new();
+
+    for line in lexical_lines {
+        let raw_title_lower = line
+            .split_once(':')
+            .map(|(t, _)| t.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let base_key = canonical_rotation_dedup_key(&line);
+        let exact_key = (raw_title_lower, base_key.1.clone());
+        if seen_exact_lexical.insert(exact_key) {
+            seen_base_keys.insert(base_key);
+            out.push(line);
+        }
+    }
+
+    for line in legacy_lines {
+        let base_key = canonical_rotation_dedup_key(&line);
+        if seen_base_keys.insert(base_key) {
+            out.push(line);
+        }
+    }
+
+    out
 }
 
 fn collect_lexical_text(node: &Value, current: &mut String, lines: &mut Vec<String>) {

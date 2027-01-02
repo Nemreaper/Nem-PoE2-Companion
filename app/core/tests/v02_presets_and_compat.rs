@@ -737,6 +737,8 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
             passive_node_ids: vec![],
             pob2_reference_gear: Default::default(),
             stage_sections: Default::default(),
+            pob2_spec_ordinal: None,
+            pob2_skill_set_id: None,
         }],
         raw_ggg_doc: None,
         source_url: None,
@@ -750,6 +752,7 @@ fn v01_state_json_refresh_upgrades_defaults_preserves_custom_edits_character_nam
         guide_notes: Default::default(),
         loot_filter_links: vec![],
         armor_defense_archetype: None,
+        raw_pob2_xml_b64_gz: None,
     };
     session.apply(SessionEvent::RegisterBuildPack {
         pack: renamed,

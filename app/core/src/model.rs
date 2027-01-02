@@ -269,6 +269,14 @@ pub struct LevelBracket {
     /// (`skills`, `equipment`, `passives`, `ascendancy`, `skillPriority`, `rotations`, `gemOrder`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stage_sections: BTreeMap<String, String>,
+    /// Raw pre-filter 1-based XML ordinal of the matched `<Spec>` under `<Tree>`
+    /// (populated by PoB2 share-code imports; `None` elsewhere) (`V060`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pob2_spec_ordinal: Option<u32>,
+    /// Matched `<SkillSet>` numeric `id` attribute (or 1-based ordinal fallback)
+    /// (populated by PoB2 share-code imports; `None` elsewhere) (`V060`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pob2_skill_set_id: Option<u32>,
 }
 
 /// Per-build PoE 2 armor defense archetype used to scope Trade2 queries on core
@@ -429,6 +437,10 @@ pub struct BuildPack {
     /// explicitly suppresses the class default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub armor_defense_archetype: Option<ArmorDefenseArchetype>,
+    /// Sanitized gzip+base64 native PoB2 XML (`<Import>` elements stripped,
+    /// `<= 512 KiB` compressed / `<= 4 MiB` decompressed, zero `Event::DocType`) (`V060`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_pob2_xml_b64_gz: Option<String>,
 }
 
 /// Errors returned while validating or decoding a plan-only Build Loadout JSON share file.
@@ -472,6 +484,19 @@ pub fn export_build_loadout_json(
 ) -> Result<String, BuildLoadoutJsonError> {
     let mut clean_pack = pack.clone();
     clean_pack.character_name = None;
+    if let Some(ref b64_gz) = clean_pack.raw_pob2_xml_b64_gz {
+        // Defensively decode, strip any `<Import>` elements, enforce size/DocType caps,
+        // and re-encode before exporting (`V060 F13`).
+        let sanitized_xml =
+            crate::importers::decode_sanitized_pob2_xml_b64_gz(b64_gz).map_err(|_| {
+                BuildLoadoutJsonError::InvalidPack("invalid or oversized PoB2 XML payload")
+            })?;
+        let reencoded = crate::importers::encode_sanitized_pob2_xml_b64_gz(&sanitized_xml)
+            .map_err(|_| {
+                BuildLoadoutJsonError::InvalidPack("PoB2 XML payload exceeds compressed cap")
+            })?;
+        clean_pack.raw_pob2_xml_b64_gz = Some(reencoded);
+    }
     let envelope = BuildLoadoutEnvelope {
         schema_version: BUILD_LOADOUT_SCHEMA_VERSION,
         format: BUILD_LOADOUT_FORMAT.to_string(),
@@ -518,6 +543,19 @@ pub fn parse_build_loadout_json(raw: &[u8]) -> Result<BuildLoadoutEnvelope, Buil
         return Err(BuildLoadoutJsonError::InvalidPack(
             "pack must contain at least one progression stage",
         ));
+    }
+    if let Some(ref b64_gz) = envelope.pack.raw_pob2_xml_b64_gz {
+        let sanitized_xml =
+            crate::importers::decode_sanitized_pob2_xml_b64_gz(b64_gz).map_err(|_| {
+                BuildLoadoutJsonError::InvalidPack(
+                    "invalid, forbidden, or oversized PoB2 XML payload",
+                )
+            })?;
+        let reencoded = crate::importers::encode_sanitized_pob2_xml_b64_gz(&sanitized_xml)
+            .map_err(|_| {
+                BuildLoadoutJsonError::InvalidPack("PoB2 XML payload exceeds compressed cap")
+            })?;
+        envelope.pack.raw_pob2_xml_b64_gz = Some(reencoded);
     }
     envelope.pack.source = BuildSource::CustomJson;
     envelope.pack.user_modified = true;

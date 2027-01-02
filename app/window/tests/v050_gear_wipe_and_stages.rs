@@ -483,6 +483,7 @@ fn clear_gear_requires_explicit_confirmation_and_supports_undo_clear() {
         socketed_items: vec![],
         is_unidentified: false,
         pasted_at_ms: 1,
+        raw_clipboard_text: None,
     };
     let ref_helmet = EquippedItem {
         slot: EquippedSlot::Helmet,
@@ -500,6 +501,7 @@ fn clear_gear_requires_explicit_confirmation_and_supports_undo_clear() {
         socketed_items: vec![],
         is_unidentified: false,
         pasted_at_ms: 2,
+        raw_clipboard_text: None,
     };
     let stage_idx = app.selected_bracket_idx;
     let active_pack = app.session.active_build_mut().unwrap();
@@ -1095,6 +1097,7 @@ fn f10_cyclic_4_step_pob2_reload_undo_preserves_pasted_amulet_and_never_skips_in
         socketed_items: vec![],
         is_unidentified: false,
         pasted_at_ms: 1,
+        raw_clipboard_text: None,
     };
     let bow_a = make_ref(EquippedSlot::Weapon, "Bows", "PoB2 Bow A", "Dualstring Bow");
     let helm_a = make_ref(

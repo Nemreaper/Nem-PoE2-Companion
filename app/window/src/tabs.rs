@@ -1544,7 +1544,7 @@ fn render_tab1_skills_panel(
 }
 
 /// Parses `stage_sections["rotations"]` lines into `(name, chain)` pairs.
-fn parse_rotation_entries(raw: &str) -> Vec<(&str, &str)> {
+pub(crate) fn parse_rotation_entries(raw: &str) -> Vec<(&str, &str)> {
     raw.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -1663,7 +1663,7 @@ fn render_combos_rotation_strip(app: &mut CompanionApp, ui: &mut Ui, width: f32,
         });
 
     if toggle_req {
-        app.rotations_strip_expanded = !app.rotations_strip_expanded;
+        app.toggle_rotations_strip_expanded();
     }
 }
 

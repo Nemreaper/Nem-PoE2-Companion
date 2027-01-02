@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use base64::Engine;
-use flate2::read::ZlibDecoder;
-use quick_xml::Reader;
+use flate2::read::{GzDecoder, ZlibDecoder};
+use flate2::{Compression, GzBuilder};
 use quick_xml::events::Event;
+use quick_xml::{Reader, Writer};
 use regex::Regex;
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -27,6 +28,9 @@ pub const MAX_GGG_BUILD_BYTES: usize = 2 * 1024 * 1024;
 
 /// Maximum accepted decompressed PoB2 XML payload size (`4 MiB`).
 pub const MAX_POB2_DECOMPRESSED_BYTES: usize = 4 * 1024 * 1024;
+
+/// Maximum accepted compressed gzip payload size for persisted PoB2 XML (`512 KiB`).
+pub const MAX_POB2_COMPRESSED_XML_BYTES: usize = 512 * 1024;
 
 /// Maximum number of `.build` files returned by [`scan_build_planner_dir`].
 const MAX_DISCOVERED_BUILD_FILES: usize = 64;
@@ -127,6 +131,8 @@ pub enum ImportError {
     InvalidBase64(String),
     #[error("PoB2 decompressed XML exceeds 4 MiB limit")]
     DecompressedPayloadTooLarge,
+    #[error("PoB2 compressed XML exceeds 512 KiB limit")]
+    CompressedPayloadTooLarge,
     #[error("PoB2 zlib decompression failed: {0}")]
     ZlibError(String),
     #[error("PoB2 XML contains forbidden DTD or entity declaration")]
@@ -285,6 +291,7 @@ fn import_ggg_build_json(raw: &str) -> Result<BuildPack, ImportError> {
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
         armor_defense_archetype: None,
+        raw_pob2_xml_b64_gz: None,
     })
 }
 
@@ -1797,6 +1804,8 @@ fn build_ggg_brackets_and_steps(
             passive_node_ids: resolved_snapshot_nodes,
             pob2_reference_gear: BTreeMap::new(),
             stage_sections: BTreeMap::new(),
+            pob2_spec_ordinal: None,
+            pob2_skill_set_id: None,
         });
     }
 
@@ -2429,6 +2438,123 @@ fn validate_export_filename(filename: &str) -> Result<(), ExportError> {
     Ok(())
 }
 
+/// Strips all `<Import .../>` and `<Import>...</Import>` elements (account/character
+/// hashes, import links) from PoB2 XML and rejects any `Event::DocType` (`V060 F13`).
+pub fn sanitize_pob2_xml_strip_import(xml_text: &str) -> Result<String, ImportError> {
+    if xml_text.len() > MAX_POB2_DECOMPRESSED_BYTES {
+        return Err(ImportError::DecompressedPayloadTooLarge);
+    }
+    let mut reader = Reader::from_str(xml_text);
+    let mut writer = Writer::new(Cursor::new(Vec::with_capacity(xml_text.len())));
+    let mut buf = Vec::new();
+    let mut skip_import_depth: usize = 0;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::DocType(_)) => return Err(ImportError::ForbiddenXmlEntity),
+            Ok(Event::Start(ref e)) => {
+                let is_import = e.name().as_ref().eq_ignore_ascii_case(b"Import");
+                if skip_import_depth > 0 || is_import {
+                    skip_import_depth += 1;
+                } else {
+                    writer
+                        .write_event(Event::Start(e.to_owned()))
+                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
+                }
+            }
+            Ok(Event::Empty(ref e)) => {
+                let is_import = e.name().as_ref().eq_ignore_ascii_case(b"Import");
+                if skip_import_depth == 0 && !is_import {
+                    writer
+                        .write_event(Event::Empty(e.to_owned()))
+                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
+                }
+            }
+            Ok(Event::End(ref e)) => {
+                if skip_import_depth > 0 {
+                    skip_import_depth -= 1;
+                } else {
+                    writer
+                        .write_event(Event::End(e.to_owned()))
+                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(ev) => {
+                if skip_import_depth == 0 {
+                    writer
+                        .write_event(ev.into_owned())
+                        .map_err(|err| ImportError::InvalidPob2Xml(err.to_string()))?;
+                }
+            }
+            Err(err) => return Err(ImportError::InvalidPob2Xml(err.to_string())),
+        }
+        buf.clear();
+    }
+
+    let bytes = writer.into_inner().into_inner();
+    String::from_utf8(bytes)
+        .map_err(|err| ImportError::InvalidPob2Xml(format!("non-UTF-8 XML: {err}")))
+}
+
+/// Sanitizes `xml_text` (`<Import>` stripped, `Event::DocType` rejected, `<= 4 MiB`),
+/// deterministically gzip-compresses (`mtime = 0`, `<= 512 KiB`), and base64-encodes it.
+pub fn encode_sanitized_pob2_xml_b64_gz(xml_text: &str) -> Result<String, ImportError> {
+    let sanitized = sanitize_pob2_xml_strip_import(xml_text)?;
+    let mut encoder = GzBuilder::new()
+        .mtime(0)
+        .write(Vec::new(), Compression::best());
+    encoder
+        .write_all(sanitized.as_bytes())
+        .map_err(|err| ImportError::ZlibError(err.to_string()))?;
+    let compressed = encoder
+        .finish()
+        .map_err(|err| ImportError::ZlibError(err.to_string()))?;
+    if compressed.len() > MAX_POB2_COMPRESSED_XML_BYTES {
+        return Err(ImportError::CompressedPayloadTooLarge);
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(&compressed))
+}
+
+/// Decodes and validates a persisted `raw_pob2_xml_b64_gz` payload, strictly enforcing
+/// `<= 512 KiB` compressed cap, streaming `<= 4 MiB` decompressed cap, `Event::DocType`
+/// rejection, and `<Import>` stripping (`V060 F13`).
+pub fn decode_sanitized_pob2_xml_b64_gz(b64_gz: &str) -> Result<String, ImportError> {
+    let trimmed = b64_gz.trim();
+    if trimmed.is_empty() {
+        return Err(ImportError::InvalidBase64("empty PoB2 gzip payload".into()));
+    }
+    if trimmed.len() > ((MAX_POB2_COMPRESSED_XML_BYTES / 3) + 2) * 4 {
+        return Err(ImportError::CompressedPayloadTooLarge);
+    }
+    let compressed = base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .map_err(|err| ImportError::InvalidBase64(err.to_string()))?;
+    if compressed.len() > MAX_POB2_COMPRESSED_XML_BYTES {
+        return Err(ImportError::CompressedPayloadTooLarge);
+    }
+
+    let mut decoder = GzDecoder::new(compressed.as_slice());
+    let mut xml_bytes = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = decoder
+            .read(&mut chunk)
+            .map_err(|err| ImportError::ZlibError(err.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        if xml_bytes.len().saturating_add(n) > MAX_POB2_DECOMPRESSED_BYTES {
+            return Err(ImportError::DecompressedPayloadTooLarge);
+        }
+        xml_bytes.extend_from_slice(&chunk[..n]);
+    }
+
+    let xml_text = String::from_utf8(xml_bytes)
+        .map_err(|err| ImportError::InvalidPob2Xml(format!("non-UTF-8 XML: {err}")))?;
+    sanitize_pob2_xml_strip_import(&xml_text)
+}
+
 fn import_pob2_share_code(raw_code: &str) -> Result<BuildPack, ImportError> {
     let cleaned: String = raw_code
         .chars()
@@ -2469,17 +2595,21 @@ fn import_pob2_share_code(raw_code: &str) -> Result<BuildPack, ImportError> {
     let xml_text = String::from_utf8(xml_bytes)
         .map_err(|e| ImportError::InvalidPob2Xml(format!("non-UTF-8 XML: {e}")))?;
 
-    parse_pob2_xml(&xml_text)
+    let mut pack = parse_pob2_xml(&xml_text)?;
+    pack.raw_pob2_xml_b64_gz = Some(encode_sanitized_pob2_xml_b64_gz(&xml_text)?);
+    Ok(pack)
 }
 
 #[derive(Debug, Clone)]
 struct ParsedPob2Spec {
+    raw_ordinal: u32,
     title: String,
     nodes: Vec<u32>,
 }
 
 #[derive(Debug, Clone)]
 struct ParsedPob2SkillSet {
+    raw_ordinal: u32,
     id: String,
     title: Option<String>,
     skill_links: Vec<SkillLink>,
@@ -3019,6 +3149,7 @@ fn extract_pob2_gear_for_slots(
                     socketed_items: Vec::new(),
                     is_unidentified: false,
                     pasted_at_ms: 0,
+                    raw_clipboard_text: None,
                 },
             );
         }
@@ -3203,6 +3334,8 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
 
     // Tree specs
     let mut active_spec_1based: usize = 1;
+    let mut raw_spec_ordinal: u32 = 0;
+    let mut in_tree = false;
     let mut parsed_specs: Vec<ParsedPob2Spec> = Vec::new();
 
     // Skills & SkillSets (kept strictly separate per Ticket 02, skipping enabled="false" <Skill>)
@@ -3240,6 +3373,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                         extract_build_attrs(e, &mut class_name, &mut ascend_name, &mut build_level)
                     }
                     "Tree" => {
+                        in_tree = true;
                         if let Some(active) =
                             extract_attr(e, "activeSpec").and_then(|v| v.parse::<usize>().ok())
                             && active >= 1
@@ -3248,8 +3382,13 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                         }
                     }
                     "Spec" => {
-                        if let Some(spec) = extract_pob2_spec(e, parsed_specs.len() + 1) {
-                            parsed_specs.push(spec);
+                        if in_tree {
+                            raw_spec_ordinal = raw_spec_ordinal.saturating_add(1);
+                            if let Some(spec) =
+                                extract_pob2_spec(e, parsed_specs.len() + 1, raw_spec_ordinal)
+                            {
+                                parsed_specs.push(spec);
+                            }
                         }
                     }
                     "Skills" => {
@@ -3258,15 +3397,17 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                             .filter(|s| !s.is_empty());
                     }
                     "SkillSet" => {
+                        let raw_ordinal = (skill_sets.len() + 1) as u32;
                         let id = extract_attr(e, "id")
                             .map(|s| s.trim().to_string())
                             .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| (skill_sets.len() + 1).to_string());
+                            .unwrap_or_else(|| raw_ordinal.to_string());
                         let title = extract_attr(e, "title")
                             .map(|s| s.trim().to_string())
                             .filter(|s| !s.is_empty());
                         let idx = skill_sets.len();
                         skill_sets.push(ParsedPob2SkillSet {
+                            raw_ordinal,
                             id,
                             title,
                             skill_links: Vec::new(),
@@ -3341,19 +3482,26 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                         }
                     }
                     "Spec" => {
-                        if let Some(spec) = extract_pob2_spec(e, parsed_specs.len() + 1) {
-                            parsed_specs.push(spec);
+                        if in_tree {
+                            raw_spec_ordinal = raw_spec_ordinal.saturating_add(1);
+                            if let Some(spec) =
+                                extract_pob2_spec(e, parsed_specs.len() + 1, raw_spec_ordinal)
+                            {
+                                parsed_specs.push(spec);
+                            }
                         }
                     }
                     "SkillSet" => {
+                        let raw_ordinal = (skill_sets.len() + 1) as u32;
                         let id = extract_attr(e, "id")
                             .map(|s| s.trim().to_string())
                             .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| (skill_sets.len() + 1).to_string());
+                            .unwrap_or_else(|| raw_ordinal.to_string());
                         let title = extract_attr(e, "title")
                             .map(|s| s.trim().to_string())
                             .filter(|s| !s.is_empty());
                         skill_sets.push(ParsedPob2SkillSet {
+                            raw_ordinal,
                             id,
                             title,
                             skill_links: Vec::new(),
@@ -3426,6 +3574,9 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             Ok(Event::End(ref e)) => {
                 let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 match tag.as_str() {
+                    "Tree" => {
+                        in_tree = false;
+                    }
                     "SkillSet" => {
                         current_skill_set_idx = None;
                     }
@@ -3499,8 +3650,10 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
 
     // Attach bare <Skill> entries outside any <SkillSet> as a fallback set.
     if !direct_skill_links.is_empty() {
+        let raw_ordinal = (skill_sets.len() + 1) as u32;
         skill_sets.push(ParsedPob2SkillSet {
-            id: (skill_sets.len() + 1).to_string(),
+            raw_ordinal,
+            id: raw_ordinal.to_string(),
             title: None,
             skill_links: direct_skill_links,
         });
@@ -3563,6 +3716,11 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
 
     let active_spec_idx = if parsed_specs.is_empty() {
         0
+    } else if let Some(pos) = parsed_specs
+        .iter()
+        .position(|s| s.raw_ordinal as usize == active_spec_1based)
+    {
+        pos
     } else {
         active_spec_1based
             .saturating_sub(1)
@@ -3739,13 +3897,14 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             let stage_title = seed.ss.title.as_deref();
             let stage_span = (seed.min_level, seed.max_level);
 
-            let stage_nodes = if let Some(spec_idx) = match_pob2_spec_for_stage(
+            let matched_spec_idx = match_pob2_spec_for_stage(
                 &parsed_specs,
                 stage_title,
                 stage_span,
                 stage_idx,
                 final_order.len(),
-            ) {
+            );
+            let stage_nodes = if let Some(spec_idx) = matched_spec_idx {
                 parsed_specs[spec_idx].nodes.clone()
             } else {
                 slice_ordered_nodes_for_level(
@@ -3755,6 +3914,15 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                     seed.max_level,
                 )
             };
+            let pob2_spec_ordinal = matched_spec_idx.map(|idx| parsed_specs[idx].raw_ordinal);
+            let pob2_skill_set_id = Some(
+                seed.ss
+                    .id
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&v| v > 0)
+                    .unwrap_or(seed.ss.raw_ordinal),
+            );
 
             let matched_slots: &[(String, String)] = if !item_sets.is_empty() {
                 match_pob2_item_set_for_stage(
@@ -3825,6 +3993,8 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
                 passive_node_ids: stage_nodes,
                 pob2_reference_gear: extracted_gear.reference_gear,
                 stage_sections: BTreeMap::new(),
+                pob2_spec_ordinal,
+                pob2_skill_set_id,
             });
         }
 
@@ -3848,6 +4018,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             guide_notes: BTreeMap::new(),
             loot_filter_links: Vec::new(),
             armor_defense_archetype: None,
+            raw_pob2_xml_b64_gz: None,
         });
     }
 
@@ -3906,6 +4077,15 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
     };
     let extracted_gear = extract_pob2_gear_for_slots(chosen_slots, &items_by_id);
 
+    let active_spec_raw_ordinal = parsed_specs.get(active_spec_idx).map(|s| s.raw_ordinal);
+    let active_skill_set_id_num = non_empty_sets.first().map(|(_, ss)| {
+        ss.id
+            .parse::<u32>()
+            .ok()
+            .filter(|&v| v > 0)
+            .unwrap_or(ss.raw_ordinal)
+    });
+
     let (brackets, tree_steps) = if parsed_specs.len() <= 1 && active_nodes.len() > 18 {
         slice_single_tree_pob2_brackets(
             &slug,
@@ -3919,6 +4099,8 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             &notes,
             &extracted_gear.gear_priorities,
             &extracted_gear.reference_gear,
+            active_spec_raw_ordinal,
+            active_skill_set_id_num,
         )
     } else {
         let bracket = LevelBracket {
@@ -3938,6 +4120,8 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
             passive_node_ids: active_nodes,
             pob2_reference_gear: extracted_gear.reference_gear,
             stage_sections: BTreeMap::new(),
+            pob2_spec_ordinal: active_spec_raw_ordinal,
+            pob2_skill_set_id: active_skill_set_id_num,
         };
         (vec![bracket], tree_steps)
     };
@@ -3962,6 +4146,7 @@ fn parse_pob2_xml(xml_text: &str) -> Result<BuildPack, ImportError> {
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
         armor_defense_archetype: None,
+        raw_pob2_xml_b64_gz: None,
     })
 }
 
@@ -3993,6 +4178,8 @@ fn slice_single_tree_pob2_brackets(
     notes: &str,
     gear_priorities: &[GearSlotPriority],
     reference_gear: &BTreeMap<EquippedSlot, EquippedItem>,
+    pob2_spec_ordinal: Option<u32>,
+    pob2_skill_set_id: Option<u32>,
 ) -> (Vec<LevelBracket>, Vec<PassiveTreeStep>) {
     let (ordered_main, ordered_asc, trailing_unresolved) =
         order_nodes_for_single_spec_slicing(active_nodes, accepted_class_names, ascendancy);
@@ -4073,6 +4260,8 @@ fn slice_single_tree_pob2_brackets(
             passive_node_ids: slice_nodes.clone(),
             pob2_reference_gear: reference_gear.clone(),
             stage_sections: BTreeMap::new(),
+            pob2_spec_ordinal,
+            pob2_skill_set_id,
         });
 
         tree_steps.push(PassiveTreeStep {
@@ -4153,6 +4342,7 @@ fn extract_gem_attrs(e: &quick_xml::events::BytesStart<'_>) -> Option<(String, b
 fn extract_pob2_spec(
     e: &quick_xml::events::BytesStart<'_>,
     ordinal: usize,
+    raw_ordinal: u32,
 ) -> Option<ParsedPob2Spec> {
     let mut title: Option<String> = None;
     let mut nodes: Vec<u32> = Vec::new();
@@ -4182,6 +4372,7 @@ fn extract_pob2_spec(
         return None;
     }
     Some(ParsedPob2Spec {
+        raw_ordinal,
         title: title.unwrap_or_else(|| format!("Tree Spec {ordinal}")),
         nodes,
     })

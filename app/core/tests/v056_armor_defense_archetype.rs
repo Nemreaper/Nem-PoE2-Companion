@@ -175,6 +175,7 @@ fn build_default_resolution_prefers_ascendancy_then_accepted_classes_then_any() 
         guide_notes: BTreeMap::new(),
         loot_filter_links: Vec::new(),
         armor_defense_archetype: None,
+        raw_pob2_xml_b64_gz: None,
     };
 
     // Ascendancy ("Assassin") takes precedence over accepted_class_names ("Ranger").
@@ -417,6 +418,8 @@ fn sample_bracket_with_slot(slot: GearSlot, base: Option<&str>) -> LevelBracket 
         notes: String::new(),
         pob2_reference_gear: BTreeMap::new(),
         stage_sections: BTreeMap::new(),
+        pob2_spec_ordinal: None,
+        pob2_skill_set_id: None,
     }
 }
 
@@ -477,7 +480,11 @@ fn trade2_payload_emits_verified_equipment_filters_for_all_7_archetypes_on_core_
                 ..Default::default()
             };
             let plan_slot = build_trade2_slot_search_with_query_options(
-                priority, &bracket, &status, &settings, opts,
+                priority,
+                &bracket,
+                &status,
+                &settings,
+                opts.clone(),
             );
             let plan_eq = build_trade2_equipped_slot_search_with_query_options(
                 eq_slot,
@@ -485,7 +492,7 @@ fn trade2_payload_emits_verified_equipment_filters_for_all_7_archetypes_on_core_
                 None,
                 &status,
                 &settings,
-                opts,
+                opts.clone(),
             );
 
             assert_eq!(plan_slot.payload_json, plan_eq.payload_json);
@@ -557,6 +564,7 @@ fn trade2_payload_strictly_omits_equipment_filters_for_offhands_non_armour_and_u
             socketed_items: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 0,
+            raw_clipboard_text: None,
         };
         for off_slot in [EquippedSlot::Offhand, EquippedSlot::Offhand2] {
             let plan = build_trade2_equipped_slot_search_with_query_options(
@@ -565,7 +573,7 @@ fn trade2_payload_strictly_omits_equipment_filters_for_offhands_non_armour_and_u
                 Some(&eq_item),
                 &status,
                 &settings,
-                opts,
+                opts.clone(),
             );
             assert_eq!(
                 plan.armor_defense, None,
@@ -594,7 +602,12 @@ fn trade2_payload_strictly_omits_equipment_filters_for_offhands_non_armour_and_u
     ];
     for slot in non_armour_slots {
         let plan = build_trade2_equipped_slot_search_with_query_options(
-            slot, None, None, &status, &settings, opts,
+            slot,
+            None,
+            None,
+            &status,
+            &settings,
+            opts.clone(),
         );
         assert_eq!(plan.armor_defense, None, "slot {slot:?} must omit defense");
         assert!(

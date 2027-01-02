@@ -582,6 +582,7 @@ Requires: Level 24
             socketed_items: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 2_000,
+            raw_clipboard_text: None,
         },
     );
     let dual_totals = aggregate_equipped_totals(&equipped);
@@ -698,6 +699,8 @@ fn f5_calibrated_act_boundaries_bundled_act_hints_and_v024_state_upgrade() {
         passive_node_ids: Vec::new(),
         pob2_reference_gear: Default::default(),
         stage_sections: Default::default(),
+        pob2_spec_ordinal: None,
+        pob2_skill_set_id: None,
     };
 
     for (lvl, expected_act) in [

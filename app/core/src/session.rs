@@ -20,7 +20,8 @@ use crate::character_stats::{
 };
 use crate::gear_paste::{
     EquippedItem, EquippedSlot, GearEvaluationSummary, WeaponSet,
-    evaluate_equipped_gear_for_weapon_set, parse_poe2_clipboard_items, resolve_target_slot_in_set,
+    evaluate_equipped_gear_for_weapon_set_at_level, parse_poe2_clipboard_items,
+    resolve_target_slot_in_set,
 };
 use crate::importers::{
     realistic_campaign_ascendancy_budget, realistic_campaign_main_passive_budget,
@@ -33,7 +34,7 @@ use crate::model::{
 };
 use crate::neversink::{DeployedFilterInfo, NeverSinkStrictness};
 use crate::storage::STATE_SCHEMA_VERSION;
-use crate::trade_search::Trade2Settings;
+use crate::trade_search::{Trade2Settings, Trade2SlotUserPrefs, resolve_affix_and_gear_level};
 use crate::tree_graph::{PassiveTreeGraph, load_embedded_tree};
 
 /// Persisted `Client.txt` byte watermark preventing already-processed passive
@@ -469,6 +470,15 @@ pub struct CompanionSession {
     /// Per-build chosen Campaign Quest Choices (`build_id` -> `choice_id` -> `option_id`) (`v0.5.0`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub quest_choices_by_build: BTreeMap<String, BTreeMap<String, String>>,
+    /// Per-`(build_id, bracket.id, EquippedSlot)` Trade2 search preferences (`#1-#6` selection,
+    /// Good-to-Haves, min overrides, `Level Gate`, `Match rule`) (`v0.5.8 F11`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trade2_slot_preferences:
+        BTreeMap<String, BTreeMap<String, BTreeMap<EquippedSlot, Trade2SlotUserPrefs>>>,
+    /// Per-build persisted user collapse choice for the Tab 1 `COMBOS & ROTATION` strip
+    /// (`absent` or `false` => expanded by default when the active stage has rotations) (`v0.5.8`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rotations_strip_collapsed_by_build: BTreeMap<String, bool>,
     /// Transient routing flag set on explicit user build selection (`handle_select_build`)
     /// so subsequent `Client.txt` zone events route to the selected local build until a
     /// live `LevelUp` arrives for a different local character (`v0.3.3 F3`).
@@ -531,6 +541,8 @@ impl CompanionSession {
             offline_overrides: BTreeMap::new(),
             manual_stage_overrides: BTreeSet::new(),
             quest_choices_by_build: BTreeMap::new(),
+            trade2_slot_preferences: BTreeMap::new(),
+            rotations_strip_collapsed_by_build: BTreeMap::new(),
             zone_follows_active_build: false,
             awaiting_character_after_login: false,
             live_log_observed_builds: BTreeSet::new(),
@@ -1816,6 +1828,7 @@ impl CompanionSession {
             guide_notes: BTreeMap::new(),
             loot_filter_links: Vec::new(),
             armor_defense_archetype: None,
+            raw_pob2_xml_b64_gz: None,
         };
         let class_default = default_armor_defense_archetype_for_build(&pack);
         pack.armor_defense_archetype =
@@ -1860,6 +1873,8 @@ impl CompanionSession {
                 notes: String::new(),
                 pob2_reference_gear: BTreeMap::new(),
                 stage_sections: BTreeMap::new(),
+                pob2_spec_ordinal: None,
+                pob2_skill_set_id: None,
             });
         }
         rebuild_tree_steps_for_build(&mut pack);
@@ -1967,7 +1982,7 @@ impl CompanionSession {
     }
 
     /// Evaluates equipped gear for the active build against `bracket_index`
-    /// (or the live level bracket when `None`) scoped to the active Weapon Set.
+    /// (or the effective level bracket when `None`) scoped to the active Weapon Set.
     pub fn evaluate_active_equipped_gear(
         &self,
         bracket_index: Option<usize>,
@@ -1981,19 +1996,78 @@ impl CompanionSession {
         let Some(build) = self.active_build() else {
             return GearEvaluationSummary::default();
         };
+        let eff_for_bracket = self.active_effective_level_and_stage(None);
         let bracket = bracket_index
             .and_then(|idx| build.brackets.get(idx))
-            .or_else(|| build.bracket_for_level(self.local_status.level))
+            .or_else(|| build.bracket_for_level(eff_for_bracket.level))
             .or_else(|| build.brackets.first());
         let Some(bracket) = bracket else {
             return GearEvaluationSummary::default();
         };
-        evaluate_equipped_gear_for_weapon_set(
+        let eval_level = resolve_affix_and_gear_level(
+            self.active_effective_level_and_stage(Some(bracket)),
+            Some(bracket),
+        );
+        evaluate_equipped_gear_for_weapon_set_at_level(
             equipped,
             self.active_weapon_set(),
             bracket,
-            &self.local_status,
+            eval_level,
         )
+    }
+
+    /// Reads persisted Trade2 inspector preferences for `(build_id, bracket_id, slot)`.
+    pub fn trade2_slot_prefs(
+        &self,
+        build_id: &str,
+        bracket_id: &str,
+        slot: EquippedSlot,
+    ) -> Option<&Trade2SlotUserPrefs> {
+        self.trade2_slot_preferences
+            .get(build_id)
+            .and_then(|by_bracket| by_bracket.get(bracket_id))
+            .and_then(|by_slot| by_slot.get(&slot))
+    }
+
+    /// Returns a mutable entry for persisted Trade2 inspector preferences keyed by
+    /// stable `(build_id, bracket_id, slot)`.
+    pub fn trade2_slot_prefs_mut(
+        &mut self,
+        build_id: &str,
+        bracket_id: &str,
+        slot: EquippedSlot,
+    ) -> &mut Trade2SlotUserPrefs {
+        self.trade2_slot_preferences
+            .entry(build_id.to_string())
+            .or_default()
+            .entry(bracket_id.to_string())
+            .or_default()
+            .entry(slot)
+            .or_default()
+    }
+
+    /// Returns whether the user explicitly collapsed the Tab 1 `COMBOS & ROTATION`
+    /// strip for `build_id` (defaults to `false` => expanded).
+    pub fn is_rotations_strip_collapsed(&self, build_id: &str) -> bool {
+        self.rotations_strip_collapsed_by_build
+            .get(build_id)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Persists the user's collapse choice for the Tab 1 `COMBOS & ROTATION` strip.
+    pub fn set_rotations_strip_collapsed(&mut self, build_id: &str, collapsed: bool) -> bool {
+        let prev = self.is_rotations_strip_collapsed(build_id);
+        if prev == collapsed {
+            return false;
+        }
+        if collapsed {
+            self.rotations_strip_collapsed_by_build
+                .insert(build_id.to_string(), true);
+        } else {
+            self.rotations_strip_collapsed_by_build.remove(build_id);
+        }
+        true
     }
 
     fn active_has_equipped_gear(&self) -> bool {
@@ -2789,6 +2863,8 @@ impl CompanionSession {
         self.offline_overrides.remove(&removed.id);
         self.manual_stage_overrides.remove(&removed.id);
         self.quest_choices_by_build.remove(&removed.id);
+        self.trade2_slot_preferences.remove(&removed.id);
+        self.rotations_strip_collapsed_by_build.remove(&removed.id);
         self.live_log_observed_builds.remove(&removed.id);
         if self.last_local_log_build_id.as_deref() == Some(removed.id.as_str()) {
             self.last_local_log_build_id = None;

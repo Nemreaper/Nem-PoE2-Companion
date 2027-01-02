@@ -2,11 +2,13 @@
 //! PoE 2 `1.0` stat/category catalog (`O1`, 100% GGG ToS safe: zero HTTP calls,
 //! zero scraping, zero `POESESSID`, pure local URL string construction).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::character_stats::ResistanceKind;
+use crate::affix_thresholds::{AffixAvailability, evaluate_affix};
+use crate::bonuses::ResistancePenaltyStage;
+use crate::character_stats::{LevelPrecedenceSource, ResistanceKind, ResolvedLevelAndStage};
 use crate::gear_paste::{EquippedItem, EquippedSlot};
 use crate::model::{ArmorDefenseArchetype, GearSlot, GearSlotPriority, LevelBracket, PlayerStatus};
 
@@ -24,8 +26,152 @@ pub const VERIFIED_TRADE2_LEAGUES: [&str; 4] = [
 /// Strict URL prefix enforced by both the URL builder and browser launcher seam.
 pub const TRADE2_SEARCH_URL_PREFIX: &str = "https://www.pathofexile.com/trade2/search/poe2/";
 
-/// Maximum priority stat filters emitted in one Trade2 `count` stat group.
-pub const MAX_TRADE2_STATS_PER_QUERY: usize = 5;
+/// Maximum build priority stats (`#1-#6`) included in one Trade2 query (`V060`).
+pub const MAX_BUILD_PRIORITY_STATS: usize = 6;
+
+/// Maximum optional Good-to-Have fallback stats included in one Trade2 query (`V060`).
+pub const MAX_GOOD_TO_HAVE_STATS: usize = 6;
+
+/// Maximum combined stat filters emitted in one Trade2 stat group (`6 + 6 = 12`).
+pub const MAX_TRADE2_STATS_PER_QUERY: usize = MAX_BUILD_PRIORITY_STATS + MAX_GOOD_TO_HAVE_STATS;
+
+/// Match rule for Trade2 stat filter groups (`V060`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trade2CountMatchRule {
+    /// Level-scaled safe `count` minimum via [`resolve_auto_count_min`].
+    #[default]
+    Auto,
+    /// Explicit `"type": "count"` minimum clamped to `1..=N`.
+    AtLeast(u8),
+    /// Strict `"type": "and"` requiring every checked stat.
+    StrictAnd,
+}
+
+fn serialize_clean_trade2_num<S>(val: &f64, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if !val.is_finite() {
+        return serializer.serialize_i64(0);
+    }
+    let scaled = (val * 100.0).round() as i64;
+    if scaled % 100 == 0 {
+        serializer.serialize_i64(scaled / 100)
+    } else {
+        serializer.serialize_f64((scaled as f64) / 100.0)
+    }
+}
+
+/// Clean-formatted per-stat `value.min` payload (`1500 -> 15`, `2910 -> 29.1`, `35 -> 0.35`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Trade2MinValue {
+    #[serde(serialize_with = "serialize_clean_trade2_num")]
+    pub min: f64,
+}
+
+impl Trade2MinValue {
+    /// Builds a Trade2 stat minimum from fixed-point hundredths (`x100`).
+    #[must_use]
+    pub fn from_x100(x100: i32) -> Self {
+        Self {
+            min: f64::from(x100) / 100.0,
+        }
+    }
+}
+
+/// Persisted per-`(build_id, bracket.id, EquippedSlot)` Trade2 inspector preferences (`V060 F11`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trade2SlotUserPrefs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_priority_indices: Option<Vec<usize>>,
+    #[serde(default)]
+    pub level_gate_disabled: bool,
+    #[serde(default)]
+    pub count_match_rule: Trade2CountMatchRule,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub min_overrides_x100: BTreeMap<String, Option<i32>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_good_to_haves: Vec<String>,
+}
+
+/// Level-scaled safe default `count` minimum for `checked_count` stats at `clvl` (`V060 F10c`).
+#[must_use]
+pub fn resolve_auto_count_min(checked_count: usize, clvl: u8) -> Option<usize> {
+    if checked_count == 0 {
+        return None;
+    }
+    if checked_count <= 2 {
+        return Some(1);
+    }
+    if clvl < 45 {
+        Some(2.min(checked_count))
+    } else if clvl < 65 {
+        Some(checked_count.saturating_sub(3).clamp(2, 3))
+    } else {
+        Some(checked_count.saturating_sub(2).clamp(2, 4))
+    }
+}
+
+/// Resolves `req_filters.lvl.max` preserving `v033` fallback and `Show All` bypass (`V060 F7, F10d`).
+#[must_use]
+pub fn resolve_req_level_max_from_effective(
+    resolved: ResolvedLevelAndStage,
+    bracket: Option<&LevelBracket>,
+    cap_req_level: bool,
+    level_gate_disabled: bool,
+) -> Option<u8> {
+    if !cap_req_level || level_gate_disabled {
+        return None;
+    }
+    match resolved.source {
+        LevelPrecedenceSource::OfflineManual => Some(resolved.level.clamp(1, 100)),
+        LevelPrecedenceSource::Live | LevelPrecedenceSource::Seeded if resolved.level > 1 => {
+            Some(resolved.level.clamp(1, 100))
+        }
+        // StageFallback or uninitialized Lv 1 with bound character_name: keep v033 bracket.max_level (< 90) fallback.
+        _ => bracket
+            .filter(|b| b.max_level < 90)
+            .map(|b| b.max_level.max(1)),
+    }
+}
+
+/// Resolves character level `clvl` (`1..=100`) used for affix roll-range / `Requires Lv X`
+/// gating and gear staleness evaluation (`V060 F7`).
+#[must_use]
+pub fn resolve_affix_and_gear_level(
+    resolved: ResolvedLevelAndStage,
+    bracket: Option<&LevelBracket>,
+) -> u8 {
+    match resolved.source {
+        LevelPrecedenceSource::OfflineManual => resolved.level.clamp(1, 100),
+        LevelPrecedenceSource::Live | LevelPrecedenceSource::Seeded if resolved.level > 1 => {
+            resolved.level.clamp(1, 100)
+        }
+        _ => bracket.map(|b| b.max_level.clamp(1, 100)).unwrap_or(100),
+    }
+}
+
+fn synthesize_legacy_resolved_level(
+    status: &PlayerStatus,
+    bracket: Option<&LevelBracket>,
+) -> ResolvedLevelAndStage {
+    let stage = ResistancePenaltyStage::Act(1);
+    if status.level > 1 {
+        ResolvedLevelAndStage {
+            level: status.level,
+            stage,
+            source: LevelPrecedenceSource::Live,
+        }
+    } else {
+        ResolvedLevelAndStage {
+            level: bracket.map(|b| b.min_level.max(1)).unwrap_or(1),
+            stage,
+            source: LevelPrecedenceSource::StageFallback,
+        }
+    }
+}
 
 /// Verified Trade2 seller status options (`/api/trade2/data/filters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -214,14 +360,25 @@ impl Trade2Settings {
 pub struct MappedTrade2Stat {
     pub source_label: String,
     pub stat_id: &'static str,
+    pub min_value_x100: Option<i32>,
 }
 
-/// Optional per-query parameters for official Trade2 URL generation (`v0.5.6`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Optional per-query parameters for official Trade2 URL generation (`v0.5.6` / `v0.5.8`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Trade2QueryOptions {
     pub flex_target: Option<ResistanceKind>,
     pub attr_caps: Option<Trade2AttrCaps>,
     pub armor_defense: Option<ArmorDefenseArchetype>,
+    /// Pre-resolved effective level & precedence source from `CompanionSession::active_effective_level_and_stage`.
+    pub resolved_level: Option<ResolvedLevelAndStage>,
+    /// Defaults to `false` (Level Gate ON). When `true` (`Show All`), omits `req_filters.lvl.max`
+    /// and includes level-locked stats without gating.
+    pub level_gate_disabled: bool,
+    pub count_match_rule: Trade2CountMatchRule,
+    /// Per-`stat_id` user minimum overrides in fixed-point hundredths (`x100`); `Some(None)` forces `Any`.
+    pub stat_min_overrides: BTreeMap<String, Option<i32>>,
+    /// Up to 6 optional Good-to-Have fallback stat phrases appended into the `6 + 6 = 12` stat pool.
+    pub extra_good_to_have_stats: Vec<String>,
 }
 
 /// Complete deterministic output of a 1-click Trade2 URL build.
@@ -236,8 +393,11 @@ pub struct Trade2SearchPlan {
     pub req_int_max: Option<u32>,
     pub gold_fee_max: Option<u32>,
     pub armor_defense: Option<ArmorDefenseArchetype>,
+    pub affix_eval_level: u8,
+    pub count_min: Option<usize>,
     pub mapped_stats: Vec<MappedTrade2Stat>,
     pub unmapped_stats: Vec<String>,
+    pub level_locked_stats: Vec<String>,
 }
 
 /// Pure zero-dependency RFC 3986 percent-encoder (`A-Z`, `a-z`, `0-9`, `-`, `_`, `.`, `~`
@@ -1168,18 +1328,21 @@ struct OptionObj<'a> {
 struct Trade2StatGroup<'a> {
     #[serde(rename = "type")]
     group_type: &'a str,
-    value: Trade2MinValue,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<Trade2CountMinValue>,
     filters: Vec<Trade2StatFilter<'a>>,
 }
 
 #[derive(Serialize)]
-struct Trade2MinValue {
+struct Trade2CountMinValue {
     min: usize,
 }
 
 #[derive(Serialize)]
 struct Trade2StatFilter<'a> {
     id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<Trade2MinValue>,
 }
 
 #[derive(Serialize)]
@@ -1381,27 +1544,6 @@ fn build_trade_filters(settings: &Trade2Settings) -> Option<TradeFiltersBlock<'s
     })
 }
 
-fn resolve_req_level_max_opt(
-    bracket: Option<&LevelBracket>,
-    status: &PlayerStatus,
-    settings: &Trade2Settings,
-) -> Option<u8> {
-    if !settings.cap_req_level {
-        return None;
-    }
-    // F2: Do not treat `character_name.is_some()` as proof that default `level == 1`
-    // is an observed character level; fall back to the active bracket cap instead.
-    if status.level > 1 {
-        Some(status.level.clamp(1, 100))
-    } else if let Some(b) = bracket
-        && b.max_level < 90
-    {
-        Some(b.max_level.max(1))
-    } else {
-        None
-    }
-}
-
 fn assemble_trade2_url(settings: &Trade2Settings, payload_json: &str) -> String {
     let encoded_league = rfc3986_percent_encode(settings.effective_league());
     let encoded_query = rfc3986_percent_encode(payload_json);
@@ -1445,6 +1587,7 @@ fn build_trade2_plan_internal(
     category_option: Option<&'static str>,
     ranked_stats: &[String],
     req_level_max: Option<u8>,
+    affix_eval_level: u8,
     settings: &Trade2Settings,
     options: Trade2QueryOptions,
 ) -> Trade2SearchPlan {
@@ -1452,9 +1595,13 @@ fn build_trade2_plan_internal(
     let attr_caps = options.attr_caps;
     let mut mapped_stats = Vec::new();
     let mut unmapped_stats = Vec::new();
+    let mut level_locked_stats = Vec::new();
     let mut seen_ids: HashSet<&'static str> = HashSet::new();
 
-    for raw_stat in ranked_stats {
+    let mut process_stat = |raw_stat: &String,
+                            bucket_count: &mut usize,
+                            bucket_cap: usize,
+                            record_unmapped: bool| {
         let resolved = if let Some(target) = flex_target
             && is_generic_elemental_resistance_priority(raw_stat)
         {
@@ -1467,31 +1614,100 @@ fn build_trade2_plan_internal(
         };
         match resolved {
             Some((stat_id, source_label)) => {
-                if seen_ids.insert(stat_id) && mapped_stats.len() < MAX_TRADE2_STATS_PER_QUERY {
-                    mapped_stats.push(MappedTrade2Stat {
-                        source_label,
-                        stat_id,
-                    });
+                if !seen_ids.insert(stat_id) {
+                    return;
                 }
+                let availability = category_option
+                    .map(|slug| evaluate_affix(stat_id, slug, affix_eval_level))
+                    .unwrap_or(AffixAvailability::Unknown);
+                if !options.level_gate_disabled && availability.is_locked() {
+                    level_locked_stats.push(source_label);
+                    return;
+                }
+                if *bucket_count >= bucket_cap || mapped_stats.len() >= MAX_TRADE2_STATS_PER_QUERY {
+                    return;
+                }
+                let min_value_x100 = match options.stat_min_overrides.get(stat_id) {
+                    Some(explicit_override) => *explicit_override,
+                    None => availability.recommended_min_x100(),
+                };
+                *bucket_count += 1;
+                mapped_stats.push(MappedTrade2Stat {
+                    source_label,
+                    stat_id,
+                    min_value_x100,
+                });
             }
             None => {
-                unmapped_stats.push(raw_stat.clone());
+                if record_unmapped {
+                    unmapped_stats.push(raw_stat.clone());
+                }
             }
         }
+    };
+
+    // Hard 6 + 6 = 12 partition (`F10e`): cap ranked priorities at 6 and Good-to-Haves at 6.
+    let mut priority_count = 0usize;
+    for raw_stat in ranked_stats.iter().take(MAX_BUILD_PRIORITY_STATS) {
+        process_stat(
+            raw_stat,
+            &mut priority_count,
+            MAX_BUILD_PRIORITY_STATS,
+            true,
+        );
+    }
+    let mut gth_count = 0usize;
+    for raw_stat in options
+        .extra_good_to_have_stats
+        .iter()
+        .take(MAX_GOOD_TO_HAVE_STATS)
+    {
+        process_stat(raw_stat, &mut gth_count, MAX_GOOD_TO_HAVE_STATS, false);
     }
 
-    let stats = if mapped_stats.is_empty() {
-        None
+    let (stats, count_min) = if mapped_stats.is_empty() {
+        (None, None)
     } else {
-        let min = if mapped_stats.len() >= 3 { 2 } else { 1 };
-        Some(vec![Trade2StatGroup {
-            group_type: "count",
-            value: Trade2MinValue { min },
-            filters: mapped_stats
-                .iter()
-                .map(|m| Trade2StatFilter { id: m.stat_id })
-                .collect(),
-        }])
+        let filters: Vec<Trade2StatFilter<'_>> = mapped_stats
+            .iter()
+            .map(|m| Trade2StatFilter {
+                id: m.stat_id,
+                value: m.min_value_x100.map(Trade2MinValue::from_x100),
+            })
+            .collect();
+        let n = filters.len();
+        match options.count_match_rule {
+            Trade2CountMatchRule::StrictAnd => (
+                Some(vec![Trade2StatGroup {
+                    group_type: "and",
+                    value: None,
+                    filters,
+                }]),
+                None,
+            ),
+            Trade2CountMatchRule::AtLeast(k) => {
+                let min = (k as usize).clamp(1, n);
+                (
+                    Some(vec![Trade2StatGroup {
+                        group_type: "count",
+                        value: Some(Trade2CountMinValue { min }),
+                        filters,
+                    }]),
+                    Some(min),
+                )
+            }
+            Trade2CountMatchRule::Auto => {
+                let min = resolve_auto_count_min(n, affix_eval_level).unwrap_or(1);
+                (
+                    Some(vec![Trade2StatGroup {
+                        group_type: "count",
+                        value: Some(Trade2CountMinValue { min }),
+                        filters,
+                    }]),
+                    Some(min),
+                )
+            }
+        }
     };
 
     let type_filters = category_option.map(|option| TypeFiltersBlock {
@@ -1565,14 +1781,18 @@ fn build_trade2_plan_internal(
         req_int_max,
         gold_fee_max,
         armor_defense: applied_armor_defense,
+        affix_eval_level,
+        count_min,
         mapped_stats,
         unmapped_stats,
+        level_locked_stats,
     }
 }
 
 /// Builds a deterministic official Trade2 search URL for one gear slot
 /// priority card with full [`Trade2QueryOptions`] (Resistance Auto-Flex,
-/// Str/Dex/Int caps, and per-build Armor Defense Archetype) (`v0.5.6`).
+/// Str/Dex/Int caps, Armor Defense Archetype, level gating, min overrides,
+/// and Good-to-Have stats) (`v0.5.6` / `v0.5.8`).
 pub fn build_trade2_slot_search_with_query_options(
     priority: &GearSlotPriority,
     bracket: &LevelBracket,
@@ -1582,11 +1802,21 @@ pub fn build_trade2_slot_search_with_query_options(
 ) -> Trade2SearchPlan {
     let category_option =
         resolve_trade2_category(priority.slot, priority.recommended_base.as_deref());
-    let req_level_max = resolve_req_level_max_opt(Some(bracket), status, settings);
+    let resolved = options
+        .resolved_level
+        .unwrap_or_else(|| synthesize_legacy_resolved_level(status, Some(bracket)));
+    let req_level_max = resolve_req_level_max_from_effective(
+        resolved,
+        Some(bracket),
+        settings.cap_req_level,
+        options.level_gate_disabled,
+    );
+    let affix_eval_level = resolve_affix_and_gear_level(resolved, Some(bracket));
     build_trade2_plan_internal(
         category_option,
         &priority.ranked_stats,
         req_level_max,
+        affix_eval_level,
         settings,
         options,
     )
@@ -1610,7 +1840,7 @@ pub fn build_trade2_slot_search_with_options(
         Trade2QueryOptions {
             flex_target,
             attr_caps,
-            armor_defense: None,
+            ..Default::default()
         },
     )
 }
@@ -1682,7 +1912,16 @@ pub fn build_trade2_equipped_slot_search_with_query_options(
     let recommended_base = priority.and_then(|gp| gp.recommended_base.as_deref());
     let category_option =
         resolve_trade2_category_for_equipped_slot(slot, recommended_base, equipped_item);
-    let req_level_max = resolve_req_level_max_opt(bracket, status, settings);
+    let resolved = options
+        .resolved_level
+        .unwrap_or_else(|| synthesize_legacy_resolved_level(status, bracket));
+    let req_level_max = resolve_req_level_max_from_effective(
+        resolved,
+        bracket,
+        settings.cap_req_level,
+        options.level_gate_disabled,
+    );
+    let affix_eval_level = resolve_affix_and_gear_level(resolved, bracket);
 
     let use_priority_stats =
         priority.is_some_and(|gp| trade2_slot_uses_priority_stats(slot, gp, equipped_item));
@@ -1696,6 +1935,7 @@ pub fn build_trade2_equipped_slot_search_with_query_options(
         category_option,
         ranked_stats,
         req_level_max,
+        affix_eval_level,
         settings,
         options,
     )
@@ -1721,7 +1961,7 @@ pub fn build_trade2_equipped_slot_search_with_options(
         Trade2QueryOptions {
             flex_target,
             attr_caps,
-            armor_defense: None,
+            ..Default::default()
         },
     )
 }
@@ -1810,8 +2050,11 @@ pub fn build_trade2_unique_search(
         req_int_max: None,
         gold_fee_max,
         armor_defense: None,
+        affix_eval_level: 100,
+        count_min: None,
         mapped_stats: Vec::new(),
         unmapped_stats: Vec::new(),
+        level_locked_stats: Vec::new(),
     }
 }
 

@@ -337,6 +337,9 @@ pub struct EquippedItem {
     pub is_unidentified: bool,
     #[serde(default)]
     pub pasted_at_ms: u64,
+    /// Optional raw PoE 2 clipboard tooltip text retained for PoB2 swap evaluation (`V060`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_clipboard_text: Option<String>,
 }
 
 impl EquippedItem {
@@ -372,6 +375,7 @@ pub struct ParsedClipboardItem {
     pub implicit_mods: Vec<String>,
     pub mods: Vec<String>,
     pub is_unidentified: bool,
+    pub raw_clipboard_text: Option<String>,
 }
 
 impl ParsedClipboardItem {
@@ -407,6 +411,7 @@ impl ParsedClipboardItem {
             socketed_items: Vec::new(),
             is_unidentified: self.is_unidentified,
             pasted_at_ms,
+            raw_clipboard_text: self.raw_clipboard_text,
         }
     }
 }
@@ -1090,6 +1095,7 @@ fn parse_single_block(block_lines: &[&str], out: &mut PasteParseResult) {
         implicit_mods,
         mods,
         is_unidentified,
+        raw_clipboard_text: Some(block_lines.join("\n")),
     });
 }
 
@@ -1656,6 +1662,24 @@ pub fn evaluate_equipped_gear_for_weapon_set(
     } else {
         bracket.min_level.max(1)
     };
+    evaluate_equipped_gear_for_weapon_set_at_level(
+        equipped,
+        active_weapon_set,
+        bracket,
+        effective_level,
+    )
+}
+
+/// Evaluates every equipped item against `bracket` using an explicit pre-resolved
+/// `eval_level` (`1..=100`) without substituting `bracket.min_level` when
+/// `eval_level == 1` (`V060 Rev3-F7`).
+pub fn evaluate_equipped_gear_for_weapon_set_at_level(
+    equipped: &BTreeMap<EquippedSlot, EquippedItem>,
+    active_weapon_set: WeaponSet,
+    bracket: &LevelBracket,
+    eval_level: u8,
+) -> GearEvaluationSummary {
+    let effective_level = eval_level.clamp(1, 100);
     let visible_slots = EquippedSlot::visible_for_weapon_set(active_weapon_set);
 
     let mut evaluations = Vec::with_capacity(equipped.len());

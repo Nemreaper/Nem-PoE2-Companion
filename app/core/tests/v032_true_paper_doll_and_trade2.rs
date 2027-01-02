@@ -889,6 +889,7 @@ fn f2_exact_poe2_item_class_takes_precedence_over_base_type_keywords_for_all_wea
             socketed_items: Vec::new(),
             is_unidentified: false,
             pasted_at_ms: 200,
+            raw_clipboard_text: None,
         };
         assert_eq!(
             resolve_trade2_category_for_equipped_slot(
@@ -918,6 +919,7 @@ fn f2_exact_poe2_item_class_takes_precedence_over_base_type_keywords_for_all_wea
         socketed_items: Vec::new(),
         is_unidentified: false,
         pasted_at_ms: 300,
+        raw_clipboard_text: None,
     };
     assert_eq!(
         resolve_trade2_category_for_equipped_slot(

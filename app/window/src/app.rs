@@ -12,19 +12,20 @@ use eframe::egui;
 use nem_poe2_core::{
     AppPaths, ArmorDefenseArchetype, BuildImportInput, CompanionSession, DeployedFilterInfo,
     DiscoveredBuildFile, EquippedItem, EquippedSlot, GearPasteOutcome, GearSlot, GearSlotPriority,
-    LevelBracket, MAX_GGG_BUILD_BYTES, MAX_TRADE2_STATS_PER_QUERY, NeverSinkDeployReceipt,
-    NeverSinkStrictness, RegexMatchMode, ResistanceKind, STATE_FILENAME, SessionEffect,
-    SessionEvent, SlotRegexSelection, Trade2AttrCaps, Trade2QueryOptions, Trade2SearchPlan,
-    Trade2Settings, Trade2Status, TreeHitIndex, WeaponSet, build_slot_regex,
-    build_trade2_equipped_slot_search_with_query_options,
-    build_trade2_slot_search_with_query_options, build_trade2_unique_search,
+    GoodToHaveCandidate, LevelBracket, MAX_BUILD_PRIORITY_STATS, MAX_GGG_BUILD_BYTES,
+    MAX_GOOD_TO_HAVE_STATS, NeverSinkDeployReceipt, NeverSinkStrictness, RegexMatchMode,
+    ResistanceKind, STATE_FILENAME, SessionEffect, SessionEvent, SlotRegexSelection,
+    Trade2AttrCaps, Trade2CountMatchRule, Trade2QueryOptions, Trade2SearchPlan, Trade2Settings,
+    Trade2SlotUserPrefs, Trade2Status, TreeHitIndex, WeaponSet, build_slot_regex,
+    build_trade2_equipped_slot_search_with_query_options, build_trade2_unique_search,
     canonicalize_legacy_build_id, detect_default_client_log_path,
-    effective_armor_defense_archetype, export_build_loadout_json, export_ggg_build, import_build,
-    is_generic_elemental_resistance_priority, load_embedded_tree, load_session_for_startup,
-    parse_maxroll_poe2_url, parse_poe2_clipboard_items, preserve_corrupt_state_file,
-    resolve_trade2_stat_id, sanitize_display_name, save_session_atomic_with_warning,
-    scan_build_planner_dir, trade2_slot_uses_priority_stats, warm_embedded_tree_async,
-    write_ggg_build_export,
+    effective_armor_defense_archetype, evaluate_affix, export_build_loadout_json, export_ggg_build,
+    good_to_have_catalog_for_slot, import_build, is_generic_elemental_resistance_priority,
+    load_embedded_tree, load_session_for_startup, parse_maxroll_poe2_url,
+    parse_poe2_clipboard_items, preserve_corrupt_state_file, resolve_affix_and_gear_level,
+    resolve_trade2_category_for_equipped_slot, resolve_trade2_stat_id, sanitize_display_name,
+    save_session_atomic_with_warning, scan_build_planner_dir, trade2_slot_uses_priority_stats,
+    warm_embedded_tree_async, write_ggg_build_export,
 };
 use serde::{Deserialize, Serialize};
 
@@ -338,8 +339,12 @@ pub struct CompanionApp {
     pub brand_icon_tex: Option<egui::TextureHandle>,
     /// Active Passive Tree camera toolbar preset (`0=Fit Step, 1=Class Start, 2=Ascendancy, 3=Full Tree`).
     pub tree_active_preset: u8,
-    /// Per-(build, stage, slot) user-selected Trade2 stat indices (capped at `MAX_TRADE2_STATS_PER_QUERY`).
-    pub trade2_slot_stat_selection: BTreeMap<(String, usize, EquippedSlot), BTreeSet<usize>>,
+    /// Ephemeral UI expand/collapse override for Tab 3 `GOOD TO HAVES` keyed by `(build_id, bracket.id, slot)`.
+    pub trade2_gth_expanded_slots: BTreeMap<(String, String, EquippedSlot), bool>,
+    /// Ephemeral Tab 3 inline `Min:` text edit buffers keyed by
+    /// `(build_id, bracket.id, slot, section_id, row_idx, stat_id)` (`B1`).
+    pub trade2_min_edit_buffers:
+        BTreeMap<(String, String, EquippedSlot, u8, usize, String), String>,
 
     // C6 Official NeverSink PoE 2 Quick-Deploy ephemeral UI state.
     pub neversink_deploying: bool,
@@ -622,7 +627,8 @@ impl CompanionApp {
             paper_doll_icons: PaperDollIconCache::default(),
             brand_icon_tex: crate::theme::load_brand_icon_texture(ctx),
             tree_active_preset: 0,
-            trade2_slot_stat_selection: BTreeMap::new(),
+            trade2_gth_expanded_slots: BTreeMap::new(),
+            trade2_min_edit_buffers: BTreeMap::new(),
             neversink_deploying: false,
             neversink_last_error: None,
             neversink_last_receipt: None,
@@ -682,7 +688,53 @@ impl CompanionApp {
         app.clamp_selected_indices();
         app.sync_edit_buffers_from_selected_bracket();
         app.refresh_slot_regex_builder_for_current_bracket(true);
+        app.sync_rotations_strip_expanded();
         app
+    }
+
+    /// Synchronizes `rotations_strip_expanded` for the active build & bracket:
+    /// defaults to expanded (`true`) whenever the active stage has rotations and
+    /// `session.rotations_strip_collapsed_by_build` does not record explicit collapse (`V060`).
+    pub fn sync_rotations_strip_expanded(&mut self) {
+        let active_stage_has_rotations = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+            .and_then(|bk| bk.stage_sections.get("rotations"))
+            .is_some_and(|r| !r.trim().is_empty());
+        let collapsed_flag = self
+            .session
+            .is_rotations_strip_collapsed(&self.session.active_build_id);
+        self.rotations_strip_expanded = active_stage_has_rotations && !collapsed_flag;
+    }
+
+    /// Persists `self.session` atomically while honoring `state_persist_blocked`.
+    pub(crate) fn persist_session(&mut self) {
+        if self.state_persist_blocked {
+            return;
+        }
+        match save_session_atomic_with_warning(&self.paths.data_dir, &self.session) {
+            Ok((_, Some(warn))) => {
+                self.set_toast(format!("Saved state.json, but {warn}."), true);
+            }
+            Ok((_, None)) => {}
+            Err(err) => {
+                self.set_toast(format!("Failed saving state.json: {err}"), true);
+            }
+        }
+    }
+
+    /// Toggles the Tab 1 `COMBOS & ROTATION` strip and persists the user's collapse choice per build.
+    pub fn toggle_rotations_strip_expanded(&mut self) {
+        self.rotations_strip_expanded = !self.rotations_strip_expanded;
+        let build_id = self.session.active_build_id.clone();
+        if !build_id.is_empty()
+            && self
+                .session
+                .set_rotations_strip_collapsed(&build_id, !self.rotations_strip_expanded)
+        {
+            self.persist_session();
+        }
     }
 
     /// Safely clamps `selected_bracket_idx` and `selected_tree_step_idx` to the
@@ -817,6 +869,10 @@ impl CompanionApp {
         });
         self.gear_clear_undo_stack
             .retain(|u| u.build_id != build_id);
+        self.trade2_gth_expanded_slots
+            .retain(|(bid, _, _), _| bid != &build_id);
+        self.trade2_min_edit_buffers
+            .retain(|(bid, _, _, _, _, _), _| bid != &build_id);
         self.confirm_clear_all_gear_open = false;
         self.confirm_delete_build_id = None;
         self.renaming_build_id = None;
@@ -1071,6 +1127,7 @@ impl CompanionApp {
         self.pending_tree_focus_node = None;
         self.tree_sync_count_input.clear();
         self.tree_active_preset = 0;
+        self.trade2_min_edit_buffers.clear();
     }
 
     /// Selects a build pack and immediately restores its persisted character level,
@@ -1089,6 +1146,7 @@ impl CompanionApp {
             .unwrap_or(0);
         let restored_step = self.session.saved_tree_step_index_for_active_build();
         self.apply_bracket_and_step_ui(restored_bracket, restored_step);
+        self.sync_rotations_strip_expanded();
         self.sync_selected_paper_doll_slot_to_active_weapon_set();
         self.refresh_slot_regex_builder_for_current_bracket(true);
     }
@@ -1129,6 +1187,7 @@ impl CompanionApp {
         self.tree_needs_fit = true;
         self.sync_edit_buffers_from_selected_bracket();
         self.refresh_slot_regex_builder_for_current_bracket(false);
+        self.sync_rotations_strip_expanded();
     }
 
     /// Selects a level bracket on Tab 1 and synchronizes Tab 2's passive tree step.
@@ -1830,12 +1889,51 @@ impl CompanionApp {
         tally.resistance_flex().primary_target
     }
 
-    fn trade2_stat_selection_key(&self, slot: EquippedSlot) -> (String, usize, EquippedSlot) {
-        (
-            self.session.active_build_id.clone(),
-            self.selected_bracket_idx,
-            slot,
-        )
+    /// Returns the stable `bracket.id` of the currently selected stage (`F11`).
+    pub fn active_bracket_id(&self) -> Option<String> {
+        self.session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+            .map(|bk| bk.id.clone())
+    }
+
+    /// Resolves the character level (`1..=100`) used for Tab 3 affix roll ranges,
+    /// `Requires Lv X` gating, recommended mins, and Good-to-Have sorting.
+    pub fn active_affix_eval_level(&self) -> u8 {
+        let bracket = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let resolved = self.session.active_effective_level_and_stage(bracket);
+        resolve_affix_and_gear_level(resolved, bracket)
+    }
+
+    /// Reads persisted Trade2 inspector preferences for `(active_build, active_bracket.id, slot)`.
+    pub fn trade2_slot_prefs_or_default(&self, slot: EquippedSlot) -> Trade2SlotUserPrefs {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return Trade2SlotUserPrefs::default();
+        };
+        self.session
+            .trade2_slot_prefs(&self.session.active_build_id, &bracket_id, slot)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Resolves the Trade2 category slug for `slot` in the active bracket.
+    pub fn trade2_category_for_equipped_slot(&self, slot: EquippedSlot) -> Option<&'static str> {
+        let bracket = self
+            .session
+            .active_build()
+            .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let priority = slot
+            .to_gear_slot()
+            .and_then(|gs| bracket.and_then(|b| b.gear_priorities.iter().find(|gp| gp.slot == gs)));
+        let recommended_base = priority.and_then(|gp| gp.recommended_base.as_deref());
+        let equipped_item = self
+            .session
+            .active_equipped_gear()
+            .and_then(|map| map.get(&slot));
+        resolve_trade2_category_for_equipped_slot(slot, recommended_base, equipped_item)
     }
 
     /// Resolves a single priority stat string to its verified Trade2 stat ID
@@ -1851,10 +1949,25 @@ impl CompanionApp {
         }
     }
 
-    /// Computes the exact active Trade2 stat indices (`<= MAX_TRADE2_STATS_PER_QUERY`)
-    /// for `(active_build, selected_stage, slot)` so UI `USE` checkboxes, the
-    /// `Stats: X/Y checked` chip, and the generated Trade2 URL always agree 100%,
-    /// including on category-mismatched Weapon Set II items (`F6 residual`).
+    fn is_stat_level_locked_for_slot(
+        &self,
+        slot: EquippedSlot,
+        stat_id: &'static str,
+        prefs: &Trade2SlotUserPrefs,
+    ) -> bool {
+        if prefs.level_gate_disabled {
+            return false;
+        }
+        let Some(cat) = self.trade2_category_for_equipped_slot(slot) else {
+            return false;
+        };
+        let clvl = self.active_affix_eval_level();
+        evaluate_affix(stat_id, cat, clvl).is_locked()
+    }
+
+    /// Computes the exact active Trade2 priority stat indices (`<= MAX_BUILD_PRIORITY_STATS = 6`)
+    /// for `(active_build, active_bracket.id, slot)` so UI `USE` checkboxes, chips, and the
+    /// generated Trade2 URL always agree 100%, honoring level gating and Weapon Set II checks.
     pub fn effective_trade2_stat_indices(
         &self,
         slot: EquippedSlot,
@@ -1867,18 +1980,19 @@ impl CompanionApp {
         if !trade2_slot_uses_priority_stats(slot, gp, equipped_item) {
             return BTreeSet::new();
         }
-        let total = gp.ranked_stats.len().min(6);
-        let key = self.trade2_stat_selection_key(slot);
+        let total = gp.ranked_stats.len().min(MAX_BUILD_PRIORITY_STATS);
+        let prefs = self.trade2_slot_prefs_or_default(slot);
         let mut seen_ids: HashSet<&'static str> = HashSet::new();
         let mut out = BTreeSet::new();
-        if let Some(custom) = self.trade2_slot_stat_selection.get(&key) {
+        if let Some(custom) = &prefs.selected_priority_indices {
             for &idx in custom {
-                if out.len() >= MAX_TRADE2_STATS_PER_QUERY {
+                if out.len() >= MAX_BUILD_PRIORITY_STATS {
                     break;
                 }
                 if let Some(raw_stat) = gp.ranked_stats.get(idx)
                     && idx < total
                     && let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
+                    && !self.is_stat_level_locked_for_slot(slot, id, &prefs)
                     && seen_ids.insert(id)
                 {
                     out.insert(idx);
@@ -1886,12 +2000,13 @@ impl CompanionApp {
             }
             return out;
         }
-        // Default selection mirrors trade_search.rs resolution: up to 5 distinct mappable stats.
+        // Default selection mirrors trade_search.rs resolution: up to 6 distinct mappable non-locked stats.
         for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
-            if out.len() >= MAX_TRADE2_STATS_PER_QUERY {
+            if out.len() >= MAX_BUILD_PRIORITY_STATS {
                 break;
             }
             if let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
+                && !self.is_stat_level_locked_for_slot(slot, id, &prefs)
                 && seen_ids.insert(id)
             {
                 out.insert(idx);
@@ -1914,23 +2029,26 @@ impl CompanionApp {
                 .effective_trade2_stat_indices(slot, gp)
                 .contains(&rank_idx);
         }
-        let key = self.trade2_stat_selection_key(slot);
-        if let Some(selected) = self.trade2_slot_stat_selection.get(&key) {
+        let prefs = self.trade2_slot_prefs_or_default(slot);
+        if let Some(selected) = &prefs.selected_priority_indices {
             selected.contains(&rank_idx)
         } else {
-            rank_idx < MAX_TRADE2_STATS_PER_QUERY
+            rank_idx < MAX_BUILD_PRIORITY_STATS
         }
     }
 
-    /// Toggles the `USE` checkbox for priority stat `rank_idx` on `(active_build, stage, slot)`,
-    /// enforcing the PoE 2 Trade2 `MAX_TRADE2_STATS_PER_QUERY` (5) cap, category compatibility,
-    /// and mappable stat IDs so checked boxes and the generated Trade2 query never disagree.
+    /// Toggles the `USE` checkbox for priority stat `rank_idx` on `(active_build, bracket.id, slot)`,
+    /// persisting to `session.trade2_slot_preferences` (`F11`) and enforcing `MAX_BUILD_PRIORITY_STATS` (6),
+    /// category compatibility, level gating, and mappable stat IDs.
     pub fn toggle_trade2_stat_included(
         &mut self,
         slot: EquippedSlot,
         rank_idx: usize,
         total_stats: usize,
     ) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
         let gp_opt = slot.to_gear_slot().and_then(|gs| {
             self.session
                 .active_build()
@@ -1947,50 +2065,338 @@ impl CompanionApp {
                 return;
             }
         }
-        let initial = gp_opt
-            .as_ref()
-            .map(|gp| self.effective_trade2_stat_indices(slot, gp))
-            .unwrap_or_else(|| (0..total_stats.min(MAX_TRADE2_STATS_PER_QUERY)).collect());
+        let prefs_snapshot = self.trade2_slot_prefs_or_default(slot);
+        // NB1: Seed from stored selection (or all distinct mappable defaults including
+        // currently level-locked rows) so toggling an unlocked stat while another priority
+        // is level-locked never permanently unchecks the locked stat.
+        let mut stored: BTreeSet<usize> =
+            if let Some(custom) = &prefs_snapshot.selected_priority_indices {
+                custom.iter().copied().collect()
+            } else if let Some(gp) = gp_opt.as_ref() {
+                let total = gp.ranked_stats.len().min(MAX_BUILD_PRIORITY_STATS);
+                let mut seen_ids: HashSet<&'static str> = HashSet::new();
+                let mut defaults = BTreeSet::new();
+                for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
+                    if defaults.len() >= MAX_BUILD_PRIORITY_STATS {
+                        break;
+                    }
+                    if let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
+                        && seen_ids.insert(id)
+                    {
+                        defaults.insert(idx);
+                    }
+                }
+                defaults
+            } else {
+                (0..total_stats.min(MAX_BUILD_PRIORITY_STATS)).collect()
+            };
+
         let candidate_stat_id = gp_opt
             .as_ref()
             .and_then(|gp| gp.ranked_stats.get(rank_idx))
             .and_then(|raw| self.trade2_stat_id_for_priority_stat(raw));
+
+        if let Some(stat_id) = candidate_stat_id
+            && self.is_stat_level_locked_for_slot(slot, stat_id, &prefs_snapshot)
+        {
+            return;
+        }
+
         let existing_ids: HashSet<&'static str> = gp_opt
             .as_ref()
             .map(|gp| {
-                initial
+                stored
                     .iter()
                     .filter_map(|&i| gp.ranked_stats.get(i))
                     .filter_map(|raw| self.trade2_stat_id_for_priority_stat(raw))
                     .collect()
             })
             .unwrap_or_default();
-        let key = self.trade2_stat_selection_key(slot);
-        let entry = self
-            .trade2_slot_stat_selection
-            .entry(key)
-            .or_insert(initial);
-        if !entry.remove(&rank_idx) && entry.len() < MAX_TRADE2_STATS_PER_QUERY {
+
+        if !stored.remove(&rank_idx) && stored.len() < MAX_BUILD_PRIORITY_STATS {
             if gp_opt.is_some() {
                 if let Some(stat_id) = candidate_stat_id
                     && !existing_ids.contains(stat_id)
                 {
-                    entry.insert(rank_idx);
+                    stored.insert(rank_idx);
                 }
             } else {
-                entry.insert(rank_idx);
+                stored.insert(rank_idx);
             }
+        }
+
+        let build_id = self.session.active_build_id.clone();
+        self.session
+            .trade2_slot_prefs_mut(&build_id, &bracket_id, slot)
+            .selected_priority_indices = Some(stored.into_iter().collect());
+        self.persist_session();
+    }
+
+    /// Returns deduplicated Good-to-Have fallback candidates for `slot` at the active level.
+    pub fn effective_good_to_have_candidates(
+        &self,
+        slot: EquippedSlot,
+        gp: Option<&GearSlotPriority>,
+    ) -> Vec<GoodToHaveCandidate> {
+        let Some(cat) = self.trade2_category_for_equipped_slot(slot) else {
+            return Vec::new();
+        };
+        let mut exclude_ids: HashSet<&str> = HashSet::new();
+        if let Some(gp) = gp {
+            for raw in gp.ranked_stats.iter().take(MAX_BUILD_PRIORITY_STATS) {
+                if let Some(id) = self.trade2_stat_id_for_priority_stat(raw) {
+                    exclude_ids.insert(id);
+                }
+            }
+        }
+        let clvl = self.active_affix_eval_level();
+        good_to_have_catalog_for_slot(
+            cat,
+            self.active_armor_defense_archetype(),
+            &exclude_ids,
+            clvl,
+        )
+    }
+
+    /// Returns the active selected Good-to-Have raw phrases (`<= 6`), strictly filtered
+    /// to the currently rendered candidate catalog for `(slot, armor_defense, clvl)` so
+    /// no ghost unrendered stat can ever bleed into Tab 1 or Tab 3 Trade2 queries (`B2`).
+    pub fn effective_selected_good_to_haves(
+        &self,
+        slot: EquippedSlot,
+        gp: Option<&GearSlotPriority>,
+    ) -> Vec<String> {
+        let prefs = self.trade2_slot_prefs_or_default(slot);
+        if prefs.selected_good_to_haves.is_empty() {
+            return Vec::new();
+        }
+        let rendered_ids: HashSet<&'static str> = self
+            .effective_good_to_have_candidates(slot, gp)
+            .into_iter()
+            .map(|c| c.stat_id)
+            .collect();
+        if rendered_ids.is_empty() {
+            return Vec::new();
+        }
+        let mut seen_ids: HashSet<&'static str> = HashSet::new();
+        if let Some(gp) = gp {
+            for idx in self.effective_trade2_stat_indices(slot, gp) {
+                if let Some(raw) = gp.ranked_stats.get(idx)
+                    && let Some(id) = self.trade2_stat_id_for_priority_stat(raw)
+                {
+                    seen_ids.insert(id);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for raw in &prefs.selected_good_to_haves {
+            if out.len() >= MAX_GOOD_TO_HAVE_STATS {
+                break;
+            }
+            if let Some(id) = self.trade2_stat_id_for_priority_stat(raw)
+                && rendered_ids.contains(id)
+                && !self.is_stat_level_locked_for_slot(slot, id, &prefs)
+                && seen_ids.insert(id)
+            {
+                out.push(raw.clone());
+            }
+        }
+        out
+    }
+
+    /// Toggles one Good-to-Have fallback stat phrase for `(active_build, bracket.id, slot)` (`<= 6`).
+    pub fn toggle_trade2_good_to_have(&mut self, slot: EquippedSlot, raw_phrase: &str) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
+        let prefs_snapshot = self.trade2_slot_prefs_or_default(slot);
+        let Some(stat_id) = self.trade2_stat_id_for_priority_stat(raw_phrase) else {
+            return;
+        };
+        let gp = slot.to_gear_slot().and_then(|gs| {
+            self.session
+                .active_build()
+                .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+                .and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs))
+                .cloned()
+        });
+        let rendered_ids: HashSet<&'static str> = self
+            .effective_good_to_have_candidates(slot, gp.as_ref())
+            .into_iter()
+            .map(|c| c.stat_id)
+            .collect();
+        let active_selected_count = self
+            .effective_selected_good_to_haves(slot, gp.as_ref())
+            .len();
+
+        let build_id = self.session.active_build_id.clone();
+        let mut list = prefs_snapshot.selected_good_to_haves.clone();
+        if let Some(pos) = list
+            .iter()
+            .position(|s| self.trade2_stat_id_for_priority_stat(s) == Some(stat_id))
+        {
+            list.remove(pos);
+        } else if rendered_ids.contains(stat_id)
+            && active_selected_count < MAX_GOOD_TO_HAVE_STATS
+            && !self.is_stat_level_locked_for_slot(slot, stat_id, &prefs_snapshot)
+        {
+            list.push(raw_phrase.to_string());
+        } else {
+            return;
+        }
+        self.session
+            .trade2_slot_prefs_mut(&build_id, &bracket_id, slot)
+            .selected_good_to_haves = list;
+        self.persist_session();
+    }
+
+    /// Expands `GOOD TO HAVES` for `slot` and checks the first unlocked fallback candidate.
+    pub fn swap_locked_priority_for_good_to_have(&mut self, slot: EquippedSlot) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
+        let build_id = self.session.active_build_id.clone();
+        self.trade2_gth_expanded_slots
+            .insert((build_id.clone(), bracket_id.clone(), slot), true);
+
+        let gp = slot.to_gear_slot().and_then(|gs| {
+            self.session
+                .active_build()
+                .and_then(|b| b.brackets.get(self.selected_bracket_idx))
+                .and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs))
+                .cloned()
+        });
+        let cands = self.effective_good_to_have_candidates(slot, gp.as_ref());
+        let prefs = self.trade2_slot_prefs_or_default(slot);
+        let selected_ids: HashSet<&'static str> = prefs
+            .selected_good_to_haves
+            .iter()
+            .filter_map(|s| self.trade2_stat_id_for_priority_stat(s))
+            .collect();
+        if let Some(first_unlocked) = cands
+            .into_iter()
+            .find(|c| !c.availability.is_locked() && !selected_ids.contains(c.stat_id))
+        {
+            self.toggle_trade2_good_to_have(slot, first_unlocked.raw_phrase);
         }
     }
 
+    /// Returns whether the `GOOD TO HAVES` collapsible card is expanded for `slot`,
+    /// auto-expanding whenever any `#1-#6` priority is level-locked or any currently
+    /// rendered Good-to-Have candidate is selected (`V060`, `B2`).
+    pub fn is_trade2_gth_expanded(
+        &self,
+        slot: EquippedSlot,
+        any_priority_locked: bool,
+        has_active_rendered_gth: bool,
+    ) -> bool {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return any_priority_locked;
+        };
+        let key = (self.session.active_build_id.clone(), bracket_id, slot);
+        if let Some(&explicit) = self.trade2_gth_expanded_slots.get(&key) {
+            return explicit;
+        }
+        any_priority_locked || has_active_rendered_gth
+    }
+
+    /// Toggles manual expand/collapse of the `GOOD TO HAVES` card for `slot`.
+    pub fn toggle_trade2_gth_expanded(&mut self, slot: EquippedSlot, currently_expanded: bool) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
+        let key = (self.session.active_build_id.clone(), bracket_id, slot);
+        self.trade2_gth_expanded_slots
+            .insert(key, !currently_expanded);
+    }
+
+    /// Updates persisted `Level Gate: Auto | Show All` (`level_gate_disabled`) for `slot`.
+    pub fn set_trade2_level_gate_disabled(&mut self, slot: EquippedSlot, disabled: bool) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
+        let build_id = self.session.active_build_id.clone();
+        let entry = self
+            .session
+            .trade2_slot_prefs_mut(&build_id, &bracket_id, slot);
+        if entry.level_gate_disabled != disabled {
+            entry.level_gate_disabled = disabled;
+            self.persist_session();
+        }
+    }
+
+    /// Updates persisted `Match rule` (`Auto`, `AtLeast(k)`, `StrictAnd`) for `slot`.
+    pub fn set_trade2_count_match_rule(&mut self, slot: EquippedSlot, rule: Trade2CountMatchRule) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
+        let build_id = self.session.active_build_id.clone();
+        let entry = self
+            .session
+            .trade2_slot_prefs_mut(&build_id, &bracket_id, slot);
+        if entry.count_match_rule != rule {
+            entry.count_match_rule = rule;
+            self.persist_session();
+        }
+    }
+
+    /// Updates persisted per-stat minimum override (`Some(x100)` or `None` for explicit `Any`).
+    pub fn set_trade2_stat_min_override(
+        &mut self,
+        slot: EquippedSlot,
+        stat_id: &str,
+        override_x100: Option<i32>,
+    ) {
+        let Some(bracket_id) = self.active_bracket_id() else {
+            return;
+        };
+        let build_id = self.session.active_build_id.clone();
+        let entry = self
+            .session
+            .trade2_slot_prefs_mut(&build_id, &bracket_id, slot);
+        if entry.min_overrides_x100.get(stat_id).copied() != Some(override_x100) {
+            entry
+                .min_overrides_x100
+                .insert(stat_id.to_string(), override_x100);
+            self.persist_session();
+        }
+    }
+
+    /// Maps a 9-slot [`GearSlot`] to its canonical [`EquippedSlot`] for the active Weapon Set.
+    pub fn canonical_equipped_slot_for_gear_slot(&self, slot: GearSlot) -> EquippedSlot {
+        let ws = self.active_weapon_set();
+        match slot {
+            GearSlot::Weapon => ws.main_hand_slot(),
+            GearSlot::Offhand => ws.off_hand_slot(),
+            GearSlot::Helmet => EquippedSlot::Helmet,
+            GearSlot::BodyArmour => EquippedSlot::BodyArmour,
+            GearSlot::Gloves => EquippedSlot::Gloves,
+            GearSlot::Boots => EquippedSlot::Boots,
+            GearSlot::Amulet => EquippedSlot::Amulet,
+            GearSlot::Rings => EquippedSlot::Ring1,
+            GearSlot::Belt => EquippedSlot::Belt,
+        }
+    }
+
+    /// Unified Tab 1 / Tab 3 Trade2 plan builder (`V060`): guarantees byte-for-byte
+    /// identical URLs across both tabs for every slot, checkbox, Good-to-Have, min override,
+    /// `Level Gate`, and `Match rule`.
+    pub fn effective_trade2_plan_for_gear_slot(&self, slot: GearSlot) -> Trade2SearchPlan {
+        let equipped_slot = self.canonical_equipped_slot_for_gear_slot(slot);
+        self.build_trade2_plan_for_equipped_slot(equipped_slot)
+    }
+
     /// Builds a deterministic official Trade2 search plan for ANY of the 17 logical
-    /// [`EquippedSlot`]s with live Resistance Auto-Flex (`v0.5.0`) and Tab 3 `USE`
-    /// stat checkbox overrides (strictly matching `effective_trade2_stat_indices`).
+    /// [`EquippedSlot`]s with persisted Top-6 checkboxes, Good-to-Haves, min overrides,
+    /// `Level Gate`, `Match rule`, Resistance Auto-Flex, and Armor Defense Archetype.
     pub fn build_trade2_plan_for_equipped_slot(&self, slot: EquippedSlot) -> Trade2SearchPlan {
         let bracket = self
             .session
             .active_build()
             .and_then(|b| b.brackets.get(self.selected_bracket_idx));
+        let gp_orig = slot
+            .to_gear_slot()
+            .and_then(|gs| bracket.and_then(|bk| bk.gear_priorities.iter().find(|g| g.slot == gs)));
         let filtered_bracket: Option<LevelBracket> =
             if let (Some(bk), Some(gs)) = (bracket, slot.to_gear_slot()) {
                 let mut cloned = bk.clone();
@@ -2013,6 +2419,9 @@ impl CompanionApp {
             .session
             .active_equipped_gear()
             .and_then(|map| map.get(&slot));
+        let prefs = self.trade2_slot_prefs_or_default(slot);
+        let extra_gth = self.effective_selected_good_to_haves(slot, gp_orig);
+
         build_trade2_equipped_slot_search_with_query_options(
             slot,
             effective_bracket,
@@ -2023,6 +2432,14 @@ impl CompanionApp {
                 flex_target: self.active_resistance_flex_target(),
                 attr_caps: self.active_trade2_attr_caps(),
                 armor_defense: self.active_armor_defense_archetype(),
+                resolved_level: Some(
+                    self.session
+                        .active_effective_level_and_stage(effective_bracket),
+                ),
+                level_gate_disabled: prefs.level_gate_disabled,
+                count_match_rule: prefs.count_match_rule,
+                stat_min_overrides: prefs.min_overrides_x100,
+                extra_good_to_have_stats: extra_gth,
             },
         )
     }
@@ -2077,45 +2494,20 @@ impl CompanionApp {
         }
     }
 
-    /// Launches a 1-click official Trade2 search URL for `slot` in the active bracket.
+    /// Launches a 1-click official Trade2 search URL for `slot` in the active bracket
+    /// using the exact same unified plan builder as Tab 3 (`V060` Tab 1/3 parity).
     pub fn launch_trade2_slot_search(&mut self, slot: GearSlot) {
-        let Some(build) = self.session.active_build() else {
+        if self.session.active_build().is_none() {
             self.set_toast("No active build selected.", true);
             return;
-        };
-        let Some(bracket) = build.brackets.get(self.selected_bracket_idx).cloned() else {
-            self.set_toast("No active level bracket selected.", true);
-            return;
-        };
-        let Some(gp) = bracket
-            .gear_priorities
-            .iter()
-            .find(|g| g.slot == slot)
-            .cloned()
-        else {
-            self.set_toast(
-                format!("No gear priorities found for {}.", slot.display_name()),
-                true,
-            );
-            return;
-        };
-        let plan = build_trade2_slot_search_with_query_options(
-            &gp,
-            &bracket,
-            &self.session.local_status,
-            &self.session.trade2_settings,
-            Trade2QueryOptions {
-                flex_target: self.active_resistance_flex_target(),
-                attr_caps: self.active_trade2_attr_caps(),
-                armor_defense: self.active_armor_defense_archetype(),
-            },
-        );
+        }
+        let plan = self.effective_trade2_plan_for_gear_slot(slot);
         match (self.trade_url_launcher)(&plan.url) {
             Ok(()) => {
                 let stat_note = if plan.mapped_stats.is_empty() {
                     "category + level filter".to_string()
                 } else {
-                    format!("{} priority stats", plan.mapped_stats.len())
+                    format!("{} stats", plan.mapped_stats.len())
                 };
                 self.set_toast(
                     format!(

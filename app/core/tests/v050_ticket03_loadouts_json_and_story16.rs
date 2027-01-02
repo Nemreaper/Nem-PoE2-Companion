@@ -96,6 +96,7 @@ fn duplicate_build_pack_is_plan_only_preserving_pob2_gear_with_clean_character_s
         defenses: Default::default(),
         is_unidentified: false,
         pasted_at_ms: 0,
+        raw_clipboard_text: None,
     };
     session
         .builds
