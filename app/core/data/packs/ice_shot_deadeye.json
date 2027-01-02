@@ -651,6 +651,14 @@
       "act_hint": "Act 2",
       "skill_links": [
         {
+          "primary_gem": "Ice Shot",
+          "support_gems": [
+            "Elemental Armament II",
+            "Rapid Attacks I",
+            "Gambleshot"
+          ]
+        },
+        {
           "primary_gem": "Escape Shot",
           "support_gems": [
             "Cold Attunement",
@@ -689,14 +697,6 @@
           "primary_gem": "Freezing Mark",
           "support_gems": [
             "Prolonged Duration I"
-          ]
-        },
-        {
-          "primary_gem": "Ice Shot",
-          "support_gems": [
-            "Elemental Armament II",
-            "Rapid Attacks I",
-            "Gambleshot"
           ]
         }
       ],

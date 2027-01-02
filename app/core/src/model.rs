@@ -642,41 +642,125 @@ pub const PRIMARY_SKILL_UTILITY_EXCLUSIONS: &[&str] = &[
     "freezing mark",
     "voltaic mark",
     "alchemist's mark",
-    // Offerings and secondary buffs
+    // Offerings, buffs, debuffs, banners, heralds, and utility/companion spirit gems
     "pain offering",
     "soul offering",
     "frost bomb",
     "barrage",
+    "bloodstalker",
+    "batwing brume",
+    "sandblast",
+    "shroud",
+    "into the shadows",
+    "grim bargain",
+    "jagged edge",
+    "mana remnants",
+    "wind dancer",
+    "ghost dance",
+    "war banner",
+    "dread banner",
+    "defiance banner",
+    "convalescence",
+    "blasphemy",
+    "warcry",
+    "infernal cry",
+    "seismic cry",
+    "combat frenzy",
+    "grim feast",
+    "archmage",
+    "mirage deadeye",
+    "projected mirage",
+    "skeletal cleric",
+    "tame beast",
+    "tame beast (companion)",
 ];
 
 /// Returns `true` when `gem_name` is excluded by the primary-skill utility list
-/// (case-insensitive).
+/// (case-insensitive exact match plus aura/herald/trigger/companion family prefixes).
 pub fn is_excluded_primary_utility_skill(gem_name: &str) -> bool {
     let needle = gem_name.trim().to_ascii_lowercase();
-    PRIMARY_SKILL_UTILITY_EXCLUSIONS
+    if needle.is_empty() {
+        return true;
+    }
+    if PRIMARY_SKILL_UTILITY_EXCLUSIONS
         .iter()
         .any(|&ex| ex == needle)
+    {
+        return true;
+    }
+    needle.starts_with("herald of ")
+        || needle.starts_with("cast on ")
+        || needle.starts_with("cast when ")
+        || needle.starts_with("tame beast")
+        || needle.ends_with(" mark")
+}
+
+/// Selects the 0-based index of the first non-spirit, non-utility active skill inside `links`
+/// in listed priority order (preserving native first-listed primary skills such as Snipe).
+fn primary_active_link_index(links: &[SkillLink]) -> Option<usize> {
+    for (idx, link) in links.iter().enumerate() {
+        let name = link.primary_gem.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if crate::importers::is_known_spirit_gem(name, None)
+            || is_excluded_primary_utility_skill(name)
+        {
+            continue;
+        }
+        return Some(idx);
+    }
+    None
 }
 
 /// Selects the primary skill of `links`: the first active gem that is neither a
 /// known spirit gem nor on [`PRIMARY_SKILL_UTILITY_EXCLUSIONS`], falling back to
 /// `links[0]` (`01-Spec.md` `F5`/`N2`).
 pub fn primary_skill_of_links(links: &[SkillLink]) -> Option<&str> {
-    for link in links {
-        let name = link.primary_gem.trim();
-        if name.is_empty() {
-            continue;
-        }
-        if !crate::importers::is_known_spirit_gem(name, None)
-            && !is_excluded_primary_utility_skill(name)
-        {
-            return Some(link.primary_gem.as_str());
-        }
+    if let Some(idx) = primary_active_link_index(links) {
+        return Some(links[idx].primary_gem.as_str());
     }
     links.first().map(|l| l.primary_gem.as_str())
 }
 
-/// Selects the primary skill of a Progression Stage (`LevelBracket`).
+/// Selects the 1-based socket-group ordinal (spanning `bracket.skill_links` followed by
+/// `bracket.spirit_gem_entries`) of the stage's primary damage-dealing skill (`Blocker 1`, `N5`).
+///
+/// Uses listed stage priority (never support-gem count):
+/// 1. First non-spirit, non-utility active damage skill in `skill_links`.
+/// 2. First non-utility damaging spirit gem in `spirit_gem_entries` (e.g. `Wild Protector`
+///    on minion stages whose `skill_links` contain only curses/offerings/marks).
+/// 3. Falls back to group `1` if any skill or spirit entry exists.
+pub fn primary_skill_group_index_of_stage(bracket: &LevelBracket) -> Option<usize> {
+    if let Some(idx) = primary_active_link_index(&bracket.skill_links) {
+        return Some(idx + 1);
+    }
+    let spirit_offset = bracket.skill_links.len();
+    for (idx, spirit) in bracket.spirit_gem_entries.iter().enumerate() {
+        let name = spirit.name.trim();
+        if name.is_empty() || is_excluded_primary_utility_skill(name) {
+            continue;
+        }
+        return Some(spirit_offset + idx + 1);
+    }
+    if !bracket.skill_links.is_empty() || !bracket.spirit_gem_entries.is_empty() {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Selects the primary skill of a Progression Stage (`LevelBracket`), aligned with
+/// [`primary_skill_group_index_of_stage`] across both `skill_links` and `spirit_gem_entries`.
 pub fn primary_skill_of_stage(bracket: &LevelBracket) -> Option<&str> {
-    primary_skill_of_links(&bracket.skill_links)
+    let group_1based = primary_skill_group_index_of_stage(bracket)?;
+    let idx = group_1based - 1;
+    if let Some(link) = bracket.skill_links.get(idx) {
+        Some(link.primary_gem.as_str())
+    } else {
+        bracket
+            .spirit_gem_entries
+            .get(idx.saturating_sub(bracket.skill_links.len()))
+            .map(|s| s.name.as_str())
+    }
 }

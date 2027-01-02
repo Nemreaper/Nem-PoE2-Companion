@@ -31,15 +31,15 @@ use nem_poe2_core::{
     parse_scaled_roll_input, resolve_auto_count_min, resolve_trade2_stat_id,
 };
 
-use crate::app::{CompanionApp, now_unix_ms};
+use crate::app::{CompanionApp, Pob2UiDeltaStatus, now_unix_ms};
 use crate::paper_doll_icons::{
     PaperDollIconKey, fit_aspect_rect, resolve_slot_icon_key, slot_icon_uv,
 };
 use crate::theme::{
-    self, BG_ELEVATED, BG_INPUT, BG_PANEL_HEADER, BG_PLATE, BG_SURFACE, BG_VOID, BORDER,
-    BORDER_STRONG, BORDER_SUBTLE, BRAND, BRAND_BORDER, BRAND_SOFT, BRAND_TEXT_LIGHT, BRONZE, GOLD,
-    GOLD_SOFT, GOLD_TXT, GREEN, GREEN_SOFT, GREEN_TXT, INK, INK_BODY, INK_DIM, INK_MUTED,
-    INK_ON_BRAND, INK_SECONDARY, RED, RED_SOFT, body, display, mono, monob, semi,
+    self, BG_ELEVATED, BG_INPUT, BG_PANEL_HEADER, BG_PLATE, BG_PLATE_ALT, BG_SURFACE, BG_VOID,
+    BORDER, BORDER_STRONG, BORDER_SUBTLE, BRAND, BRAND_BORDER, BRAND_SOFT, BRAND_TEXT_LIGHT,
+    BRONZE, GOLD, GOLD_SOFT, GOLD_TXT, GREEN, GREEN_SOFT, GREEN_TXT, INK, INK_BODY, INK_DIM,
+    INK_MUTED, INK_ON_BRAND, INK_SECONDARY, RED, RED_SOFT, body, display, mono, monob, semi,
 };
 
 // ---------------------------------------------------------------------------
@@ -2684,6 +2684,43 @@ fn render_inline_paste_box_drawer(
                     .font(mono(12.0))
                     .hint_text("Hover item(s) in PoE 2, press Ctrl+C, and paste here..."),
             );
+            // Live PoB2 candidate comparison delta bar inside the paste drawer (`V060`, Click 2 P5).
+            let candidate_text = app.gear_paste_drawer_text.clone();
+            if !candidate_text.trim().is_empty() {
+                let parsed = nem_poe2_core::parse_poe2_clipboard_items(&candidate_text);
+                if let Some(first_item) = parsed.items.first() {
+                    let equipped_map = app
+                        .session
+                        .active_equipped_gear()
+                        .cloned()
+                        .unwrap_or_default();
+                    let active_bracket = app
+                        .session
+                        .active_build()
+                        .and_then(|b| b.brackets.get(app.selected_bracket_idx));
+                    let target_slot = nem_poe2_core::resolve_target_slot_in_set(
+                        first_item,
+                        app.gear_paste_target_slot,
+                        app.session.active_weapon_set(),
+                        Some(app.selected_paper_doll_slot),
+                        &equipped_map,
+                        active_bracket,
+                    )
+                    .ok();
+                    if let Some(slot) = target_slot {
+                        let raw_for_pob = first_item
+                            .raw_clipboard_text
+                            .as_deref()
+                            .unwrap_or(candidate_text.as_str());
+                        app.ensure_pob2_candidate_delta_requested(slot, raw_for_pob, ui.ctx());
+                        if let Some(state) = app.pob2_candidate_delta_state.clone() {
+                            render_pob2_delta_bar(ui, drawer_w, &state.status);
+                        }
+                    }
+                }
+            } else {
+                app.pob2_candidate_delta_state = None;
+            }
             ui.horizontal_wrapped(|ui| {
                 let has_text = !app.gear_paste_drawer_text.trim().is_empty();
                 if theme::primary_button(ui, "Parse & Equip", has_text).clicked() && has_text {
@@ -2828,6 +2865,23 @@ fn render_equipped_item_card(
                         });
                     });
                 });
+
+            // Compact PoB2 Upgrade Delta Bar directly below the rarity header (`V060`, Click 2 P5).
+            app.ensure_pob2_equipped_delta_requested(item.slot, ui.ctx());
+            if let Some(pob2_state) = app.pob2_equipped_delta_state.get(&item.slot).cloned() {
+                Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin {
+                        left: 8,
+                        right: 8,
+                        top: 6,
+                        bottom: 2,
+                    })
+                    .show(ui, |ui| {
+                        let bar_w = (cw - 16.0).max(140.0);
+                        render_pob2_delta_bar(ui, bar_w, &pob2_state.status);
+                    });
+            }
 
             Frame::new()
                 .fill(Color32::TRANSPARENT)
@@ -3745,9 +3799,10 @@ fn render_good_to_haves_card(
     v060_actions: &mut Trade2V060Actions,
 ) {
     let active_gth = app.effective_selected_good_to_haves(slot, priority);
+    // NB-A: Resolve Good-to-Have IDs directly without Resistance Auto-Flex rewriting.
     let selected_ids: std::collections::HashSet<&'static str> = active_gth
         .iter()
-        .filter_map(|s| app.trade2_stat_id_for_priority_stat(s))
+        .filter_map(|s| resolve_trade2_stat_id(s))
         .collect();
     let selected_count = selected_ids.len().min(MAX_GOOD_TO_HAVE_STATS);
     let expanded = app.is_trade2_gth_expanded(slot, any_priority_locked, selected_count > 0);
@@ -4138,6 +4193,153 @@ pub fn draw_slot_silhouette(
     _slot: EquippedSlot,
     _color: Color32,
 ) {
+}
+
+/// Formats one signed percentage delta (`+11.9%`, `-4.2%`, `0.0%`) alongside its
+/// Click 2 `P5` sign color (green positive, `#F87171` negative, `INK_MUTED` neutral `0.0%`).
+pub fn format_pob2_delta_pct(delta_pct: f64, estimated_prefix: bool) -> (String, Color32) {
+    let prefix = if estimated_prefix { "~" } else { "" };
+    if !delta_pct.is_finite() || delta_pct.abs() < 0.05 {
+        (format!("{prefix}0.0%"), INK_MUTED)
+    } else if delta_pct > 0.0 {
+        (format!("{prefix}+{delta_pct:.1}%"), GREEN_TXT)
+    } else {
+        (format!("{prefix}{delta_pct:.1}%"), RED)
+    }
+}
+
+/// Renders the compact non-collapsing (`min_h = 28px`, single-line at `1280x820`) Tab 3
+/// PoB2 Upgrade Delta Bar with all 5 honesty states (`03-Design.md` §3.2 #4 & Click 2 `P5`).
+pub fn render_pob2_delta_bar(ui: &mut Ui, bar_w: f32, status: &Pob2UiDeltaStatus) {
+    let (pill_label, pill_fg, pill_bg, tooltip_text) = match status {
+        Pob2UiDeltaStatus::Computing => (
+            "Computing",
+            INK_MUTED,
+            BG_ELEVATED,
+            "Running Path of Building 2 calculation off the UI thread...".to_string(),
+        ),
+        Pob2UiDeltaStatus::Unavailable(reason) => (
+            "PoB2 N/A",
+            INK_MUTED,
+            BG_ELEVATED,
+            format!("PoB2 unavailable ({reason}). Showing stat-priority scoring."),
+        ),
+        Pob2UiDeltaStatus::Ready(report) => {
+            let main_skill_line = if report.base.main_skill.is_empty() {
+                String::new()
+            } else {
+                format!("Main skill: {}\n", report.base.main_skill)
+            };
+            let stats_line = format!(
+                "{main_skill_line}DPS: {:.1} -> {:.1}\nEHP: {:.0} -> {:.0}\nLife: {:.0} -> {:.0} · ES: {:.0} -> {:.0}",
+                report.base.combined_dps,
+                report.candidate.combined_dps,
+                report.base.total_ehp,
+                report.candidate.total_ehp,
+                report.base.life,
+                report.candidate.life,
+                report.base.energy_shield,
+                report.candidate.energy_shield,
+            );
+            if report.is_partial_ehp_only {
+                let reason_extra = report
+                    .fidelity
+                    .estimated_reason()
+                    .map(|r| format!("\n{r}"))
+                    .unwrap_or_default();
+                (
+                    "PoB2 · EHP Only",
+                    GOLD_TXT,
+                    GOLD_SOFT,
+                    format!("DPS unavailable for current skill setup{reason_extra}\n{stats_line}"),
+                )
+            } else if let Some(reason) = report.fidelity.estimated_reason() {
+                (
+                    "Est. PoB2",
+                    GOLD_TXT,
+                    GOLD_SOFT,
+                    format!("{reason}\n{stats_line}"),
+                )
+            } else {
+                (
+                    "PoB2 · Exact",
+                    GREEN_TXT,
+                    GREEN_SOFT,
+                    format!("Exact PoB2 calculation (native 1.0 spec & config)\n{stats_line}"),
+                )
+            }
+        }
+    };
+
+    let inner_w = (bar_w - 18.0).max(120.0);
+    let resp = Frame::new()
+        .fill(BG_PLATE_ALT)
+        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+            ui.set_min_height(22.0);
+            ui.horizontal(|ui| {
+                ui.set_min_height(22.0);
+                ui.spacing_mut().item_spacing.x = 5.0;
+
+                match status {
+                    Pob2UiDeltaStatus::Computing => {
+                        ui.label(
+                            RichText::new("PoB2 calculating...")
+                                .font(body(12.0))
+                                .color(INK_MUTED),
+                        );
+                    }
+                    Pob2UiDeltaStatus::Unavailable(_) => {
+                        ui.label(
+                            RichText::new("Stat-priority only")
+                                .font(body(12.0))
+                                .color(INK_MUTED),
+                        );
+                    }
+                    Pob2UiDeltaStatus::Ready(report) => {
+                        let est = !report.fidelity.is_exact();
+                        if let Some(dps_pct) = report.dps_delta_pct {
+                            let (dps_txt, dps_col) = format_pob2_delta_pct(dps_pct, est);
+                            ui.label(
+                                RichText::new(format!("{dps_txt} DPS"))
+                                    .font(monob(12.0))
+                                    .color(dps_col),
+                            );
+                            if report.ehp_delta_pct.is_some() {
+                                ui.label(RichText::new("·").font(body(12.0)).color(INK_DIM));
+                            }
+                        }
+                        if let Some(ehp_pct) = report.ehp_delta_pct {
+                            let (ehp_txt, ehp_col) = format_pob2_delta_pct(ehp_pct, est);
+                            ui.label(
+                                RichText::new(format!("{ehp_txt} EHP"))
+                                    .font(monob(12.0))
+                                    .color(ehp_col),
+                            );
+                        } else if report.dps_delta_pct.is_none() {
+                            ui.label(RichText::new("No delta").font(body(12.0)).color(INK_MUTED));
+                        }
+                    }
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    Frame::new()
+                        .fill(pill_bg)
+                        .stroke(Stroke::new(1.0, BORDER_SUBTLE))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(6, 1))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(pill_label).font(semi(12.0)).color(pill_fg));
+                        });
+                });
+            });
+        })
+        .response;
+    resp.on_hover_text(tooltip_text);
 }
 
 #[allow(dead_code)]

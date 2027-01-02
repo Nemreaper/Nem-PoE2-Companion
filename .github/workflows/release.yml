@@ -104,10 +104,104 @@ jobs:
         with:
           workspaces: app -> target
 
-      - name: Run tests
+      - name: Run unit & workspace tests
         run: cargo test --manifest-path app/Cargo.toml --locked --workspace
 
-      - name: Build Windows x64 release binary
+      - name: Build Windows x64 pob2-worker release binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $RepoRoot = (Resolve-Path ".").Path
+          $CargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $Flags = @(
+            "-C", "link-arg=/PDBALTPATH:%_PDB%",
+            "--remap-path-prefix=$CargoHome=/cargo",
+            "--remap-path-prefix=$($env:USERPROFILE)=/home",
+            "--remap-path-prefix=$RepoRoot=/src"
+          )
+          $TomlArray = ($Flags | ForEach-Object { '"' + ($_ -replace '\\', '\\' -replace '"', '\"') + '"' }) -join ', '
+          cargo build --manifest-path app/Cargo.toml --locked --release --bin pob2-worker --config "target.x86_64-pc-windows-msvc.rustflags=[$TomlArray]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify zero local path leaks in pob2-worker.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Exe = "app/target/release/pob2-worker.exe"
+          if (-not (Test-Path $Exe)) {
+            Write-Host "::error::Missing release binary $Exe"
+            exit 1
+          }
+          $ExeBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $Exe).Path)
+          $ExeAscii = [System.Text.Encoding]::Latin1.GetString($ExeBytes)
+          $ExeUtf16 = [System.Text.Encoding]::Unicode.GetString($ExeBytes)
+          $RepoRoot = (Resolve-Path ".").Path
+          $CargoHome = if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $Needles = @()
+          foreach ($Candidate in @($env:USERPROFILE, $CargoHome, $RepoRoot)) {
+            if (-not [string]::IsNullOrWhiteSpace($Candidate)) {
+              $Needles += $Candidate
+              $Needles += ($Candidate -replace '\\', '/')
+            }
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:USERNAME)) {
+            $Needles += "Users\$($env:USERNAME)"
+            $Needles += "Users/$($env:USERNAME)"
+          }
+          $Needles = $Needles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+          foreach ($Needle in $Needles) {
+            $Pattern = [regex]::Escape($Needle)
+            $AsciiHits = [regex]::Matches($ExeAscii, $Pattern, 'IgnoreCase').Count
+            $Utf16Hits = [regex]::Matches($ExeUtf16, $Pattern, 'IgnoreCase').Count
+            if ($AsciiHits -gt 0 -or $Utf16Hits -gt 0) {
+              Write-Host "::error::Release binary $Exe leaked local path '$Needle' (ASCII=$AsciiHits, UTF-16LE=$Utf16Hits)."
+              exit 1
+            }
+          }
+          Write-Host "Verified zero local path leaks in $Exe (checked $($Needles.Count) needles)."
+
+      - name: Stage and audit zero-art PoB2 runtime archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Vcrt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter "vcruntime140.dll" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC\d+\.CRT\\vcruntime140\.dll$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $Vcrt) {
+            $Vcrt = Get-ChildItem "C:\Program Files (x86)\Microsoft Visual Studio" -Recurse -Filter "vcruntime140.dll" -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC\d+\.CRT\\vcruntime140\.dll$' } |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $Vcrt -and (Test-Path "C:\Windows\System32\vcruntime140.dll")) {
+            $Vcrt = "C:\Windows\System32\vcruntime140.dll"
+          }
+          if (-not $Vcrt) {
+            Write-Host "::error::Could not locate x64 vcruntime140.dll on runner."
+            exit 1
+          }
+          Write-Host "Using x64 vcruntime140.dll: $Vcrt"
+          python -B Scripts/Build-PoB2-Runtime.py --download `
+            --worker-exe "app/target/release/pob2-worker.exe" `
+            --vcruntime-dll "$Vcrt" `
+            --out-dir "app/target/pob2-runtime" `
+            --out-zip "app/target/pob2-runtime.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B Scripts/Build-PoB2-Runtime.py --audit-only "app/target/pob2-runtime"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B Scripts/Build-PoB2-Runtime.py --audit-only "app/target/pob2-runtime.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run pob2-worker self-test and real_worker_xml_gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "app/target/pob2-runtime/pob2-worker.exe" --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:POB2_RUNTIME_DIR = (Resolve-Path "app/target/pob2-runtime").Path
+          cargo test --manifest-path app/Cargo.toml --locked -p nem-poe2-pob2-bridge --test real_worker_xml_gate -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows x64 release binary (with embedded PoB2 runtime)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -121,7 +215,8 @@ jobs:
             "--remap-path-prefix=$RepoRoot=/src"
           )
           $TomlArray = ($Flags | ForEach-Object { '"' + ($_ -replace '\\', '\\' -replace '"', '\"') + '"' }) -join ', '
-          cargo build --manifest-path app/Cargo.toml --locked --release --bin NemPoE2Companion --config "target.x86_64-pc-windows-msvc.rustflags=[$TomlArray]"
+          $env:POB2_RUNTIME_ZIP = (Resolve-Path "app/target/pob2-runtime.zip").Path
+          cargo build --manifest-path app/Cargo.toml --locked --release --features embed-pob2-runtime --bin NemPoE2Companion --config "target.x86_64-pc-windows-msvc.rustflags=[$TomlArray]"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify Windows binary static CRT and zero local path leaks
@@ -159,14 +254,41 @@ jobs:
               exit 1
             }
           }
-          $VcRuntimeHits = [regex]::Matches($ExeAscii, [regex]::Escape('VCRUNTIME140.dll'), 'IgnoreCase').Count
-          if ($VcRuntimeHits -gt 0) {
-            Write-Host "::error::Release binary $Exe references dynamic VCRUNTIME140.dll ($VcRuntimeHits hits); expected static CRT."
-            exit 1
-          }
+          # Verify PE import table has ZERO VCRUNTIME140.dll imports (embedded zip is compressed bytes).
+          python -c "
+          import struct, sys
+          data = open(r'app/target/release/NemPoE2Companion.exe', 'rb').read()
+          pe = struct.unpack_from('<I', data, 0x3C)[0]
+          nsec = struct.unpack_from('<H', data, pe + 6)[0]
+          opt_sz = struct.unpack_from('<H', data, pe + 20)[0]
+          opt = pe + 24
+          imp_rva, imp_sz = struct.unpack_from('<II', data, opt + 120)
+          secs = [struct.unpack_from('<IIII', data, opt + opt_sz + i * 40 + 8) for i in range(nsec)]
+          def rva_off(rva):
+              for vs, va, rs, ra in secs:
+                  if va <= rva < va + max(vs, rs):
+                      return ra + (rva - va)
+              raise ValueError(rva)
+          dlls = []
+          if imp_rva:
+              off = rva_off(imp_rva)
+              while True:
+                  name_rva = struct.unpack_from('<I', data, off + 12)[0]
+                  if name_rva == 0:
+                      break
+                  noff = rva_off(name_rva)
+                  end = data.index(b'\x00', noff)
+                  dlls.append(data[noff:end].decode('ascii', errors='replace'))
+                  off += 20
+          bad = [d for d in dlls if 'vcruntime140' in d.lower()]
+          if bad:
+              sys.exit(f'NemPoE2Companion.exe imports dynamic CRT: {bad}')
+          print('Verified static CRT PE imports (zero VCRUNTIME140.dll):', dlls)
+          "
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Verified static CRT and zero local path leaks in $Exe (checked $($Needles.Count) needles)."
 
-      - name: Package Windows x64 ZIP
+      - name: Package Windows x64 ZIP and run self-update ZIP gate
         env:
           TAG: ${{ needs.meta.outputs.tag }}
         shell: pwsh
@@ -184,6 +306,7 @@ jobs:
           foreach ($required in @(
             "$stage/NemPoE2Companion.exe",
             "$stage/LICENSE",
+            "$stage/licenses/PoB2-LICENSE.txt",
             "$stage/licenses/THIRD-PARTY-LICENSES.txt"
           )) {
             if (-not (Test-Path $required)) {
@@ -195,6 +318,10 @@ jobs:
           if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
           Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -CompressionLevel Optimal
           Write-Host "Built portable ZIP: $zipPath ($((Get-Item $zipPath).Length) bytes)"
+
+          $env:RELEASE_ZIP_PATH = (Resolve-Path $zipPath).Path
+          cargo test --manifest-path app/Cargo.toml --locked -p nem-poe2-window --test release_zip_gate -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows installer (Inno Setup)
         env:

@@ -275,10 +275,17 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: string;
+  Pob2RuntimeDir: string;
 begin
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
   begin
     DataDir := ExpandConstant('{localappdata}\NemPoE2Companion');
+    // Always remove the extracted PoB2 runtime cache (~42 MB) on non-upgrade
+    // uninstall before asking whether to preserve user settings (state.json).
+    Pob2RuntimeDir := DataDir + '\pob2-runtime';
+    if DirExists(Pob2RuntimeDir) then
+      DelTree(Pob2RuntimeDir, True, True, True);
+
     if DirExists(DataDir) then
     begin
       if MsgBox('Also remove saved settings and local data in:' + #13#10 + DataDir + #13#10#13#10 + 'Choose No to keep your data if you plan to reinstall or use the portable ZIP.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then

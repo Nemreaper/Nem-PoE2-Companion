@@ -9,12 +9,17 @@ authors.workspace = true
 name = "NemPoE2Companion"
 path = "src/main.rs"
 
+[features]
+default = []
+embed-pob2-runtime = []
+
 [dependencies]
 arboard.workspace = true
 chrono.workspace = true
 eframe.workspace = true
 flate2.workspace = true
 nem-poe2-core.workspace = true
+nem-poe2-pob2-bridge.workspace = true
 rfd.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -26,6 +31,9 @@ zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource.workspace = true

@@ -27,7 +27,13 @@ use nem_poe2_core::{
     save_session_atomic_with_warning, scan_build_planner_dir, trade2_slot_uses_priority_stats,
     warm_embedded_tree_async, write_ggg_build_export,
 };
+use nem_poe2_pob2_bridge::{
+    Pob2AdapterFactory, Pob2DeltaReport, Pob2Error, Pob2EvalTarget, Pob2XmlInput, SwapEvalRequest,
+    WorkerSwapRequest, build_pob2_eval_xml, equipped_slot_to_pob2_slot_name, pob2_item_fingerprint,
+    reconstruct_pob2_item_text,
+};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::batch_paste::{
     BatchPasteController, BatchPastePollResult, resolve_batch_paste_ring_target,
@@ -42,7 +48,22 @@ use crate::theme::install_theme;
 use crate::tree_canvas::TreeViewport;
 use crate::updater::{DesktopLauncher, Updater};
 use crate::window_mode::{WindowMode, WindowModeController};
-use crate::workers::BackgroundWorkers;
+use crate::workers::{BackgroundWorkers, default_pob2_adapter_factory};
+
+/// UI state for one Tab 3 PoB2 upgrade delta slot or paste-drawer candidate (`V060`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pob2UiDeltaStatus {
+    Computing,
+    Ready(Pob2DeltaReport),
+    Unavailable(String),
+}
+
+/// Cached Tab 3 PoB2 delta evaluation keyed by deterministic `request_key`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pob2UiDeltaState {
+    pub request_key: String,
+    pub status: Pob2UiDeltaStatus,
+}
 
 const PATHS_OVERRIDES_FILENAME: &str = "paths.json";
 
@@ -345,6 +366,9 @@ pub struct CompanionApp {
     /// `(build_id, bracket.id, slot, section_id, row_idx, stat_id)` (`B1`).
     pub trade2_min_edit_buffers:
         BTreeMap<(String, String, EquippedSlot, u8, usize, String), String>,
+    /// Ephemeral Tab 3 PoB2 delta states for equipped slots and candidate paste drawer (`V060`).
+    pub pob2_equipped_delta_state: BTreeMap<EquippedSlot, Pob2UiDeltaState>,
+    pub pob2_candidate_delta_state: Option<Pob2UiDeltaState>,
 
     // C6 Official NeverSink PoE 2 Quick-Deploy ephemeral UI state.
     pub neversink_deploying: bool,
@@ -507,12 +531,14 @@ impl CompanionApp {
             .as_deref()
             .and_then(|p| session.watermark_offset_for(p));
 
-        let (workers, seed_events, seed_end_offset, warnings) =
+        let (mut workers, seed_events, seed_end_offset, warnings) =
             BackgroundWorkers::spawn_with_watermark(
                 paths.client_log_path.clone(),
                 saved_watermark,
                 tail_poll_interval,
             );
+        // Strictly lazy PoB2 worker registration (zero startup extraction or subprocess spawn).
+        workers.set_pob2_factory(default_pob2_adapter_factory(paths.data_dir.clone()));
         if !warnings.is_empty() {
             let joined = warnings.join(" | ");
             startup_notice = Some(match startup_notice {
@@ -629,6 +655,8 @@ impl CompanionApp {
             tree_active_preset: 0,
             trade2_gth_expanded_slots: BTreeMap::new(),
             trade2_min_edit_buffers: BTreeMap::new(),
+            pob2_equipped_delta_state: BTreeMap::new(),
+            pob2_candidate_delta_state: None,
             neversink_deploying: false,
             neversink_last_error: None,
             neversink_last_receipt: None,
@@ -1526,9 +1554,20 @@ impl CompanionApp {
     }
 
     /// Releases and joins ALL background workers (`LogTailer`, NeverSink deploy
-    /// worker, and `Updater` check/download worker) strictly BEFORE binary swap.
+    /// worker, PoB2 worker controller, and `Updater` check/download worker) strictly
+    /// BEFORE binary swap, clearing any in-flight PoB2 `Computing` states so a rolled-back
+    /// restart re-evaluates cleanly (`B1`).
     pub fn release_background_workers(&mut self) {
         self.workers.release_all();
+        self.pob2_equipped_delta_state
+            .retain(|_, state| !matches!(state.status, Pob2UiDeltaStatus::Computing));
+        if self
+            .pob2_candidate_delta_state
+            .as_ref()
+            .is_some_and(|s| matches!(s.status, Pob2UiDeltaStatus::Computing))
+        {
+            self.pob2_candidate_delta_state = None;
+        }
         self.neversink_deploying = false;
         self.maxroll_importing = false;
         self.updater.shutdown_check_worker();
@@ -1965,6 +2004,32 @@ impl CompanionApp {
         evaluate_affix(stat_id, cat, clvl).is_locked()
     }
 
+    /// Shared helper collecting up to `MAX_BUILD_PRIORITY_STATS` (6) distinct mappable
+    /// priority stat indices for `(slot, gp)` (`NB-B`).
+    fn default_trade2_priority_indices(
+        &self,
+        slot: EquippedSlot,
+        gp: &GearSlotPriority,
+        prefs: &Trade2SlotUserPrefs,
+        skip_locked: bool,
+    ) -> BTreeSet<usize> {
+        let total = gp.ranked_stats.len().min(MAX_BUILD_PRIORITY_STATS);
+        let mut seen_ids: HashSet<&'static str> = HashSet::new();
+        let mut out = BTreeSet::new();
+        for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
+            if out.len() >= MAX_BUILD_PRIORITY_STATS {
+                break;
+            }
+            if let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
+                && (!skip_locked || !self.is_stat_level_locked_for_slot(slot, id, prefs))
+                && seen_ids.insert(id)
+            {
+                out.insert(idx);
+            }
+        }
+        out
+    }
+
     /// Computes the exact active Trade2 priority stat indices (`<= MAX_BUILD_PRIORITY_STATS = 6`)
     /// for `(active_build, active_bracket.id, slot)` so UI `USE` checkboxes, chips, and the
     /// generated Trade2 URL always agree 100%, honoring level gating and Weapon Set II checks.
@@ -2001,18 +2066,7 @@ impl CompanionApp {
             return out;
         }
         // Default selection mirrors trade_search.rs resolution: up to 6 distinct mappable non-locked stats.
-        for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
-            if out.len() >= MAX_BUILD_PRIORITY_STATS {
-                break;
-            }
-            if let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
-                && !self.is_stat_level_locked_for_slot(slot, id, &prefs)
-                && seen_ids.insert(id)
-            {
-                out.insert(idx);
-            }
-        }
-        out
+        self.default_trade2_priority_indices(slot, gp, &prefs, true)
     }
 
     /// Returns whether priority stat `rank_idx` (`0..6`) for `slot` in the active
@@ -2073,20 +2127,7 @@ impl CompanionApp {
             if let Some(custom) = &prefs_snapshot.selected_priority_indices {
                 custom.iter().copied().collect()
             } else if let Some(gp) = gp_opt.as_ref() {
-                let total = gp.ranked_stats.len().min(MAX_BUILD_PRIORITY_STATS);
-                let mut seen_ids: HashSet<&'static str> = HashSet::new();
-                let mut defaults = BTreeSet::new();
-                for (idx, raw_stat) in gp.ranked_stats.iter().take(total).enumerate() {
-                    if defaults.len() >= MAX_BUILD_PRIORITY_STATS {
-                        break;
-                    }
-                    if let Some(id) = self.trade2_stat_id_for_priority_stat(raw_stat)
-                        && seen_ids.insert(id)
-                    {
-                        defaults.insert(idx);
-                    }
-                }
-                defaults
+                self.default_trade2_priority_indices(slot, gp, &prefs_snapshot, false)
             } else {
                 (0..total_stats.min(MAX_BUILD_PRIORITY_STATS)).collect()
             };
@@ -2193,7 +2234,9 @@ impl CompanionApp {
             if out.len() >= MAX_GOOD_TO_HAVE_STATS {
                 break;
             }
-            if let Some(id) = self.trade2_stat_id_for_priority_stat(raw)
+            // NB-A: Resolve Good-to-Have stats directly (without Resistance Auto-Flex
+            // rewriting "#% to all Elemental Resistances" into Fire/Cold/Lightning).
+            if let Some(id) = resolve_trade2_stat_id(raw)
                 && rendered_ids.contains(id)
                 && !self.is_stat_level_locked_for_slot(slot, id, &prefs)
                 && seen_ids.insert(id)
@@ -2210,7 +2253,8 @@ impl CompanionApp {
             return;
         };
         let prefs_snapshot = self.trade2_slot_prefs_or_default(slot);
-        let Some(stat_id) = self.trade2_stat_id_for_priority_stat(raw_phrase) else {
+        // NB-A: Resolve Good-to-Have phrases strictly without Resistance Auto-Flex rewriting.
+        let Some(stat_id) = resolve_trade2_stat_id(raw_phrase) else {
             return;
         };
         let gp = slot.to_gear_slot().and_then(|gs| {
@@ -2233,7 +2277,7 @@ impl CompanionApp {
         let mut list = prefs_snapshot.selected_good_to_haves.clone();
         if let Some(pos) = list
             .iter()
-            .position(|s| self.trade2_stat_id_for_priority_stat(s) == Some(stat_id))
+            .position(|s| resolve_trade2_stat_id(s) == Some(stat_id))
         {
             list.remove(pos);
         } else if rendered_ids.contains(stat_id)
@@ -2271,13 +2315,326 @@ impl CompanionApp {
         let selected_ids: HashSet<&'static str> = prefs
             .selected_good_to_haves
             .iter()
-            .filter_map(|s| self.trade2_stat_id_for_priority_stat(s))
+            .filter_map(|s| resolve_trade2_stat_id(s))
             .collect();
         if let Some(first_unlocked) = cands
             .into_iter()
             .find(|c| !c.availability.is_locked() && !selected_ids.contains(c.stat_id))
         {
             self.toggle_trade2_good_to_have(slot, first_unlocked.raw_phrase);
+        }
+    }
+
+    /// Replaces the background PoB2 adapter factory (used by tests to inject
+    /// `InMemoryFakePob2Adapter` and clear stale UI delta caches).
+    pub fn set_pob2_adapter_factory(&mut self, factory: Pob2AdapterFactory) {
+        self.workers.set_pob2_factory(factory);
+        self.pob2_equipped_delta_state.clear();
+        self.pob2_candidate_delta_state = None;
+    }
+
+    fn effective_allocated_nodes_for_pob2(&self, bracket: &LevelBracket) -> Vec<u32> {
+        let allocated = self
+            .session
+            .effective_allocated_passives(&self.session.active_build_id);
+        if !allocated.is_empty() {
+            return allocated.into_iter().collect();
+        }
+        bracket.passive_node_ids.clone()
+    }
+
+    /// Computes a lightweight deterministic cache key BEFORE building or decompressing
+    /// PoB2 XML so idle UI frames perform zero XML synthesis/serialization (`NB3`).
+    pub fn compute_pob2_cache_key(
+        target: Pob2EvalTarget,
+        build: &nem_poe2_core::BuildPack,
+        bracket: &LevelBracket,
+        effective_level: u8,
+        allocated_nodes: &[u32],
+        equipped_gear: &BTreeMap<EquippedSlot, EquippedItem>,
+        candidate_raw: &str,
+    ) -> String {
+        let mut h = Sha256::new();
+        match target {
+            Pob2EvalTarget::Equipped(s) => {
+                h.update(b"eq:");
+                h.update(s.display_name().as_bytes());
+            }
+            Pob2EvalTarget::Candidate(s) => {
+                h.update(b"cand:");
+                h.update(s.display_name().as_bytes());
+            }
+        }
+        h.update(b"|b:");
+        h.update(build.id.as_bytes());
+        h.update([u8::from(build.user_modified)]);
+        if let Some(raw_xml) = build.raw_pob2_xml_b64_gz.as_deref() {
+            h.update((raw_xml.len() as u64).to_le_bytes());
+            let head = &raw_xml.as_bytes()[..raw_xml.len().min(64)];
+            let tail = &raw_xml.as_bytes()[raw_xml.len().saturating_sub(64)..];
+            h.update(head);
+            h.update(tail);
+        }
+        h.update(b"|bk:");
+        h.update(bracket.id.as_bytes());
+        h.update([effective_level]);
+        if let Some(ord) = bracket.pob2_spec_ordinal {
+            h.update(ord.to_le_bytes());
+        }
+        if let Some(ss) = bracket.pob2_skill_set_id {
+            h.update(ss.to_le_bytes());
+        }
+        for link in &bracket.skill_links {
+            h.update(link.primary_gem.as_bytes());
+            h.update(b";");
+            for sup in &link.support_gems {
+                h.update(sup.as_bytes());
+                h.update(b",");
+            }
+        }
+        h.update(b"|sp:");
+        for sp in &bracket.spirit_gem_entries {
+            h.update(sp.name.as_bytes());
+            h.update(b";");
+            for sup in &sp.support_gems {
+                h.update(sup.as_bytes());
+                h.update(b",");
+            }
+        }
+        h.update(b"|wb:");
+        for wb in &bracket.weapon_bases {
+            h.update(wb.as_bytes());
+            h.update(b",");
+        }
+        h.update(b"|ref:");
+        for (slot, item) in &bracket.pob2_reference_gear {
+            h.update(slot.display_name().as_bytes());
+            h.update(b"=");
+            h.update(pob2_item_fingerprint(item));
+        }
+        for &node in allocated_nodes {
+            h.update(node.to_le_bytes());
+        }
+        h.update(b"|eq:");
+        for (slot, item) in equipped_gear {
+            h.update(slot.display_name().as_bytes());
+            h.update(b"=");
+            h.update(pob2_item_fingerprint(item));
+        }
+        h.update(b"|cand:");
+        h.update(candidate_raw.as_bytes());
+        let digest = h.finalize();
+        let mut hex = String::with_capacity(32);
+        for b in digest.iter().take(16) {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        hex
+    }
+
+    /// Unified lazy PoB2 evaluation dispatcher shared by Equipped Item Card and Paste Box
+    /// candidate comparison (`B1`, `NB3`, `NB4`). Checks lightweight cache key BEFORE XML build.
+    fn ensure_pob2_delta_requested(
+        &mut self,
+        target: Pob2EvalTarget,
+        candidate_raw: String,
+        use_reference_baseline: bool,
+        ctx: &egui::Context,
+    ) {
+        let Some(build) = self.session.active_build().cloned() else {
+            return;
+        };
+        let Some(bracket) = build.brackets.get(self.selected_bracket_idx).cloned() else {
+            return;
+        };
+        let equipped_gear = self
+            .session
+            .active_equipped_gear()
+            .cloned()
+            .unwrap_or_default();
+        let effective_level = self.active_affix_eval_level();
+        let allocated_nodes = self.effective_allocated_nodes_for_pob2(&bracket);
+        let slot = target.slot();
+
+        // NB3: Fast cache-key check strictly BEFORE build_pob2_eval_xml so idle UI frames
+        // never decompress or synthesize XML.
+        let request_key = Self::compute_pob2_cache_key(
+            target,
+            &build,
+            &bracket,
+            effective_level,
+            &allocated_nodes,
+            &equipped_gear,
+            &candidate_raw,
+        );
+        let already_cached = match target {
+            Pob2EvalTarget::Equipped(s) => self
+                .pob2_equipped_delta_state
+                .get(&s)
+                .is_some_and(|st| st.request_key == request_key),
+            Pob2EvalTarget::Candidate(_) => self
+                .pob2_candidate_delta_state
+                .as_ref()
+                .is_some_and(|st| st.request_key == request_key),
+        };
+        if already_cached {
+            return;
+        }
+
+        let baseline_slot_override =
+            use_reference_baseline.then(|| (slot, bracket.pob2_reference_gear.get(&slot)));
+        let built = match build_pob2_eval_xml(&Pob2XmlInput {
+            build: &build,
+            bracket: &bracket,
+            effective_level,
+            effective_allocated_nodes: &allocated_nodes,
+            equipped_gear: &equipped_gear,
+            baseline_slot_override,
+        }) {
+            Ok(b) => b,
+            Err(err) => {
+                let st = Pob2UiDeltaState {
+                    request_key,
+                    status: Pob2UiDeltaStatus::Unavailable(err.to_string()),
+                };
+                match target {
+                    Pob2EvalTarget::Equipped(s) => {
+                        self.pob2_equipped_delta_state.insert(s, st);
+                    }
+                    Pob2EvalTarget::Candidate(_) => {
+                        self.pob2_candidate_delta_state = Some(st);
+                    }
+                }
+                return;
+            }
+        };
+
+        let computing_state = Pob2UiDeltaState {
+            request_key: request_key.clone(),
+            status: Pob2UiDeltaStatus::Computing,
+        };
+        match target {
+            Pob2EvalTarget::Equipped(s) => {
+                self.pob2_equipped_delta_state.insert(s, computing_state);
+            }
+            Pob2EvalTarget::Candidate(_) => {
+                self.pob2_candidate_delta_state = Some(computing_state);
+            }
+        }
+
+        let req = SwapEvalRequest {
+            request_key,
+            target,
+            worker_req: WorkerSwapRequest {
+                build_hash: built.build_hash,
+                build_xml: built.xml,
+                slot,
+                slot_name: equipped_slot_to_pob2_slot_name(slot),
+                candidate_item_raw: candidate_raw,
+                include_ehp: true,
+                fidelity: built.fidelity,
+            },
+        };
+        if self.workers.request_pob2_eval(req, ctx.clone()).is_none() {
+            let unavail = Pob2UiDeltaState {
+                request_key: String::new(),
+                status: Pob2UiDeltaStatus::Unavailable("PoB2 worker unavailable".to_string()),
+            };
+            match target {
+                Pob2EvalTarget::Equipped(s) => {
+                    self.pob2_equipped_delta_state.insert(s, unavail);
+                }
+                Pob2EvalTarget::Candidate(_) => {
+                    self.pob2_candidate_delta_state = Some(unavail);
+                }
+            }
+        }
+    }
+
+    /// Lazily triggers a PoB2 evaluation for an already-equipped item in `slot`
+    /// (comparing against the active stage's PoB2 reference item or empty slot).
+    /// Zero XML work is performed when the lightweight cache key matches (`NB3`).
+    pub fn ensure_pob2_equipped_delta_requested(
+        &mut self,
+        slot: EquippedSlot,
+        ctx: &egui::Context,
+    ) {
+        let Some(item) = self
+            .session
+            .active_equipped_gear()
+            .and_then(|map| map.get(&slot))
+            .cloned()
+        else {
+            return;
+        };
+        let candidate_raw = item
+            .raw_clipboard_text
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| reconstruct_pob2_item_text(&item));
+        self.ensure_pob2_delta_requested(Pob2EvalTarget::Equipped(slot), candidate_raw, true, ctx);
+    }
+
+    /// Lazily triggers a PoB2 evaluation comparing a pasted candidate item in the
+    /// Tab 3 Paste Box drawer against the currently equipped gear in `slot`.
+    pub fn ensure_pob2_candidate_delta_requested(
+        &mut self,
+        slot: EquippedSlot,
+        candidate_raw: &str,
+        ctx: &egui::Context,
+    ) {
+        if candidate_raw.trim().is_empty() {
+            self.pob2_candidate_delta_state = None;
+            return;
+        }
+        self.ensure_pob2_delta_requested(
+            Pob2EvalTarget::Candidate(slot),
+            candidate_raw.to_string(),
+            false,
+            ctx,
+        );
+    }
+
+    /// Drains ALL completed and superseded PoB2 worker outcomes into the equipped/candidate
+    /// UI state maps (`B1`, `NB4`). Superseded/cancelled outcomes clear `Computing` entries
+    /// so any still-visible slot immediately re-requests on the next frame.
+    pub fn poll_pob2_outcomes(&mut self) {
+        for outcome in self.workers.poll_pob2_outcomes() {
+            let is_transient_abort = matches!(
+                outcome.result,
+                Err(Pob2Error::Superseded | Pob2Error::Cancelled)
+            );
+            match outcome.target {
+                Pob2EvalTarget::Candidate(_) => {
+                    if let Some(cur) = self.pob2_candidate_delta_state.as_mut()
+                        && cur.request_key == outcome.request_key
+                    {
+                        if is_transient_abort {
+                            self.pob2_candidate_delta_state = None;
+                        } else {
+                            cur.status = match outcome.result {
+                                Ok(report) => Pob2UiDeltaStatus::Ready(report),
+                                Err(err) => Pob2UiDeltaStatus::Unavailable(err.to_string()),
+                            };
+                        }
+                    }
+                }
+                Pob2EvalTarget::Equipped(slot) => {
+                    if let Some(cur) = self.pob2_equipped_delta_state.get_mut(&slot)
+                        && cur.request_key == outcome.request_key
+                    {
+                        if is_transient_abort {
+                            self.pob2_equipped_delta_state.remove(&slot);
+                        } else {
+                            cur.status = match outcome.result {
+                                Ok(report) => Pob2UiDeltaStatus::Ready(report),
+                                Err(err) => Pob2UiDeltaStatus::Unavailable(err.to_string()),
+                            };
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3154,6 +3511,8 @@ impl CompanionApp {
                 }
             }
         }
+
+        self.poll_pob2_outcomes();
 
         if let Some(maxroll_res) = self.workers.poll_maxroll_import() {
             self.maxroll_importing = false;

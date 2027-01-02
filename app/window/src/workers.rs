@@ -16,6 +16,10 @@ use nem_poe2_core::{
     NeverSinkDeployReceipt, NeverSinkError, NeverSinkStrictness, TailerEvent,
     deploy_neversink_filter, import_maxroll_url,
 };
+use nem_poe2_pob2_bridge::{
+    Pob2AdapterFactory, Pob2EvalOutcome, Pob2WorkerController, RuntimeSource,
+    SubprocessPob2Adapter, SubprocessPob2Config, SwapEvalRequest,
+};
 
 /// Running read-only `Client.txt` tailer thread handle.
 pub struct LogTailerWorker {
@@ -145,13 +149,78 @@ impl Drop for MaxrollImportWorker {
     }
 }
 
+#[cfg(feature = "embed-pob2-runtime")]
+mod embedded_pob2_runtime {
+    include!(concat!(env!("OUT_DIR"), "/embedded_pob2_runtime.rs"));
+}
+
+/// Resolves the default production/dev [`RuntimeSource`] for PoB2 evaluation.
+/// Strictly lazy: does NOT touch disk or extract until the first Tab 3 eval runs.
+///
+/// `NB2`: Release builds compiled with `embed-pob2-runtime` ALWAYS use the verified
+/// embedded archive and ignore `POB2_RUNTIME_DIR` env overrides.
+pub fn resolve_default_pob2_runtime_source(data_dir: &std::path::Path) -> RuntimeSource {
+    #[cfg(feature = "embed-pob2-runtime")]
+    {
+        RuntimeSource::EmbeddedZip {
+            zip_bytes: embedded_pob2_runtime::EMBEDDED_POB2_RUNTIME_ZIP,
+            sha256_16: embedded_pob2_runtime::EMBEDDED_POB2_RUNTIME_SHA256_16.to_string(),
+            extract_root: data_dir.join("pob2-runtime"),
+        }
+    }
+
+    #[cfg(not(feature = "embed-pob2-runtime"))]
+    {
+        if let Ok(env_dir) = std::env::var("POB2_RUNTIME_DIR") {
+            let p = PathBuf::from(env_dir);
+            if p.join("pob2-worker.exe").is_file() {
+                return RuntimeSource::Directory(p);
+            }
+        }
+        // Local dev fallback: `app/target/pob2-runtime/` next to executable or workspace root.
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(exe_dir) = exe.parent()
+        {
+            let sibling = exe_dir.join("pob2-runtime");
+            if sibling.join("pob2-worker.exe").is_file() {
+                return RuntimeSource::Directory(sibling);
+            }
+            if let Some(target_dir) = exe_dir.parent() {
+                let dev_dir = target_dir.join("pob2-runtime");
+                if dev_dir.join("pob2-worker.exe").is_file() {
+                    return RuntimeSource::Directory(dev_dir);
+                }
+            }
+        }
+        let workspace_dev =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/pob2-runtime");
+        if workspace_dev.join("pob2-worker.exe").is_file() {
+            return RuntimeSource::Directory(workspace_dev);
+        }
+        RuntimeSource::Directory(data_dir.join("pob2-runtime"))
+    }
+}
+
+/// Builds the default [`Pob2AdapterFactory`] for `BackgroundWorkers` rollback recovery.
+pub fn default_pob2_adapter_factory(data_dir: PathBuf) -> Pob2AdapterFactory {
+    Arc::new(move || {
+        let source = resolve_default_pob2_runtime_source(&data_dir);
+        Box::new(SubprocessPob2Adapter::new(SubprocessPob2Config::new(
+            source,
+        )))
+    })
+}
+
 /// Owns all non-updater background workers (`LogTailer` + on-demand NeverSink
-/// deploy worker + on-demand Maxroll URL import worker) so `release_background_workers()`
-/// and `restart_background_workers()` execute cleanly in deterministic order.
+/// deploy worker + on-demand Maxroll URL import worker + lazy PoB2 worker controller)
+/// so `release_background_workers()` and `restart_background_workers()` execute cleanly
+/// in deterministic order.
 pub struct BackgroundWorkers {
     tailer: Option<LogTailerWorker>,
     neversink: Option<NeverSinkDeployWorker>,
     maxroll: Option<MaxrollImportWorker>,
+    pob2_factory: Option<Pob2AdapterFactory>,
+    pob2: Option<Pob2WorkerController>,
     tail_poll_interval: Duration,
 }
 
@@ -195,6 +264,8 @@ impl BackgroundWorkers {
                 tailer,
                 neversink: None,
                 maxroll: None,
+                pob2_factory: None,
+                pob2: None,
                 tail_poll_interval,
             },
             seed_events,
@@ -215,6 +286,51 @@ impl BackgroundWorkers {
 
     pub fn is_neversink_deploying(&self) -> bool {
         self.neversink.is_some()
+    }
+
+    pub fn has_pob2_factory(&self) -> bool {
+        self.pob2_factory.is_some()
+    }
+
+    pub fn has_pob2_controller(&self) -> bool {
+        self.pob2
+            .as_ref()
+            .is_some_and(Pob2WorkerController::is_running)
+    }
+
+    /// Registers a [`Pob2AdapterFactory`] and spawns a lazy [`Pob2WorkerController`]
+    /// (zero runtime extraction or `pob2-worker.exe` spawn occurs until `request_pob2_eval`).
+    pub fn set_pob2_factory(&mut self, factory: Pob2AdapterFactory) {
+        if let Some(mut prev) = self.pob2.take() {
+            prev.release();
+        }
+        let ctrl = Pob2WorkerController::spawn(factory());
+        self.pob2_factory = Some(factory);
+        self.pob2 = Some(ctrl);
+    }
+
+    /// Enqueues a latest-wins PoB2 swap evaluation on the background controller.
+    pub fn request_pob2_eval(&mut self, req: SwapEvalRequest, ctx: egui::Context) -> Option<u64> {
+        if self.pob2.is_none()
+            && let Some(factory) = self.pob2_factory.as_ref()
+        {
+            self.pob2 = Some(Pob2WorkerController::spawn(factory()));
+        }
+        let ctrl = self.pob2.as_mut()?;
+        Some(ctrl.request_eval(req, Some(Arc::new(move || ctx.request_repaint()))))
+    }
+
+    /// Drains ALL completed and superseded PoB2 evaluation outcomes in FIFO order (`B1`).
+    pub fn poll_pob2_outcomes(&mut self) -> Vec<Pob2EvalOutcome> {
+        self.pob2
+            .as_mut()
+            .map(Pob2WorkerController::poll_results)
+            .unwrap_or_default()
+    }
+
+    /// Polls the latest completed PoB2 evaluation outcome (non-blocking).
+    pub fn poll_pob2_eval(&mut self) -> Option<Pob2EvalOutcome> {
+        self.pob2.as_mut()?.poll_latest()
     }
 
     pub fn tailer_path(&self) -> Option<&PathBuf> {
@@ -346,9 +462,13 @@ impl BackgroundWorkers {
         }
     }
 
-    /// Stops and joins `LogTailer` and any in-flight NeverSink deploy thread
-    /// strictly before Option A1 binary swap.
+    /// Stops and joins `LogTailer`, any in-flight NeverSink/Maxroll threads, and the
+    /// PoB2 worker controller (`<100 ms` abort via `kill_now()`) strictly before Option A1
+    /// binary swap (`F5`).
     pub fn release_all(&mut self) {
+        if let Some(mut pob2) = self.pob2.take() {
+            pob2.release();
+        }
         if let Some(tailer) = self.tailer.take() {
             tailer.shutdown();
         }
@@ -360,14 +480,14 @@ impl BackgroundWorkers {
         }
     }
 
-    /// Restarts `LogTailer` (when a path is configured) after a rolled-back
-    /// update swap/spawn failure.
+    /// Restarts `LogTailer` (when a path is configured) and recreates the PoB2
+    /// worker controller from `pob2_factory` after a rolled-back update swap/spawn failure (`F5`).
     pub fn restart_all(&mut self, client_log_path: Option<PathBuf>) -> Vec<String> {
         self.restart_all_with_watermark(client_log_path, None)
     }
 
-    /// Restarts `LogTailer` resuming from `watermark_offset` after a rolled-back
-    /// update swap/spawn failure.
+    /// Restarts `LogTailer` resuming from `watermark_offset` and recreates the PoB2
+    /// worker controller from `pob2_factory` after a rolled-back update swap/spawn failure (`F5`).
     pub fn restart_all_with_watermark(
         &mut self,
         client_log_path: Option<PathBuf>,
@@ -385,6 +505,9 @@ impl BackgroundWorkers {
             if let Some(msg) = err {
                 warnings.push(format!("Client.txt restart warning: {msg}"));
             }
+        }
+        if let Some(factory) = self.pob2_factory.as_ref() {
+            self.pob2 = Some(Pob2WorkerController::spawn(factory()));
         }
         warnings
     }

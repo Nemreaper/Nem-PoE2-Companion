@@ -12250,18 +12250,39 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-Path of Building Community (Path of Exile 2) — Passive Tree & Gem Data (v1.0)
+Path of Building Community (Path of Exile 2) — Headless Calculation Engine & Data (v1.0)
   Source: https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
   Pinned Commit: 4565cdc831ca446750b17095cd60c135c72c1a65
-  Source File: src/TreeData/1_0/tree.json
-  SHA-256: 82e948820506c1334fe60ff70646efa47469d547ce5086428bcad1ade91d2e6f
-  Embedded Assets: app/core/data/tree_1_0.json.gz, app/core/data/gems_1_0.json.gz
-  License: MIT License
+  Bundled Components (zero art, zero fonts, zero LGPL base64.lua):
+    - PoB2 Lua Calculation Engine (Launch.lua, GameVersions.lua, Modules/, Classes/, Data/,
+      TreeData/1_0/{tree.json,tree.lua}, TreeData/legion/tree-legion.lua, _SimpleGraphic.def.lua)
+      License: MIT License (see licenses/PoB2-LICENSE.txt)
+    - Embedded Data Assets: app/core/data/tree_1_0.json.gz, app/core/data/gems_1_0.json.gz,
+      app/core/data/affix_thresholds_1_0.json.gz
+    - Patched LuaJIT Runtime (lua51.dll): MIT License
+      Copyright (C) 2005-2024 Mike Pall (LuaJIT) & Path of Building Community contributors
+    - lua-utf8 (lua-utf8.dll): MIT License
+      Copyright (c) 2018 Xavier Wang
+    - dkjson (lua/dkjson.lua): MIT License
+      Copyright (C) 2010-2024 David Heiko Kolf
+    - sha1 (lua/sha1/*.lua): MIT License
+      Copyright (c) 2013 Enrique García Cota, Eike Decker, Jeffrey Friedl, Peter Melnichenko
+    - sha2 (lua/sha2.lua): MIT License
+      Copyright (c) 2018-2021 Egor Skriptunoff
+    - xml.lua (lua/xml.lua): MIT License
+      Copyright (c) 2016 David Gowor / Path of Building Community
+    - Nem-PoE2-Companion HeadlessWrapper.lua & MIT base64 shim: MIT License
+      (Replaces upstream LGPL runtime/lua/base64.lua, which is excluded and rejected by audit.)
 --------------------------------------------------------------------------------
 
 MIT License
 
 Copyright (c) 2016 David Gowor
+Copyright (C) 2005-2024 Mike Pall (LuaJIT)
+Copyright (c) 2018 Xavier Wang (lua-utf8)
+Copyright (C) 2010-2024 David Heiko Kolf (dkjson)
+Copyright (c) 2013 Enrique García Cota, Eike Decker, Jeffrey Friedl, Peter Melnichenko (sha1)
+Copyright (c) 2018-2021 Egor Skriptunoff (sha2)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -12280,6 +12301,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+Microsoft Visual C++ Redistributable — App-Local vcruntime140.dll
+  Component: vcruntime140.dll (x64, bundled strictly inside the isolated pob2-runtime
+             archive alongside dynamic-CRT lua51.dll and lua-utf8.dll; NemPoE2Companion.exe
+             remains statically linked with +crt-static and zero VCRUNTIME140.dll imports).
+  Redistribution Terms: Redistributed in object-code form pursuant to the Microsoft
+  Visual Studio Build Tools Redistributable Code list (REDIST.TXT).
+--------------------------------------------------------------------------------
 
 --------------------------------------------------------------------------------
 Grinding Gear Games — Path of Exile 2 Factual Game Data Attribution

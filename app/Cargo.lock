@@ -1788,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "nem-poe2-core"
-version = "0.5.8"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1806,14 +1806,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "nem-poe2-pob2-bridge"
+version = "0.6.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "nem-poe2-core",
+ "quick-xml 0.37.5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "zip",
+]
+
+[[package]]
+name = "nem-poe2-pob2-worker"
+version = "0.6.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nem-poe2-window"
-version = "0.5.8"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "chrono",
  "eframe",
  "flate2",
  "nem-poe2-core",
+ "nem-poe2-pob2-bridge",
  "rfd",
  "rustls",
  "serde",

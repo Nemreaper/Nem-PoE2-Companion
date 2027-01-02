@@ -100,7 +100,7 @@ pub use model::{
     PlayerStatus, SkillLink, SpiritGemEntry, default_armor_defense_archetype_for_build,
     default_armor_defense_archetype_for_class, effective_armor_defense_archetype,
     export_build_loadout_json, is_excluded_primary_utility_skill, parse_build_loadout_json,
-    primary_skill_of_links, primary_skill_of_stage,
+    primary_skill_group_index_of_stage, primary_skill_of_links, primary_skill_of_stage,
 };
 pub use neversink::{
     DeployedFilterInfo, FILTERBLADE_POE2_URL, HttpGetOutcome, NEVERSINK_CACHE_DIRNAME,

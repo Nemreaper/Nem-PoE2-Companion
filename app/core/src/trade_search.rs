@@ -1601,8 +1601,10 @@ fn build_trade2_plan_internal(
     let mut process_stat = |raw_stat: &String,
                             bucket_count: &mut usize,
                             bucket_cap: usize,
-                            record_unmapped: bool| {
-        let resolved = if let Some(target) = flex_target
+                            record_unmapped: bool,
+                            allow_resistance_flex: bool| {
+        let resolved = if allow_resistance_flex
+            && let Some(target) = flex_target
             && is_generic_elemental_resistance_priority(raw_stat)
         {
             Some((
@@ -1647,12 +1649,15 @@ fn build_trade2_plan_internal(
     };
 
     // Hard 6 + 6 = 12 partition (`F10e`): cap ranked priorities at 6 and Good-to-Haves at 6.
+    // NB-A: Resistance Auto-Flex applies to generic build priority stats only; Good-to-Have
+    // items like Amulet/Shield "#% to all Elemental Resistances" keep their exact stat ID.
     let mut priority_count = 0usize;
     for raw_stat in ranked_stats.iter().take(MAX_BUILD_PRIORITY_STATS) {
         process_stat(
             raw_stat,
             &mut priority_count,
             MAX_BUILD_PRIORITY_STATS,
+            true,
             true,
         );
     }
@@ -1662,7 +1667,13 @@ fn build_trade2_plan_internal(
         .iter()
         .take(MAX_GOOD_TO_HAVE_STATS)
     {
-        process_stat(raw_stat, &mut gth_count, MAX_GOOD_TO_HAVE_STATS, false);
+        process_stat(
+            raw_stat,
+            &mut gth_count,
+            MAX_GOOD_TO_HAVE_STATS,
+            false,
+            false,
+        );
     }
 
     let (stats, count_min) = if mapped_stats.is_empty() {
